@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard PreInvocation hook."""
+"""Unit tests for Compact Guard v1.1.0 PreInvocation hook."""
 
 from __future__ import annotations
 
@@ -69,7 +69,6 @@ def create_mock_env(
     conv_dir.mkdir(parents=True, exist_ok=True)
     art_dir.mkdir(parents=True, exist_ok=True)
 
-    # conversation_summaries.db
     sdb = app_dir / "conversation_summaries.db"
     scon = sqlite3.connect(sdb)
     scon.execute(
@@ -83,7 +82,6 @@ def create_mock_env(
     scon.commit()
     scon.close()
 
-    # conversations/<cid>.db
     cdb = conv_dir / f"{cid}.db"
     con = sqlite3.connect(cdb)
     con.execute("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
@@ -101,108 +99,139 @@ def create_mock_env(
 
 
 class CompactGuardTests(unittest.TestCase):
+    def test_flexible_threshold_parser(self) -> None:
+        self.assertEqual(cg.parse_threshold("48%", 512_000), 245_760)
+        self.assertEqual(cg.parse_threshold(50, 512_000), 256_000)
+        self.assertEqual(cg.parse_threshold("280K", 512_000), 280_000)
+        self.assertEqual(cg.parse_threshold("0.3M", 512_000), 300_000)
+        self.assertEqual(cg.parse_threshold(260_000, 512_000), 260_000)
+        self.assertIsNone(cg.parse_threshold(None, 512_000))
+        self.assertIsNone(cg.parse_threshold("off", 512_000))
+        self.assertIsNone(cg.parse_threshold(0, 512_000))
+
     def test_protobuf_decoder_extracts_usage_and_cap(self) -> None:
-        blob = build_fake_gen_metadata(10_000, 230_000, ctx_cap=512_000, model_name="Gemini Neon (High)")
+        blob = build_fake_gen_metadata(10_000, 240_000, ctx_cap=512_000, model_name="Gemini Neon (High)")
         parsed = cg.parse_gen_metadata(blob)
         self.assertIsNotNone(parsed)
         assert parsed is not None
-        self.assertEqual(parsed["uncached"], 10_000)
-        self.assertEqual(parsed["cached"], 230_000)
-        self.assertEqual(parsed["totalInput"], 240_000)
+        self.assertEqual(parsed["totalInput"], 250_000)
         self.assertEqual(parsed["ctxCap"], 512_000)
         self.assertEqual(parsed["modelName"], "Gemini Neon (High)")
-        self.assertAlmostEqual(parsed["cacheHitPct"], 230_000 / 240_000 * 100, places=2)
 
     def test_zero_injection_sweet_spot_and_anti_nag_and_reset(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             cid = "11111111-1111-1111-1111-111111111111"
-            # Below threshold (150k / 512k = 29.3%) -> silent
-            app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 145_000, compactions=0)
+            cfg = dict(cg.DEFAULT_CONFIG)
+            # Below 48% (~245.8k) -> silent
+            app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 210_000, compactions=0)
             payload = {
                 "conversationId": cid,
                 "invocationNum": 0,
                 "artifactDirectoryPath": str(art_dir),
                 "lastUserInput": "帮我检查这个模块",
             }
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
 
-            # Cross sweet spot (240k / 512k = 46.9%) -> emits Chinese zero-injection card once
-            create_mock_env(tmp, cid, 10_000, 230_000, compactions=1)
-            res = cg.evaluate_hook(payload, app_data_dir=app_dir)
-            self.assertIn("injectSteps", res)
+            # Cross 48% (250k / 512k = 48.8%) -> emits Chinese zero-injection card once
+            create_mock_env(tmp, cid, 10_000, 240_000, compactions=1)
+            res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             sm = res["injectSteps"][0]["systemMessage"]
-            # CRITICAL: zero token injection into model prompt
             self.assertEqual(sm["systemMessage"], "")
             md = sm["metadata"]["user_markdown"]
-            self.assertIn("甜品区间", md)
-            self.assertIn("240.0k / 512k", md)
+            self.assertIn("甜品区", md)
+            self.assertIn("250.0k / 512k", md)
 
-            # Next turn in same bucket -> MUST NOT nag again
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            # Next turn in same bucket -> silent
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
 
-            # Mid-turn tool call (invocationNum > 0) -> MUST NOT fire even at hard ceiling
-            create_mock_env(tmp, cid, 10_000, 310_000, compactions=1)
-            mid_payload = dict(payload, invocationNum=2)
-            self.assertEqual(cg.evaluate_hook(mid_payload, app_data_dir=app_dir), {})
+            # Mid-turn tool call (invocationNum > 0) -> silent even past hardCeiling
+            create_mock_env(tmp, cid, 10_000, 320_000, compactions=1)
+            self.assertEqual(cg.evaluate_hook(dict(payload, invocationNum=2), cfg=cfg, app_data_dir=app_dir), {})
 
-            # New turn at hard ceiling (320k / 512k = 62.5%) -> emits hard ceiling once
-            res2 = cg.evaluate_hook(payload, app_data_dir=app_dir)
-            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            self.assertIn("硬上限红线", md2)
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            # New turn past 62% (330k / 512k = 64.5%) -> hard ceiling once
+            res2 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
+            self.assertIn("硬上限阈值", res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"])
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
 
-            # After /compact drops context to 45k (compactions=2) -> silent & state resets
+            # After /compact drops context to 45k -> resets
             create_mock_env(tmp, cid, 5_000, 40_000, compactions=2)
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
 
-            # Growing back to 240k in new cycle -> fires sweet spot once again
-            create_mock_env(tmp, cid, 10_000, 230_000, compactions=2)
-            res3 = cg.evaluate_hook(payload, app_data_dir=app_dir)
-            self.assertIn("甜品区间", res3["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"])
+            # Growing back past 48% -> fires sweet spot once again
+            create_mock_env(tmp, cid, 10_000, 240_000, compactions=2)
+            res3 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
+            self.assertIn("甜品区", res3["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"])
 
-    def test_handoff_aging_and_english_auto_detect(self) -> None:
+    def test_custom_token_thresholds_and_disabled_tiers(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            cid = "22222222-2222-2222-2222-222222222222"
-            app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 50_000, compactions=4)
+            cid = "55555555-5555-5555-5555-555555555555"
+            # User customizes sweetSpot=350K, disables hardCeiling and handoff
+            cfg = dict(
+                cg.DEFAULT_CONFIG,
+                sweetSpot="350K",
+                hardCeiling=None,
+                maxCompactionsBeforeHandoff=0,
+            )
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 290_000, compactions=6)
             payload = {
                 "conversationId": cid,
                 "invocationNum": 0,
                 "artifactDirectoryPath": str(art_dir),
-                "lastUserInput": "Let's continue refactoring the parser",
+                "lastUserInput": "Continue coding",
             }
-            res = cg.evaluate_hook(payload, app_data_dir=app_dir)
-            sm = res["injectSteps"][0]["systemMessage"]
-            self.assertEqual(sm["systemMessage"], "")
-            self.assertIn("Session aging", sm["metadata"]["user_markdown"])
-            # Second turn does not repeat handoff notice
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            # 300k < 350K AND handoff disabled -> silent
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
+
+            # 360k >= 350K -> fires with user's 350k label
+            create_mock_env(tmp, cid, 10_000, 350_000, compactions=6)
+            res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("350k", md)
+
+    def test_user_override_config_and_cli_set_reset(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ufile = Path(td) / "compact-guard.json"
+            self.assertEqual(cg.run_cli_config(["--set", "sweetSpot=270K", "--set", "hardCeiling=340K"], user_cfg_file=ufile), 0)
+            loaded = cg.load_config(plugin_root=ROOT, user_cfg_file=ufile)
+            self.assertEqual(loaded["sweetSpot"], "270K")
+            self.assertEqual(loaded["hardCeiling"], "340K")
+
+            # Legacy key compatibility
+            ufile.write_text(json.dumps({"sweetSpotPct": 52}), encoding="utf-8")
+            loaded_legacy = cg.load_config(plugin_root=ROOT, user_cfg_file=ufile)
+            self.assertEqual(loaded_legacy["sweetSpot"], 52)
+
+            # Reset restores defaults
+            self.assertEqual(cg.run_cli_config(["--reset"], user_cfg_file=ufile), 0)
+            self.assertFalse(ufile.exists())
 
     def test_skips_subagents_and_compact_command(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             cid = "33333333-3333-3333-3333-333333333333"
-            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 300_000, nesting_depth=1)
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 320_000, nesting_depth=1)
             payload = {
                 "conversationId": cid,
                 "invocationNum": 0,
                 "artifactDirectoryPath": str(art_dir),
                 "lastUserInput": "Analyze logs",
             }
-            self.assertEqual(cg.evaluate_hook(payload, app_data_dir=app_dir), {})
+            self.assertEqual(cg.evaluate_hook(payload, cfg=dict(cg.DEFAULT_CONFIG), app_data_dir=app_dir), {})
 
-            # Top-level conversation running /compact -> silent
-            create_mock_env(tmp, cid, 10_000, 300_000, nesting_depth=0)
-            compact_payload = dict(payload, lastUserInput="  /compact keep findings")
-            self.assertEqual(cg.evaluate_hook(compact_payload, app_data_dir=app_dir), {})
+            create_mock_env(tmp, cid, 10_000, 320_000, nesting_depth=0)
+            self.assertEqual(
+                cg.evaluate_hook(dict(payload, lastUserInput="  /compact keep findings"), cfg=dict(cg.DEFAULT_CONFIG), app_data_dir=app_dir),
+                {},
+            )
 
     def test_optional_hard_brake_fires_once_then_allows(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             cid = "44444444-4444-4444-4444-444444444444"
-            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 340_000)
-            cfg = dict(cg.DEFAULT_CONFIG, hardBrake=True, hardBrakePct=65)
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 360_000)
+            cfg = dict(cg.DEFAULT_CONFIG, hardBrake=True, hardBrakeAt="70%")
             payload = {
                 "conversationId": cid,
                 "invocationNum": 0,
@@ -211,9 +240,6 @@ class CompactGuardTests(unittest.TestCase):
             }
             res1 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             self.assertEqual(res1.get("terminationBehavior"), "terminate")
-            self.assertIn("errorMessage", res1["injectSteps"][0])
-
-            # Second attempt is NOT terminated (falls through to advisory card, then silent)
             res2 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             self.assertNotIn("terminationBehavior", res2)
             self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})

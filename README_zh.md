@@ -1,19 +1,20 @@
 <div align="center">
   <img src="./assets/logo.svg" width="128" height="128" alt="Compact Guard Logo" />
   <h1>Compact Guard</h1>
-  <p><strong>Google Antigravity 零注入、零封号风险的上下文甜品点护航插件</strong></p>
+  <p><strong>Google Antigravity 零注入、零封号风险、全自定义上下文甜品点护航插件</strong></p>
 
   <p>
     <a href="./README.md">English</a> ·
     <a href="#为什么需要-compact-guard">为什么需要？</a> ·
-    <a href="#核心安全承诺">核心承诺</a> ·
+    <a href="#实测默认阈值说明">实测默认值</a> ·
     <a href="#一分钟安装">快速安装</a> ·
-    <a href="#自定义配置">自定义配置</a>
+    <a href="#自定义配置升级不丢配置">自定义配置</a>
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/模型_Token_注入-0_tokens-10B981?style=flat-square" alt="0 Token 注入" />
     <img src="https://img.shields.io/badge/封号风险-零风险_(纯官方_Hooks)-38BDF8?style=flat-square" alt="零封号风险" />
+    <img src="https://img.shields.io/badge/阈值设置-支持自定义_%25_或_Token-8B5CF6?style=flat-square" alt="自定义阈值" />
     <img src="https://img.shields.io/badge/运行依赖-仅_Python_3_标准库-6366F1?style=flat-square" alt="零依赖" />
     <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" />
   </p>
@@ -23,13 +24,15 @@
 
 ## 为什么需要 Compact Guard？
 
-在 **Google Antigravity** 的 512K 长上下文开发场景中，官方内置的自动压缩要等到 **`~495k–512k`（`~97%`）** 才会触发。拖到这么晚才压缩，会带来三个隐性额度黑洞：
+在 **Google Antigravity** 的 512K 长上下文开发场景中，官方内置自动压缩要等到 **`~495k–512k`（`~97%`）** 才触发。拖到这么晚才压缩，会带来三大额度黑洞：
 
-1. **长停顿冷读重创额度**：当上下文超过 `200k–300k` 后，只要离开超过 `5–10` 分钟（例如等待外部 Code Review 或临时切换账号），服务端 KV Prompt Cache 过期概率飙升至 `50%`，一次重读就可能白烧大量额度。
-2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会从 `~32k` 滚雪球膨胀到 `55k+`，越压越贵。
-3. **App 桌面端没有自定义压缩阈值滑块**：不同于 Antigravity CLI（支持 `AGY_CLI_AUTO_COMPACT_OVERRIDE`），桌面端 App 目前无法直接设定自定义自动压缩红线。
+1. **长停顿冷读重创额度**：上下文超过 `250k–300k` 后，离开 `5–10` 分钟（等外部 Code Review 或切换账号）导致 KV Prompt Cache 过期，一次冷读就可能白烧大量额度。
+2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
+3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard** 通过纯本地、纯官方合规的 Antigravity Lifecycle Hook，实时监测当前会话的真实上下文占用与累计压缩次数，在恰好进入 **`/compact` 甜品区（`45%`，512K 窗口下约 `230k`）**、**硬上限红线（`59%`，约 `300k`）** 以及 **长会话老化节点（累计压缩 `≥ 4` 次）** 时，用极简的行内卡片各提醒你 **1 次**。
+**Compact Guard** 用纯官方合规 Hook 监测当前会话真实上下文占用，在你设定的甜品区、硬上限和老化节点**各提醒 1 次**——内置基于真实长对话回放校准的默认配置，且**所有阈值均可自由自定义（绝不写死）**。
+
+> 如希望桌面端同时具备 **五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底）。
 
 ---
 
@@ -37,45 +40,26 @@
 
 | 承诺 | 技术实现 |
 | :--- | :--- |
-| **零 Token 注入（不打断缓存）** | 基于官方 `PreInvocation` Hook 的 `systemMessage.metadata.user_markdown` 字段，并将 `systemMessage` 保持为空字符串 `""`。提醒卡片**只渲染在你的界面里，模型侧收到的额外 Token 数为 `0`**，**100% 保护 KV Prompt Cache 命中率**。 |
-| **零封号 / 零合规风险** | 100% 遵循官方 `hooks.json` 插件规范，仅以严格只读模式（`?mode=ro`）读取本地 SQLite 会话统计。**零联网、零调用未公开内部 RPC、零模拟鼠标键盘/DOM 注入、零修改客户端文件、零接触账号凭据**。 |
-| **不刷屏、不频繁压缩** | 仅在每轮对话起点（`invocationNum == 0`）检测，自动跳过子 Agent 会话；状态持久化于当前会话的 `scratch/` 目录，**每个压缩周期内每档最多提醒 1 次**，执行 `/compact` 回落至 `25%` 以下自动重置。 |
-| **零第三方依赖 & 永不阻断** | 纯 Python 3 标准库实现（`sqlite3` + 内置轻量 Protobuf 解析），只读查询 `< 5ms`（整次 Hook 约 `0.1s`）；任何异常自动静默放行（返回 `{}`），绝不卡死正常对话。 |
-| **中英双语自适应** | 默认 `"language": "auto"`，根据你的输入自动切换中文或英文卡片，也可手动锁定 `"zh"` 或 `"en"`。 |
+| **零 Token 注入（不打断缓存）** | 基于官方 `PreInvocation` Hook 的 `systemMessage: ""` + `metadata.user_markdown`，提醒卡片**仅对你可见，模型侧收到 `0` 额外 Token**，**100% 保护 KV Prompt Cache**。 |
+| **零封号 / 零合规风险** | 100% 遵循官方 `hooks.json` 规范，仅严格只读（`?mode=ro`）本地 SQLite。**零联网、零未公开 RPC、零模拟按键/DOM 注入、零修改客户端、零接触凭据**。 |
+| **全自定义不写死（升级不丢失）** | 所有阈值均支持**百分比（`"48%"`）或精确 Token 数（`"260K"`、`"0.3M"`、`260000`）**，填 `null`/`"off"` 可关闭任意一档；个人配置独立存于 `~/.gemini/config/compact-guard.json`，`git pull` 更新插件绝不覆盖。 |
+| **不刷屏、不频繁压缩** | 仅在每轮起点（`invocationNum == 0`）运行，自动跳过子 Agent，**每压缩周期内每档最多提醒 1 次**，压缩回落至 `resetBelow` 以下自动重置。 |
+| **零第三方依赖 & 永不阻断** | 纯 Python 3 标准库实现，只读查询 `< 5ms`（整次 Hook 约 `0.1s`），异常自动 fail-open 返回 `{}`。 |
 
 ---
 
-## 实际界面效果
+## 实测默认阈值说明
 
-当上下文首次迈入 **`45%`**（512K 窗口下约 `230k`）时，界面会为你渲染一条清爽的行内提示（模型侧完全不可见）：
+内置默认阈值基于 **47 个真实 512K 顶级开发会话（15,799 次模型调用、141 次压缩、500 次冷读）** 的反事实回放校准：
+* 低于 `220k`（`43%`）：虽然理论输入成本略低，但约 `12–16` 分钟就压一次，打断心流且过早耗尽摘要寿命。
+* **`48%`（512K 约 `246k`）作为默认 `sweetSpot`**：相比拖到 `480k` 可省约 **`30%`** 输入消耗，同时单周期可稳定工作 ~51–54 次调用（约 19–20 分钟活跃开发），非常适合作为“节点顺手压缩 / 长停顿前预压缩”的提前提醒。
+* **`62%`（512K 约 `317k`）作为默认 `hardCeiling`**：正好卡在 `280k–300k` 成本拐点之后，防止继续滚雪球。
 
-> **[Compact Guard] 已进入 `/compact` 甜品区间**
-> - 当前上下文：`238.4k / 512k`（**47%**）· 缓存命中 `96.2%` · 已压缩 `1` 次
-> - 建议在当前小节点完成后执行 `/compact <下一步指令>`；若即将离开超过 `5–10` 分钟（等待外部审核或换号），现在压缩最省额度。（零 Token 注入，不影响模型缓存）
-
-当上下文继续增长到 **`59%`**（约 `300k`）或单会话累计压缩达到 **`4` 次** 时，分别触发 1 次高优提醒，提示立即 `/compact` 或做一次干净的 `handoff` 开新会话。
-
----
-
-## 为什么不“静默自动替你点 `/compact`”？
-
-Antigravity 桌面端 App 目前的官方 Hook 与本地 `ConversationService` 均未开放触发压缩的接口。市面上任何尝试用 UI 自动化脚本模拟按键、注入 Electron DOM 或调用未公开内部接口的做法，不仅会在客户端更新后崩溃，还可能触发反滥用风控。**Compact Guard 坚持 100% 走官方文档化接口，把“绝对安全、不封号、零缓存损耗”放在第一位。**
-
-> **如果你同时使用 Antigravity CLI（`agy` v1.5.15+）：**
-> CLI 端官方已原生提供零风险的自动压缩阈值环境变量：
-> ```bash
-> export AGY_CLI_AUTO_COMPACT_OVERRIDE=240K   # 也支持百分比，如 48%
-> ```
-> **最佳实践**：CLI 端配 `AGY_CLI_AUTO_COMPACT_OVERRIDE=240K`，桌面端 App 装 **Compact Guard**！
+所有数值仅作为默认存在，你可以随时按自己的模型窗口和习惯自由调整。
 
 ---
 
 ## 一分钟安装
-
-### 环境要求
-
-- **Google Antigravity**（App / CLI / IDE）
-- 系统 `PATH` 中有 **Python 3.8+**（`python`、`python3` 或 Windows `py -3` 均可；无需 `pip install` 任何依赖）
 
 ### Windows (PowerShell)
 
@@ -89,37 +73,55 @@ git clone https://github.com/YOIMIYA66/antigravity-compact-guard.git "$env:USERP
 git clone https://github.com/YOIMIYA66/antigravity-compact-guard.git ~/.gemini/config/plugins/compact-guard
 ```
 
-安装完成后，Antigravity 会自动发现 `~/.gemini/config/plugins/compact-guard`。你也可以在 **Plugins → Installed → Compact Guard** 中随时一键开关（若桌面端列表尚未刷新，重启或刷新界面即可看到）。
-
 ---
 
-## 自定义配置
+## 自定义配置（升级不丢配置）
 
-直接修改插件目录下的 `config.json`，或通过环境变量覆盖：
+配置按 3 层优先级生效（高优先级覆盖低优先级）：
+1. **环境变量**（如 `COMPACT_GUARD_SWEET_SPOT=260K`）
+2. **个人持久配置文件**（`~/.gemini/config/compact-guard.json`，**`git pull` 升级插件不会覆盖**）
+3. **插件内置默认**（`config.json`）
+
+### 一条命令查看 / 修改 / 重置配置
+
+```bash
+# 查看当前生效配置（及 512K 窗口下的换算值）
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --show
+
+# 自由使用百分比或具体 Token 数修改（自动保存到 ~/.gemini/config/compact-guard.json）
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=330K
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set sweetSpot=50% --set maxCompactionsBeforeHandoff=5
+
+# 关闭某一档提醒，或一键恢复实测默认
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set hardCeiling=off
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
+```
+
+### 默认 `config.json`
 
 ```json
 {
-  "sweetSpotPct": 45,
-  "hardCeilingPct": 59,
-  "resetBelowPct": 25,
+  "sweetSpot": "48%",
+  "hardCeiling": "62%",
+  "resetBelow": "25%",
   "maxCompactionsBeforeHandoff": 4,
   "skipSubagents": true,
   "language": "auto",
   "hardBrake": false,
-  "hardBrakePct": 65
+  "hardBrakeAt": "70%"
 }
 ```
 
-| 配置项 | 环境变量覆盖 | 默认值 | 说明 |
+| 配置项 | 环境变量覆盖 | 默认值 | 支持格式 |
 | :--- | :--- | :---: | :--- |
-| `sweetSpotPct` | `COMPACT_GUARD_SWEET_SPOT_PCT` | `45` | 甜品点温和提醒阈值（512K 窗口约 `230k`）。 |
-| `hardCeilingPct` | `COMPACT_GUARD_HARD_CEILING_PCT` | `59` | 硬上限强提醒阈值（512K 窗口约 `300k`）。 |
-| `resetBelowPct` | `COMPACT_GUARD_RESET_BELOW_PCT` | `25` | 压缩后上下文低于此比例时自动重置本周期提醒。 |
-| `maxCompactionsBeforeHandoff` | `COMPACT_GUARD_MAX_COMPACTIONS` | `4` | 累计压缩达到该次数后建议做 `handoff` 开新对话。 |
-| `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | 自动跳过子 Agent 会话（`nesting_depth > 0`）。 |
-| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` 自动识别中英文，也可固定 `"zh"` 或 `"en"`。 |
-| `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选硬刹车模式：开启后达到 `hardBrakePct` 会拦截 **1 次**发送提醒你先压缩，再次发送即自动放行。 |
-| `hardBrakePct` | `COMPACT_GUARD_HARD_BRAKE_PCT` | `65` | 可选硬刹车阈值（512K 窗口约 `333k`）。 |
+| `sweetSpot` | `COMPACT_GUARD_SWEET_SPOT` | `"48%"` | 百分比（`"48%"`/`48`）、Token 数（`"250K"`/`"0.3M"`/`250000`）或 `null`/`"off"` |
+| `hardCeiling` | `COMPACT_GUARD_HARD_CEILING` | `"62%"` | 同上 |
+| `resetBelow` | `COMPACT_GUARD_RESET_BELOW` | `"25%"` | 同上 |
+| `maxCompactionsBeforeHandoff` | `COMPACT_GUARD_MAX_COMPACTIONS` | `4` | 整数（`0` 表示关闭老化提醒） |
+| `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
+| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` / `"zh"` / `"en"` |
+| `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选单次硬刹车开关 |
+| `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | 百分比、Token 数或 `null`/`"off"` |
 
 ---
 
