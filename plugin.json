@@ -1,0 +1,18 @@
+{
+  "name": "compact-guard",
+  "displayName": "Compact Guard",
+  "version": "1.0.0",
+  "description": "Zero-injection, ban-safe context window advisor for Antigravity: displays inline /compact sweet-spot and session-aging reminders without adding any tokens to the model or breaking KV cache.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "YOIMIYA66",
+    "url": "https://github.com/YOIMIYA66"
+  },
+  "homepage": "https://github.com/YOIMIYA66/antigravity-compact-guard",
+  "repository": "https://github.com/YOIMIYA66/antigravity-compact-guard",
+  "suggestedPrompts": [
+    "Show my current Compact Guard thresholds and explain how to customize them",
+    "Explain why Compact Guard uses zero-injection user_markdown hooks",
+    "Check whether my current conversation is near the 512K compaction sweet spot"
+  ]
+}

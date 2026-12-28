@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Compact Guard Logo">
+  <defs>
+    <!-- Shield outer luminous stroke (high contrast on both light and dark themes) -->
+    <linearGradient id="shieldBorder" x1="24" y1="20" x2="232" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+
+    <!-- Deep slate glass fill inside shield -->
+    <linearGradient id="shieldFill" x1="128" y1="24" x2="128" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+
+    <!-- Top inner specular highlight -->
+    <linearGradient id="glassSheen" x1="128" y1="28" x2="128" y2="124" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Context sweet-spot gauge gradient (0% -> 50% emerald to cyan) -->
+    <linearGradient id="gaugeSweet" x1="68" y1="176" x2="176" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="65%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+
+    <!-- Compaction chevron gradient -->
+    <linearGradient id="chevronGrad" x1="90" y1="96" x2="166" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+
+    <!-- Center core diamond glow -->
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle drop shadow for depth on light backgrounds -->
+    <filter id="softShadow" x="-12%" y="-10%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- Safe ~10% outer margin: shield spans x=34..222, y=24..232 -->
+  <g filter="url(#softShadow)">
+    <!-- Shield base -->
+    <path
+      d="M128 24 L214 54 C218 55.4 220 59.2 220 63.4 V126 C220 176.5 182.8 214.2 132.4 231.2 C129.5 232.2 126.5 232.2 123.6 231.2 C73.2 214.2 36 176.5 36 126 V63.4 C36 59.2 38 55.4 42 54 Z"
+      fill="url(#shieldFill)"
+      stroke="url(#shieldBorder)"
+      stroke-width="6.5"
+      stroke-linejoin="round"
+    />
+
+    <!-- Inner subtle bevel -->
+    <path
+      d="M128 34 L206 61.2 C208.5 62.1 210 64.4 210 67.1 V125.5 C210 170.5 176.8 204.6 131 220.4 C129.1 221.1 126.9 221.1 125 220.4 C79.2 204.6 46 170.5 46 125.5 V67.1 C46 64.4 47.5 62.1 50 61.2 Z"
+      fill="none"
+      stroke="#94A3B8"
+      stroke-opacity="0.16"
+      stroke-width="1.5"
+    />
+
+    <!-- Top glass sheen -->
+    <path
+      d="M128 31 L209 59.3 C211.6 60.2 213 62.4 213 65 V94 C185 110 158 117 128 117 C98 117 71 110 43 94 V65 C43 62.4 44.4 60.2 47 59.3 Z"
+      fill="url(#glassSheen)"
+    />
+  </g>
+
+  <!-- Context Window Ring (270-degree precision gauge centered at 128,128, r=56) -->
+  <!-- Full track: circumference = 2*pi*56 = 351.86; 270 deg = 263.9 -->
+  <circle
+    cx="128"
+    cy="128"
+    r="56"
+    fill="none"
+    stroke="#334155"
+    stroke-opacity="0.65"
+    stroke-width="10"
+    stroke-linecap="round"
+    stroke-dasharray="264 352"
+    transform="rotate(135 128 128)"
+  />
+
+  <!-- Sweet-spot active arc (~50% of 270 deg = 132) -->
+  <circle
+    cx="128"
+    cy="128"
+    r="56"
+    fill="none"
+    stroke="url(#gaugeSweet)"
+    stroke-width="10"
+    stroke-linecap="round"
+    stroke-dasharray="132 352"
+    transform="rotate(135 128 128)"
+  />
+
+  <!-- Warning ceiling marker arc (upper right accent) -->
+  <circle
+    cx="128"
+    cy="128"
+    r="56"
+    fill="none"
+    stroke="#F59E0B"
+    stroke-opacity="0.88"
+    stroke-width="10"
+    stroke-linecap="round"
+    stroke-dasharray="24 352"
+    transform="rotate(288 128 128)"
+  />
+
+  <!-- Sweet-spot 50% top calibration dot -->
+  <circle cx="128" cy="72" r="5.5" fill="#F8FAFC" stroke="#0EA5E9" stroke-width="2.5"/>
+
+  <!-- Soft radial core aura -->
+  <circle cx="128" cy="128" r="24" fill="url(#coreGlow)"/>
+
+  <!-- Inward compaction chevrons (symbolizing lossless context checkpointing) -->
+  <g stroke="url(#chevronGrad)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Left inward chevron -->
+    <polyline points="92,108 111,128 92,148"/>
+    <!-- Right inward chevron -->
+    <polyline points="164,108 145,128 164,148"/>
+  </g>
+
+  <!-- Central zero-injection crystal diamond -->
+  <polygon
+    points="128,113 141,128 128,143 115,128"
+    fill="#34D399"
+    stroke="#ECFDF5"
+    stroke-width="2.5"
+    stroke-linejoin="round"
+  />
+
+  <!-- Bottom crisp status pill indicator ("0-TOK" / clean balance bar) -->
+  <rect x="104" y="182" width="48" height="8" rx="4" fill="#1E293B" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="108" y="184.5" width="22" height="3" rx="1.5" fill="#34D399"/>
+  <circle cx="144" cy="186" r="2" fill="#38BDF8"/>
+</svg>

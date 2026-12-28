@@ -1,0 +1,10 @@
+{
+  "sweetSpotPct": 45,
+  "hardCeilingPct": 59,
+  "resetBelowPct": 25,
+  "maxCompactionsBeforeHandoff": 4,
+  "skipSubagents": true,
+  "language": "auto",
+  "hardBrake": false,
+  "hardBrakePct": 65
+}

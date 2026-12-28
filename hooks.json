@@ -1,0 +1,11 @@
+{
+  "compact-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python ./scripts/compact_guard.py || python3 ./scripts/compact_guard.py || py -3 ./scripts/compact_guard.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
