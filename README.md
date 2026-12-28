@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/logo.svg" width="128" height="128" alt="Compact Guard Logo" />
+  <img src="./assets/icon-hero.png" width="128" height="128" alt="Compact Guard Logo" />
   <h1>Compact Guard</h1>
   <p><strong>Zero-Injection, Ban-Safe, Fully Customizable Context Window Advisor for Google Antigravity</strong></p>
 
@@ -14,11 +14,11 @@
 
   <p>
     <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml"><img src="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <img src="https://img.shields.io/badge/Model_Token_Injection-0_tokens-10B981?style=flat-square" alt="0 Token Injection" />
-    <img src="https://img.shields.io/badge/Account_Ban_Risk-Zero_(Official_Hooks)-38BDF8?style=flat-square" alt="Zero Ban Risk" />
-    <img src="https://img.shields.io/badge/Surfaces-App_%C2%B7_CLI_%C2%B7_Web_%C2%B7_Mobile-8B5CF6?style=flat-square" alt="All Surfaces" />
-    <img src="https://img.shields.io/badge/Dependencies-Python_3_Stdlib_Only-6366F1?style=flat-square" alt="Zero Dependencies" />
-    <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" />
+    <img src="./assets/badges/model-token-injection-0-tokens.svg" alt="0 Token Injection" />
+    <img src="./assets/badges/account-ban-risk-zero-official-hooks.svg" alt="Zero Ban Risk" />
+    <img src="./assets/badges/surfaces-app-cli-web-mobile.svg" alt="All Surfaces" />
+    <img src="./assets/badges/dependencies-python-3-stdlib-only.svg" alt="Zero Dependencies" />
+    <img src="./assets/badges/license-mit.svg" alt="MIT License" />
   </p>
 </div>
 

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/logo.svg" width="128" height="128" alt="Compact Guard Logo" />
+  <img src="./assets/icon-hero.png" width="128" height="128" alt="Compact Guard Logo" />
   <h1>Compact Guard</h1>
   <p><strong>Google Antigravity 零注入、零封号风险、全自定义上下文甜品点护航插件</strong></p>
 
@@ -14,11 +14,11 @@
 
   <p>
     <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml"><img src="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <img src="https://img.shields.io/badge/模型_Token_注入-0_tokens-10B981?style=flat-square" alt="0 Token 注入" />
-    <img src="https://img.shields.io/badge/封号风险-零风险_(纯官方_Hooks)-38BDF8?style=flat-square" alt="零封号风险" />
-    <img src="https://img.shields.io/badge/多端同步-App_%C2%B7_CLI_%C2%B7_Web_%C2%B7_Mobile-8B5CF6?style=flat-square" alt="多端同步" />
-    <img src="https://img.shields.io/badge/运行依赖-仅_Python_3_标准库-6366F1?style=flat-square" alt="零依赖" />
-    <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" />
+    <img src="./assets/badges/zh/token-0-tokens.svg" alt="0 Token 注入" />
+    <img src="./assets/badges/zh/hooks.svg" alt="零封号风险" />
+    <img src="./assets/badges/zh/app-cli-web-mobile.svg" alt="多端同步" />
+    <img src="./assets/badges/zh/python-3.svg" alt="零依赖" />
+    <img src="./assets/badges/zh/license-mit.svg" alt="MIT License" />
   </p>
 </div>
 
