@@ -6,5 +6,10 @@
   "skipSubagents": true,
   "language": "auto",
   "hardBrake": false,
-  "hardBrakeAt": "70%"
+  "hardBrakeAt": "70%",
+  "deduplicateWithAutoCompact": true,
+  "coldMissEnabled": true,
+  "coldMissMinTokens": "180K",
+  "coldMissMaxHitPct": 20,
+  "thresholdsByModel": {}
 }
