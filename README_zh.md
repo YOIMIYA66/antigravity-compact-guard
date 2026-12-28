@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/icon-hero.png" width="128" height="128" alt="Compact Guard Logo" />
+  <img src="./assets/logo.svg" width="128" height="128" alt="Compact Guard Logo" />
   <h1>Compact Guard</h1>
   <p><strong>Google Antigravity 零注入、零封号风险、全自定义上下文甜品点护航插件</strong></p>
 
