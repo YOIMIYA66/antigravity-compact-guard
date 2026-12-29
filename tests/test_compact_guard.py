@@ -137,6 +137,18 @@ def build_fake_step_metadata(
     return _pb_bytes(ts_field, ts_msg) + _pb_bytes(4, usage)
 
 
+def build_real_step_metadata(
+    ts_seconds: int,
+    uncached: int = 1_000,
+    cached: int = 2_000,
+    ts_field: int = 7,
+    nanos: int = 0,
+) -> bytes:
+    ts_msg = build_fake_timestamp(ts_seconds, nanos)
+    usage = _pb_bytes(9, _pb_varint(2, uncached) + _pb_varint(5, cached))
+    return _pb_bytes(ts_field, ts_msg) + usage
+
+
 def insert_step_row(
     app_data_dir: Path,
     cid: str,
@@ -178,6 +190,8 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIsNone(cg.parse_threshold(0, 512_000))
         self.assertIsNone(cg.parse_threshold(float("inf"), 512_000))
         self.assertIsNone(cg.parse_threshold(float("nan"), 512_000))
+        self.assertIsNone(cg.parse_threshold(True, 512_000))
+        self.assertIsNone(cg.parse_threshold(False, 512_000))
 
     def test_protobuf_decoder_extracts_usage_and_cap(self) -> None:
         blob = build_fake_gen_metadata(
@@ -727,7 +741,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.5.0")
+            self.assertEqual(report["version"], "1.5.1")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -758,7 +772,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.5.0")
+            self.assertEqual(sub_report["version"], "1.5.1")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1029,8 +1043,8 @@ class CompactGuardTests(unittest.TestCase):
 
         # Mocked dispatch never spawns real processes
         with mock.patch.object(cg.sys, "platform", "win32"), mock.patch.object(
-            cg.subprocess, "Popen"
-        ) as mock_popen:
+            cg.shutil, "which", return_value="powershell.exe"
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
             self.assertTrue(cg.send_desktop_toast("T & <1>", "B '2'"))
             mock_popen.assert_called_once()
             args, kwargs = mock_popen.call_args
@@ -1040,10 +1054,11 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
             self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertTrue(kwargs["close_fds"])
             flags = kwargs["creationflags"]
             self.assertTrue(flags & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
             self.assertTrue(flags & getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
-            self.assertFalse(flags & getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
+            self.assertTrue(flags & getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
 
         with mock.patch.object(cg.sys, "platform", "darwin"), mock.patch.object(
             cg.shutil, "which", return_value="/usr/bin/osascript"
@@ -1069,7 +1084,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.5.0")
+        self.assertEqual(cg.VERSION, "1.5.1")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1078,7 +1093,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.5.0")
+        self.assertEqual(plugin["version"], "1.5.1")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -1320,6 +1335,14 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(cache_data["logPath"], str(log_path))
             self.assertEqual(cache_data["recordedAt"], int(now))
 
+            # Matching (timestamp, attempt) must skip rewriting the cache file
+            with mock.patch.object(cg, "_atomic_write_json_file") as mock_write:
+                res_same = cg.detect_latest_account_switch(
+                    log_path, now=now, cache_path=cache_file
+                )
+            self.assertIsNotNone(res_same)
+            self.assertFalse(mock_write.called)
+
             log_path.write_text("rotated noise only\n", encoding="utf-8")
             res_fb = cg.detect_latest_account_switch(log_path, now=now, cache_path=cache_file)
             self.assertIsNotNone(res_fb)
@@ -1485,11 +1508,11 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(state_low[cid3]["accountSwitchLastAction"], "advised")
             self.assertEqual(state_low[cid3]["lastNotifiedTier"], "account_switch_low")
 
-            # Handoff tier at compaction limit blocks in guard mode
+            # Handoff tier at compaction limit (above guard threshold) blocks in guard mode
             cid4 = "abababab-4444-4444-4444-444444444444"
-            app_dir4, art_dir4 = create_mock_env(tmp, cid4, 5_000, 145_000, compactions=4)
+            app_dir4, art_dir4 = create_mock_env(tmp, cid4, 10_000, 240_000, compactions=4)
             insert_step_row(
-                app_dir4, cid4, 100, 1, build_fake_step_metadata(last_llm, 5_000, 145_000)
+                app_dir4, cid4, 100, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
             )
             payload4 = dict(payload, conversationId=cid4, artifactDirectoryPath=str(art_dir4))
             res_handoff = cg.evaluate_hook(
@@ -1593,6 +1616,19 @@ class CompactGuardTests(unittest.TestCase):
                 "artifactDirectoryPath": str(art_dir),
                 "lastUserInput": "  /compact keep notes",
             }
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            (scratch / ".compact_guard_state.json").write_text(
+                json.dumps(
+                    {
+                        cid: {
+                            "accountSwitchLastTier": "high",
+                            "accountSwitchLastAction": "guard_blocked",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
             res = cg.evaluate_hook(
                 payload,
                 cfg=dict(cg.DEFAULT_CONFIG),
@@ -1606,6 +1642,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(state[cid]["accountSwitchHandledTs"], switch_ts)
             self.assertEqual(state[cid]["accountSwitchLastAction"], "manual_compact")
+            self.assertNotIn("accountSwitchLastTier", state[cid])
             claim = (
                 art_dir
                 / "scratch"
@@ -1965,7 +2002,6 @@ class CompactGuardTests(unittest.TestCase):
                 ("sweetSpot", "garbage"),
                 ("sweetSpot", "250%"),
                 ("sweetSpot", "0%"),
-                ("sweetSpot", "0"),
                 ("accountSwitchThreshold", "101%"),
                 ("language", "fr"),
                 ("language", "off"),
@@ -2059,7 +2095,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.5.0")
+            self.assertEqual(report["version"], "1.5.1")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")
@@ -2226,6 +2262,597 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("硬刹车", hb_zh[0])
         hb_en = cg.build_toast_content("hard_brake", metrics, 72.3, "en", dict(cg.DEFAULT_CONFIG))
         self.assertIn("Hard Brake", hb_en[0])
+
+    def test_post_switch_user_input_nanos_timestamp_does_not_suppress_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 1), encoding="utf-8")
+
+            cid = "10101010-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_real_step_metadata(last_llm, 10_000, 240_000)
+            )
+            user_input_blob = _pb_bytes(
+                7, build_fake_timestamp(switch_ts + 50, 123456789)
+            )
+            insert_step_row(app_dir, cid, 11, 1, user_input_blob)
+
+            self.assertFalse(cg._step_blob_has_positive_usage(user_input_blob))
+            self.assertAlmostEqual(
+                cg._parse_proto_timestamp(user_input_blob),
+                switch_ts + 50 + 0.123456789,
+                places=6,
+            )
+            metrics = cg.read_conversation_metrics(app_dir, cid)
+            self.assertIsNotNone(metrics)
+            assert metrics is not None
+            self.assertEqual(metrics["lastLlmCallTs"], float(last_llm))
+
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续执行",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertEqual(res.get("terminationBehavior"), "terminate")
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("换号冷读保护", md)
+
+    def test_doctor_rotated_log_falls_back_to_app_cache_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ws = tmp / "ws"
+            ws.mkdir()
+            ufile = tmp / "user.json"
+            cid = "20202020-1111-1111-1111-111111111111"
+            app_dir, _art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            rotated_log = tmp / "rotated.log"
+            rotated_log.write_text("rotated noise only\n", encoding="utf-8")
+            cache_path = app_dir / ".agy_last_account_switch.json"
+            cache_content = json.dumps(
+                {
+                    "timestamp": switch_ts,
+                    "attempt": 4,
+                    "logPath": str(rotated_log),
+                    "recordedAt": int(now) - 60,
+                }
+            )
+            cache_path.write_text(cache_content, encoding="utf-8")
+
+            with mock.patch.object(
+                cg, "language_server_log_path", return_value=rotated_log
+            ), mock.patch.dict(
+                os.environ, {"COMPACT_GUARD_LS_LOG_PATH": ""}, clear=False
+            ), mock.patch.object(cg, "_atomic_write_json_file") as mock_write:
+                report = cg.build_doctor_report(
+                    plugin_root=ROOT,
+                    workspace_dir=ws,
+                    user_cfg_file=ufile,
+                    app_data_dir=app_dir,
+                    now=now,
+                )
+            status = report["accountSwitchStatus"]
+            self.assertTrue(status["logFound"])
+            self.assertEqual(status["lastSwitchTimestamp"], switch_ts)
+            self.assertEqual(status["lastSwitchAttempt"], 4)
+            self.assertEqual(cache_path.read_text(encoding="utf-8"), cache_content)
+            self.assertFalse(mock_write.called)
+
+    def test_account_switch_low_context_never_blocks_at_compaction_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 3), encoding="utf-8")
+            cid = "30303030-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 6_000, 50_000, compactions=4)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_real_step_metadata(last_llm, 6_000, 50_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertNotIn("terminationBehavior", res)
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md.startswith("> [!NOTE]"))
+            self.assertIn("换号冷读提醒", md)
+            state = json.loads(
+                (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state[cid]["accountSwitchLastTier"], "low")
+            self.assertEqual(state[cid]["accountSwitchLastAction"], "advised")
+
+    def test_account_switch_handoff_copy_advise_and_hard_ceiling_reason(self) -> None:
+        resolved = {
+            "sweetSpot": 245_760,
+            "hardCeiling": 317_440,
+            "resetBelow": 128_000,
+            "hardBrakeAt": 358_400,
+            "coldMissMinTokens": 180_000,
+            "accountSwitchThreshold": 204_800,
+        }
+        advise_metrics = {
+            "totalInput": 250_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 88.5,
+            "compactionCount": 4,
+        }
+        advise_cfg = dict(cg.DEFAULT_CONFIG, accountSwitchGuard="advise")
+        for lang in ("zh", "en"):
+            for style in ("card", "compact", "detailed"):
+                md = cg.build_notice_markdown(
+                    "account_switch_handoff",
+                    advise_metrics,
+                    48.8,
+                    lang,
+                    dict(advise_cfg, noticeStyle=style),
+                    resolved,
+                )
+                self.assertNotIn("本轮已暂停", md)
+                self.assertNotIn("paused", md.lower())
+            title, body = cg.build_toast_content(
+                "account_switch_handoff", advise_metrics, 48.8, lang, advise_cfg
+            )
+            self.assertNotIn("本轮已暂停", title + body)
+            self.assertNotIn("paused", (title + body).lower())
+            block = cg.build_account_switch_block_message(
+                "account_switch_handoff", advise_metrics, 48.8, lang, advise_cfg
+            )
+            self.assertNotIn("本轮已暂停", block)
+            self.assertNotIn("paused", block.lower())
+
+        hard_metrics = {
+            "totalInput": 330_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 88.5,
+            "compactionCount": 0,
+        }
+        guard_cfg = dict(cg.DEFAULT_CONFIG)
+        for lang, forbidden in (("zh", "已达压缩上限"), ("en", "compaction limit")):
+            for style in ("card", "compact", "detailed"):
+                md = cg.build_notice_markdown(
+                    "account_switch_handoff",
+                    hard_metrics,
+                    64.5,
+                    lang,
+                    dict(guard_cfg, noticeStyle=style),
+                    resolved,
+                )
+                haystack = md.lower() if lang == "en" else md
+                self.assertNotIn(forbidden, haystack)
+            title, body = cg.build_toast_content(
+                "account_switch_handoff", hard_metrics, 64.5, lang, guard_cfg
+            )
+            haystack = (title + " " + body).lower() if lang == "en" else title + " " + body
+            self.assertNotIn(forbidden, haystack)
+            block = cg.build_account_switch_block_message(
+                "account_switch_handoff", hard_metrics, 64.5, lang, guard_cfg
+            )
+            haystack = block.lower() if lang == "en" else block
+            self.assertNotIn(forbidden, haystack)
+
+    def test_account_switch_threshold_off_never_renders_below_off(self) -> None:
+        metrics = {
+            "totalInput": 150_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 90.0,
+            "compactionCount": 0,
+        }
+        resolved = {
+            "sweetSpot": 245_760,
+            "hardCeiling": 317_440,
+            "resetBelow": 128_000,
+            "hardBrakeAt": 358_400,
+            "coldMissMinTokens": 180_000,
+            "accountSwitchThreshold": None,
+        }
+        cfg = dict(cg.DEFAULT_CONFIG, accountSwitchThreshold="off")
+        for lang in ("zh", "en"):
+            for style in ("card", "compact", "detailed"):
+                md = cg.build_notice_markdown(
+                    "account_switch_low",
+                    metrics,
+                    29.3,
+                    lang,
+                    dict(cfg, noticeStyle=style),
+                    resolved,
+                )
+                self.assertNotIn("低于 off", md)
+                self.assertNotIn("below off", md.lower())
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 5), encoding="utf-8")
+            cid = "50505050-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 140_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_real_step_metadata(last_llm, 10_000, 140_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG, accountSwitchThreshold="off"),
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertNotIn("terminationBehavior", res)
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("低于 off", md)
+            self.assertNotIn("below off", md.lower())
+
+            # With the guard threshold off, hard ceiling still escalates to handoff
+            cid2 = "50505050-2222-2222-2222-222222222222"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 10_000, 320_000)
+            insert_step_row(
+                app_dir2, cid2, 10, 1, build_real_step_metadata(last_llm, 10_000, 320_000)
+            )
+            payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art_dir2))
+            res2 = cg.evaluate_hook(
+                payload2,
+                cfg=dict(cg.DEFAULT_CONFIG, accountSwitchThreshold="off"),
+                app_data_dir=app_dir2,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertEqual(res2.get("terminationBehavior"), "terminate")
+            state2 = json.loads(
+                (art_dir2 / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state2[cid2]["accountSwitchLastTier"], "handoff")
+
+    def test_hard_ceiling_at_compaction_limit_dedups_next_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cid = "70707070-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 320_000, compactions=4)
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            cfg = dict(cg.DEFAULT_CONFIG)
+            res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("硬上限", md)
+            state = json.loads(
+                (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("hard_ceiling", state[cid]["notified"])
+            self.assertIn("handoff", state[cid]["notified"])
+            self.assertEqual(state[cid]["lastNotifiedTier"], "hard_ceiling")
+            self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
+
+    def test_claim_fail_open_metadata_and_state_save_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            state_path = tmp / "scratch" / ".compact_guard_state.json"
+            with mock.patch.object(cg.os, "open", side_effect=OSError("denied")):
+                self.assertTrue(
+                    cg._try_claim_account_switch(
+                        state_path, "cid", 1_700_000_300, now=1_700_000_400
+                    )
+                )
+            self.assertTrue(
+                cg._try_claim_account_switch(
+                    state_path, "cid", 1_700_000_300, now=1_700_000_400
+                )
+            )
+            claim = (
+                state_path.parent
+                / f".agy_account_switch_{cg._safe_conversation_id('cid')}_{1_700_000_300}.claim"
+            )
+            self.assertTrue(claim.is_file())
+            claim_data = json.loads(claim.read_text(encoding="utf-8"))
+            self.assertEqual(claim_data["plugin"], "compact-guard")
+            self.assertEqual(float(claim_data["ts"]), 1_700_000_400.0)
+            self.assertFalse(
+                cg._try_claim_account_switch(
+                    state_path, "cid", 1_700_000_300, now=1_700_000_400
+                )
+            )
+
+            last_llm = 1_700_000_000
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 2), encoding="utf-8")
+            cid = "80808080-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_real_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            with mock.patch.object(cg, "_save_state", side_effect=OSError("disk full")):
+                res = cg.evaluate_hook(
+                    payload,
+                    cfg=dict(cg.DEFAULT_CONFIG),
+                    app_data_dir=app_dir,
+                    ls_log_path=log_path,
+                    now=now,
+                )
+            self.assertEqual(res, {})
+            with mock.patch.object(cg, "_save_state", return_value=False):
+                res_false = cg.evaluate_hook(
+                    payload,
+                    cfg=dict(cg.DEFAULT_CONFIG),
+                    app_data_dir=app_dir,
+                    ls_log_path=log_path,
+                    now=now,
+                )
+            self.assertEqual(res_false, {})
+
+    def test_cli_set_zero_false_booleans_and_model_tombstones(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ufile = td_path / "compact-guard.json"
+            with redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    [
+                        "--set",
+                        "sweetSpot=0",
+                        "--set",
+                        "hardCeiling=false",
+                        "--set",
+                        "accountSwitchThreshold=0",
+                        "--set",
+                        "skipSubagents=true",
+                        "--set",
+                        "hardBrake=false",
+                        "--set",
+                        "deduplicateWithAutoCompact=false",
+                        "--set",
+                        "coldMissEnabled=on",
+                        "--set",
+                        'thresholdsByModel={"Claude":null,"Gemini":{"sweetSpot":"45%"}}',
+                    ],
+                    user_cfg_file=ufile,
+                    workspace_dir=td_path,
+                )
+            self.assertEqual(rc, 0)
+            persisted = json.loads(ufile.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["sweetSpot"], "off")
+            self.assertEqual(persisted["hardCeiling"], "off")
+            self.assertEqual(persisted["accountSwitchThreshold"], "off")
+            self.assertIs(persisted["skipSubagents"], True)
+            self.assertIs(persisted["hardBrake"], False)
+            self.assertIs(persisted["deduplicateWithAutoCompact"], False)
+            self.assertIs(persisted["coldMissEnabled"], True)
+            self.assertEqual(
+                persisted["thresholdsByModel"],
+                {"Claude": None, "Gemini": {"sweetSpot": "45%"}},
+            )
+            loaded = cg.load_config(
+                plugin_root=ROOT, workspace_dir=td_path, user_cfg_file=ufile
+            )
+            self.assertNotIn("Claude", loaded["thresholdsByModel"])
+            self.assertEqual(loaded["thresholdsByModel"]["Gemini"], {"sweetSpot": "45%"})
+
+            for key in (
+                "skipSubagents",
+                "hardBrake",
+                "deduplicateWithAutoCompact",
+                "coldMissEnabled",
+                "desktopToast",
+            ):
+                with self.subTest(key=key):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        rc_bad = cg.run_cli_config(
+                            ["--set", f"{key}=tru"],
+                            user_cfg_file=ufile,
+                            workspace_dir=td_path,
+                        )
+                    self.assertEqual(rc_bad, 2)
+                    self.assertIn(key, err.getvalue())
+
+            err_dup = io.StringIO()
+            with redirect_stderr(err_dup):
+                rc_dup = cg.run_cli_config(
+                    [
+                        "--set",
+                        'thresholdsByModel={"Claude":{"sweetSpot":"40%"},"claude":{"hardCeiling":"60%"}}',
+                    ],
+                    user_cfg_file=ufile,
+                    workspace_dir=td_path,
+                )
+            self.assertEqual(rc_dup, 2)
+            self.assertIn("thresholdsByModel", err_dup.getvalue())
+
+    def test_detect_latest_account_switch_scans_small_no_match_log_once(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_path = tmp / "small.log"
+            log_path.write_text("ordinary log line\nno auth here\n", encoding="utf-8")
+            now = 1_700_000_400.0
+            calls = {"n": 0}
+            real_iter = cg._iter_auth_login_matches
+
+            def spy_iter(text, ref_ts, max_ts=None):
+                calls["n"] += 1
+                yield from real_iter(text, ref_ts, max_ts)
+
+            with mock.patch.object(cg, "_iter_auth_login_matches", side_effect=spy_iter):
+                res = cg.detect_latest_account_switch(
+                    log_path, now=now, cache_path=tmp / "none.json"
+                )
+            self.assertIsNone(res)
+            self.assertEqual(calls["n"], 1)
+
+    def test_cold_miss_ignores_sibling_when_dedup_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cid = "90909090-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(
+                tmp,
+                cid,
+                uncached=190_000,
+                cached=10_000,
+                compactions=0,
+                prev_usage=(10_000, 180_000),
+            )
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            (scratch / ".auto_compact_state.json").write_text(
+                json.dumps({cid: {"accountSwitchHandledTs": 1_700_000_300}}),
+                encoding="utf-8",
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG, deduplicateWithAutoCompact=False),
+                app_data_dir=app_dir,
+                ls_log_path=tmp / "missing.log",
+                now=1_700_000_400.0,
+            )
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("冷缓存提醒", md)
+
+    def test_detect_sibling_auto_compact_ignores_stale_brain_when_host_config_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_home = tmp / "home"
+            config_dir = fake_home / ".gemini" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.json").write_text(
+                json.dumps({"plugins": {}}), encoding="utf-8"
+            )
+            root = tmp / "elsewhere" / "plugins" / "compact-guard"
+            root.mkdir(parents=True)
+            app_dir = tmp / "app"
+            scratch = app_dir / "brain" / "cid1" / "scratch"
+            scratch.mkdir(parents=True)
+            (scratch / ".auto_compact_state.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(Path, "home", return_value=fake_home), mock.patch.dict(
+                os.environ, {"PLUGIN_ROOT": ""}, clear=False
+            ):
+                self.assertFalse(
+                    cg.detect_sibling_auto_compact(
+                        plugin_root=root, app_data_dir=app_dir
+                    )
+                )
+
+    def test_advise_silent_mode_does_not_claim_sibling_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            switch_ts = 1_700_000_300
+            now = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 6), encoding="utf-8")
+            cid = "91919191-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_real_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG,
+                    accountSwitchGuard="advise",
+                    noticeStyle="off",
+                    desktopToast=False,
+                ),
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertEqual(res, {})
+            claim = (
+                art_dir
+                / "scratch"
+                / f".agy_account_switch_{cg._safe_conversation_id(cid)}_{int(switch_ts)}.claim"
+            )
+            self.assertFalse(claim.exists())
+
+    def test_parse_gen_metadata_picks_first_non_empty_model_field(self) -> None:
+        f4 = _pb_varint(2, 1_000) + _pb_varint(5, 2_000)
+        f9 = _pb_bytes(10, _pb_varint(4, 512_000))
+        f1 = (
+            _pb_bytes(4, f4)
+            + _pb_bytes(9, f9)
+            + _pb_bytes(21, b"")
+            + _pb_bytes(21, b"   ")
+            + _pb_bytes(21, b" Gemini Y ")
+        )
+        parsed = cg.parse_gen_metadata(_pb_bytes(1, f1))
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["modelName"], "Gemini Y")
+
+    def test_send_desktop_toast_which_guards_and_length_caps(self) -> None:
+        with mock.patch.object(cg.sys, "platform", "win32"), mock.patch.object(
+            cg.shutil, "which", return_value=None
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
+            self.assertFalse(cg.send_desktop_toast("T", "B"))
+            self.assertFalse(mock_popen.called)
+        with mock.patch.object(cg.sys, "platform", "darwin"), mock.patch.object(
+            cg.shutil, "which", return_value=None
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
+            self.assertFalse(cg.send_desktop_toast("T", "B"))
+            self.assertFalse(mock_popen.called)
+        with mock.patch.object(cg.sys, "platform", "win32"), mock.patch.object(
+            cg.shutil, "which", return_value="powershell.exe"
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
+            long_title = "T" * 300
+            long_body = "B" * 800
+            self.assertTrue(cg.send_desktop_toast(long_title, long_body))
+            kwargs = mock_popen.call_args[1]
+            self.assertLessEqual(len(kwargs["env"]["CG_TOAST_TITLE"]), 120)
+            self.assertLessEqual(len(kwargs["env"]["CG_TOAST_BODY"]), 400)
+            self.assertTrue(kwargs["close_fds"])
 
 
 if __name__ == "__main__":

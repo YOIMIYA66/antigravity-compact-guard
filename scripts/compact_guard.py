@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.5.0: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.5.1: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -29,19 +29,33 @@ from __future__ import annotations
 import json
 import math
 import os
-import platform
 import re
-import shutil
-import sqlite3
-import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
-VERSION = "1.5.0"
+def __getattr__(name: str) -> Any:
+    if name == "sqlite3":
+        import sqlite3
+        return sqlite3
+    if name == "subprocess":
+        import subprocess
+        return subprocess
+    if name == "platform":
+        import platform
+        return platform
+    if name == "shutil":
+        import shutil
+        return shutil
+    if name == "datetime":
+        from datetime import datetime
+        return datetime
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+VERSION = "1.5.1"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
 VALID_LANGUAGES = ("auto", "zh", "en")
@@ -165,7 +179,7 @@ def parse_threshold(value: Any, ctx_cap: int) -> Optional[int]:
       - "48%" or number in (0, 100]             -> percentage of ctx_cap
       - "250K" / "0.3M" / number > 100          -> absolute token count
     """
-    if value is None or value is False:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         if isinstance(value, float) and not math.isfinite(value):
@@ -344,16 +358,20 @@ def parse_gen_metadata(blob: bytes) -> Optional[Dict[str, Any]]:
     if total_input <= 0:
         return None
 
-    model_fields = _get_fields(f1, 21)
-    model_name = (
-        model_fields[0].decode("utf-8", "replace")
-        if model_fields and isinstance(model_fields[0], (bytes, bytearray))
-        else ""
-    )
+    model_name = ""
+    for raw_model in _get_fields(f1, 21):
+        if isinstance(raw_model, (bytes, bytearray)):
+            candidate = raw_model.decode("utf-8", "replace").strip()
+            if candidate:
+                model_name = candidate
+                break
     if not model_name:
-        top_model_fields = _get_fields(top, 21)
-        if top_model_fields and isinstance(top_model_fields[0], (bytes, bytearray)):
-            model_name = top_model_fields[0].decode("utf-8", "replace")
+        for raw_model in _get_fields(top, 21):
+            if isinstance(raw_model, (bytes, bytearray)):
+                candidate = raw_model.decode("utf-8", "replace").strip()
+                if candidate:
+                    model_name = candidate
+                    break
 
     ctx_cap = DEFAULT_CTX_CAP
     f9_list = _get_fields(f1, 9)
@@ -494,40 +512,41 @@ def _fields_usage_total(fields: Optional[List[Tuple[int, int, Any]]]) -> int:
     return int(usage_map.get(2, 0) or 0) + int(usage_map.get(5, 0) or 0)
 
 
-def _fields_have_nested_usage(
-    fields: Optional[List[Tuple[int, int, Any]]], depth: int = 0
-) -> bool:
-    if not fields or depth > 5:
+def _step_fields_have_usage(fields: Optional[List[Tuple[int, int, Any]]]) -> bool:
+    """Check explicit LLM usage locations only (never arbitrary nested messages)."""
+    if not fields:
         return False
-    if depth > 0 and _fields_usage_total(fields) > 0:
-        return True
     for field_num, wire_type, val in fields:
         if wire_type != 2 or not isinstance(val, (bytes, bytearray, memoryview)):
             continue
-        sub = decode_protobuf(bytes(val))
-        if not sub:
-            continue
-        if field_num == 4 and _fields_usage_total(sub) > 0:
-            return True
-        if _fields_have_nested_usage(sub, depth + 1):
-            return True
+        if field_num in (9, 4):
+            sub = decode_protobuf(bytes(val))
+            if sub and _fields_usage_total(sub) > 0:
+                return True
+        elif field_num == 1:
+            sub = decode_protobuf(bytes(val))
+            if not sub:
+                continue
+            for sub_field, sub_wt, sub_val in sub:
+                if (
+                    sub_field == 4
+                    and sub_wt == 2
+                    and isinstance(sub_val, (bytes, bytearray, memoryview))
+                ):
+                    usage = decode_protobuf(bytes(sub_val))
+                    if usage and _fields_usage_total(usage) > 0:
+                        return True
     return False
 
 
 def _step_blob_has_positive_usage(blob: bytes) -> bool:
     try:
-        if parse_gen_metadata(blob) is not None:
-            return True
+        fields = decode_protobuf(blob)
     except Exception:
-        pass
-    fields = decode_protobuf(blob)
+        return False
     if not fields:
         return False
-    if _fields_usage_total(fields) > 0 and any(
-        f in _STEP_TIMESTAMP_FIELDS for f, _wt, _val in fields
-    ):
-        return True
-    return _fields_have_nested_usage(fields, 0)
+    return _step_fields_have_usage(fields)
 
 
 # ---------------------------------------------------------------------------
@@ -569,7 +588,9 @@ def _merge_dict_with_legacy(cfg: Dict[str, Any], loaded: Dict[str, Any]) -> None
                     if not isinstance(mk, str) or not mk.strip():
                         continue
                     if mv is None:
-                        merged.pop(mk, None)
+                        mk_low = mk.lower()
+                        for existing_k in [ek for ek in list(merged.keys()) if ek.lower() == mk_low]:
+                            merged.pop(existing_k, None)
                     elif isinstance(mv, dict):
                         prev = merged.get(mk)
                         merged[mk] = {**(prev if isinstance(prev, dict) else {}), **mv}
@@ -832,6 +853,8 @@ def resolve_app_data_dir(payload: Dict[str, Any]) -> Path:
 def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
     if not db_path.is_file():
         return None
+    import sqlite3
+
     posix = db_path.as_posix()
     for suffix in ("?mode=ro", "?mode=ro&immutable=1"):
         try:
@@ -893,15 +916,23 @@ def _extract_last_llm_call_ts(conn: sqlite3.Connection) -> Optional[float]:
     """Find the newest steps metadata blob with real LLM usage and a timestamp."""
     try:
         try:
-            rows = conn.execute("SELECT * FROM steps ORDER BY idx DESC LIMIT 256").fetchall()
+            rows = conn.execute(
+                "SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC LIMIT 40"
+            ).fetchall()
         except Exception:
             try:
-                rows = conn.execute("SELECT * FROM steps ORDER BY rowid DESC LIMIT 256").fetchall()
+                rows = conn.execute(
+                    "SELECT * FROM steps ORDER BY idx DESC LIMIT 40"
+                ).fetchall()
             except Exception:
-                rows = conn.execute("SELECT * FROM steps LIMIT 256").fetchall()
+                try:
+                    rows = conn.execute(
+                        "SELECT * FROM steps ORDER BY rowid DESC LIMIT 40"
+                    ).fetchall()
+                except Exception:
+                    return None
     except Exception:
         return None
-    best_ts: Optional[float] = None
     for row in rows:
         blobs: List[bytes] = []
         for val in row:
@@ -914,15 +945,15 @@ def _extract_last_llm_call_ts(conn: sqlite3.Connection) -> Optional[float]:
         row_ts: Optional[float] = None
         row_has_usage = False
         for blob in blobs:
+            if not _step_blob_has_positive_usage(blob):
+                continue
             ts = _parse_proto_timestamp(blob)
             if ts is not None and (row_ts is None or ts > row_ts):
                 row_ts = ts
-            if _step_blob_has_positive_usage(blob):
-                row_has_usage = True
-        if row_ts is not None and row_has_usage:
-            if best_ts is None or row_ts > best_ts:
-                best_ts = row_ts
-    return best_ts
+            row_has_usage = True
+        if row_has_usage and row_ts is not None:
+            return row_ts
+    return None
 
 
 def read_conversation_metrics(app_data_dir: Path, conversation_id: str) -> Optional[Dict[str, Any]]:
@@ -1066,13 +1097,22 @@ def _load_state(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def _save_state(path: Path, state: Dict[str, Any]) -> None:
+def _save_state(path: Path, state: Dict[str, Any]) -> bool:
     try:
         _atomic_write_json_file(path, state)
         if path.name.startswith(".compact_guard_state_") and path.name.endswith(".json"):
             _prune_fallback_state_files(path.parent)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def _persist_state(path: Path, state: Dict[str, Any]) -> bool:
+    try:
+        result = _save_state(path, state)
+    except Exception:
+        return False
+    return result is not False
 
 
 def _load_sibling_auto_compact_conv(state_path: Path, conversation_id: str) -> Dict[str, Any]:
@@ -1102,16 +1142,27 @@ def _try_claim_account_switch(
             except OSError:
                 pass
         claim_path = _account_switch_claim_path(state_path, conversation_id, switch_ts)
+    except OSError:
+        return True
+    try:
         fd = os.open(str(claim_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
+    try:
+        payload = json.dumps(
+            {"plugin": "compact-guard", "ts": _clean_timestamp(now_s)}
+        ).encode("utf-8")
+        os.write(fd, payload)
+    except OSError:
+        return True
+    finally:
         try:
             os.close(fd)
         except OSError:
             pass
-        return True
-    except FileExistsError:
-        return False
-    except Exception:
-        return False
+    return True
 
 
 def _auto_compact_notified_handoff(
@@ -1177,8 +1228,11 @@ def _clean_timestamp(ts: float) -> Any:
     return int(ts) if float(ts).is_integer() else float(ts)
 
 
-def _iter_auth_login_matches(text: str, ref_ts: float):
+def _iter_auth_login_matches(text: str, ref_ts: float, max_ts: Optional[float] = None):
+    from datetime import datetime
+
     ref_year = datetime.fromtimestamp(ref_ts).year
+    max_candidate_ts = (float(max_ts) if max_ts is not None else float(ref_ts)) + 86_400.0
     for match in _AUTH_LOGIN_DONE_RE.finditer(text):
         try:
             month = int(match.group(1))
@@ -1198,7 +1252,7 @@ def _iter_auth_login_matches(text: str, ref_ts: float):
             except (ValueError, OverflowError, OSError):
                 continue
             candidate = base + frac
-            if candidate <= ref_ts + 86_400.0:
+            if candidate <= max_candidate_ts:
                 cand_ts = candidate
                 break
         if cand_ts is None:
@@ -1206,11 +1260,39 @@ def _iter_auth_login_matches(text: str, ref_ts: float):
         yield cand_ts, attempt
 
 
+def _read_cached_account_switch(
+    cache_path: Optional[Path], now_ts: float
+) -> Optional[Dict[str, Any]]:
+    if cache_path is None or not cache_path.is_file():
+        return None
+    try:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(cached, dict):
+        return None
+    try:
+        cts = float(cached.get("timestamp"))
+        c_attempt = int(cached.get("attempt", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(cts):
+        return None
+    if cts <= now_ts + 86_400.0 and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S:
+        return {
+            "timestamp": _clean_timestamp(cts),
+            "attempt": c_attempt,
+            "fromCache": True,
+        }
+    return None
+
+
 def detect_latest_account_switch(
     log_path: Optional[Any] = None,
     *,
     now: Optional[float] = None,
     cache_path: Optional[Any] = None,
+    write_cache: bool = True,
 ) -> Optional[Dict[str, Any]]:
     now_ts = float(now) if now is not None else time.time()
     effective_path = (
@@ -1227,74 +1309,85 @@ def detect_latest_account_switch(
     latest_ts: Optional[float] = None
     latest_attempt: int = 0
     if effective_path.is_file():
-        for window in _ACCOUNT_SWITCH_TAIL_WINDOWS:
-            try:
-                size = effective_path.stat().st_size
+        try:
+            st = effective_path.stat()
+        except OSError:
+            st = None
+        if st is not None:
+            size = int(st.st_size)
+            skew_ref = max(now_ts, float(st.st_mtime))
+            for window in _ACCOUNT_SWITCH_TAIL_WINDOWS:
                 start = max(0, size - window)
-                with effective_path.open("rb") as fh:
-                    if start > 0:
-                        fh.seek(start - 1)
-                        raw = fh.read(window + 1)
-                        if raw[:1] == b"\n":
-                            raw = raw[1:]
+                try:
+                    with effective_path.open("rb") as fh:
+                        if start > 0:
+                            fh.seek(start - 1)
+                            raw = fh.read(window + 1)
+                            if raw[:1] == b"\n":
+                                raw = raw[1:]
+                            else:
+                                nl = raw.find(b"\n")
+                                raw = raw[nl + 1 :] if nl != -1 else b""
                         else:
-                            nl = raw.find(b"\n")
-                            raw = raw[nl + 1 :] if nl != -1 else b""
-                    else:
-                        raw = fh.read(window)
-            except Exception:
-                continue
-            text = raw.decode("utf-8", errors="replace")
-            best_ts: Optional[float] = None
-            best_attempt = 0
-            for cand_ts, attempt in _iter_auth_login_matches(text, now_ts):
-                if best_ts is None or cand_ts >= best_ts:
-                    best_ts = cand_ts
-                    best_attempt = attempt
-            if best_ts is not None:
-                latest_ts = best_ts
-                latest_attempt = best_attempt
-                break
+                            raw = fh.read(window)
+                except Exception:
+                    raw = None
+                if raw is None:
+                    break
+                text = raw.decode("utf-8", errors="replace")
+                best_ts: Optional[float] = None
+                best_attempt = 0
+                for cand_ts, attempt in _iter_auth_login_matches(text, now_ts, skew_ref):
+                    if best_ts is None or cand_ts >= best_ts:
+                        best_ts = cand_ts
+                        best_attempt = attempt
+                if best_ts is not None:
+                    latest_ts = best_ts
+                    latest_attempt = best_attempt
+                    break
+                if start == 0:
+                    break
 
     if latest_ts is not None:
         cleaned_ts = _clean_timestamp(latest_ts)
         result: Dict[str, Any] = {"timestamp": cleaned_ts, "attempt": int(latest_attempt)}
-        if effective_cache is not None:
+        if effective_cache is not None and write_cache:
+            should_write = True
             try:
-                _atomic_write_json_file(
-                    effective_cache,
-                    {
-                        "timestamp": cleaned_ts,
-                        "attempt": int(latest_attempt),
-                        "logPath": str(effective_path),
-                        "recordedAt": int(now_ts),
-                    },
-                )
+                if effective_cache.is_file():
+                    existing = json.loads(effective_cache.read_text(encoding="utf-8"))
+                    if isinstance(existing, dict):
+                        try:
+                            ets = float(existing.get("timestamp"))
+                            eattempt = int(existing.get("attempt", 0) or 0)
+                        except (TypeError, ValueError):
+                            ets = None
+                            eattempt = None
+                        if (
+                            ets is not None
+                            and math.isfinite(ets)
+                            and ets == float(cleaned_ts)
+                            and eattempt == int(latest_attempt)
+                        ):
+                            should_write = False
             except Exception:
-                pass
+                should_write = True
+            if should_write:
+                try:
+                    _atomic_write_json_file(
+                        effective_cache,
+                        {
+                            "timestamp": cleaned_ts,
+                            "attempt": int(latest_attempt),
+                            "logPath": str(effective_path),
+                            "recordedAt": int(now_ts),
+                        },
+                    )
+                except Exception:
+                    pass
         return result
 
-    if effective_cache is not None and effective_cache.is_file():
-        try:
-            cached = json.loads(effective_cache.read_text(encoding="utf-8"))
-        except Exception:
-            cached = None
-        if isinstance(cached, dict):
-            try:
-                cts = float(cached.get("timestamp"))
-                c_attempt = int(cached.get("attempt", 0) or 0)
-            except (TypeError, ValueError):
-                cts = None
-                c_attempt = 0
-            if cts is not None and not math.isfinite(cts):
-                cts = None
-            if cts is not None and cts <= now_ts + 86_400.0 and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S:
-                return {
-                    "timestamp": _clean_timestamp(cts),
-                    "attempt": c_attempt,
-                    "fromCache": True,
-                }
-    return None
+    return _read_cached_account_switch(effective_cache, now_ts)
 
 
 # ---------------------------------------------------------------------------
@@ -1329,6 +1422,15 @@ def _is_account_switch_tier(tier: str) -> bool:
     return tier == "account_switch" or tier.startswith("account_switch_")
 
 
+def _account_switch_at_compaction_limit(metrics: Dict[str, Any], cfg: Dict[str, Any]) -> bool:
+    try:
+        compactions = int(metrics.get("compactionCount", 0))
+        max_comp = int(cfg.get("maxCompactionsBeforeHandoff", 4))
+    except (TypeError, ValueError):
+        return False
+    return max_comp > 0 and compactions >= max_comp
+
+
 def _build_account_switch_markdown(
     tier: str,
     metrics: Dict[str, Any],
@@ -1345,32 +1447,54 @@ def _build_account_switch_markdown(
     compactions = int(metrics["compactionCount"])
     pct_i = int(round(pct))
     bar = render_progress_bar(pct, width=10)
+    guard_tok = resolved.get("accountSwitchThreshold")
     guard_lbl = format_threshold_label(
         cfg.get("accountSwitchThreshold", "40%"),
-        resolved.get("accountSwitchThreshold"),
+        guard_tok,
         ctx_cap,
     )
     mode = _coerce_account_switch_mode(cfg.get("accountSwitchGuard", "guard"), "guard")
-    blocking = mode != "advise" and sub != "low"
+    blocking = mode == "guard" and sub != "low"
+    at_comp_limit = _account_switch_at_compaction_limit(metrics, cfg)
+    guard_note_zh = f"（`≥ {guard_lbl}`）" if guard_tok is not None else ""
+    guard_note_en = f" (`≥ {guard_lbl}`)" if guard_tok is not None else ""
+    low_note_zh = f"（低于 `{guard_lbl}`）" if guard_tok is not None else ""
+    low_note_en = f" (below `{guard_lbl}`)" if guard_tok is not None else ""
 
     if style == "card":
         if lang == "zh":
             if sub == "handoff":
+                head = "换号冷读保护（建议交接）" if blocking else "换号冷读提醒（建议交接）"
+                cause = (
+                    f"且已达压缩上限（已压 `{compactions}` 次）"
+                    if at_comp_limit
+                    else "且上下文已达硬上限"
+                )
+                if blocking:
+                    body = (
+                        f"检测到 Google 账号切换（刚换号）{cause}，本轮已暂停以避免高额冷读；"
+                        "建议直接 `handoff` 开新对话，或 `/compact <下一步>` 后重新发送"
+                    )
+                else:
+                    body = (
+                        f"检测到 Google 账号切换（刚换号）{cause}，冷读代价较高；"
+                        "建议直接 `handoff` 开新对话，或先输入 `/compact <下一步>`（当前为 advise 模式，不拦截发送）"
+                    )
                 return (
                     f"> [!IMPORTANT]\n"
-                    f"> **Compact Guard · 换号冷读保护（建议交接）** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
-                    f"> 检测到 Google 账号切换（刚换号）且已达压缩上限，本轮已暂停以避免高额冷读；建议直接 `handoff` 开新对话，或 `/compact <下一步>` 后重新发送"
+                    f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                    f"> {body}"
                 )
             if sub == "high":
                 if blocking:
                     body = (
-                        f"检测到 Google 账号切换（刚换号）且上下文较高（`≥ {guard_lbl}`），已暂停本轮发送以避免高额冷读；"
+                        f"检测到 Google 账号切换（刚换号）且上下文较高{guard_note_zh}，已暂停本轮发送以避免高额冷读；"
                         "建议先输入 `/compact <下一步>`，重新发送即可继续"
                     )
                     head = "换号冷读保护"
                 else:
                     body = (
-                        f"检测到 Google 账号切换（刚换号）且上下文较高（`≥ {guard_lbl}`），冷读代价较高；"
+                        f"检测到 Google 账号切换（刚换号）且上下文较高{guard_note_zh}，冷读代价较高；"
                         "强烈建议先输入 `/compact <下一步>`（当前为 advise 模式，不拦截发送）"
                     )
                     head = "换号冷读提醒"
@@ -1382,25 +1506,45 @@ def _build_account_switch_markdown(
             return (
                 f"> [!NOTE]\n"
                 f"> **Compact Guard · 换号冷读提醒** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
-                f"> 检测到 Google 账号切换（刚换号），当前上下文较低（低于 `{guard_lbl}`），可继续；若即将停顿建议 `/compact <下一步>`"
+                f"> 检测到 Google 账号切换（刚换号），当前上下文较低{low_note_zh}，可继续；若即将停顿建议 `/compact <下一步>`"
             )
 
         if sub == "handoff":
+            head = (
+                "Account Switch Cold-Read Guard (Handoff)"
+                if blocking
+                else "Account Switch Cold-Read Alert (Handoff)"
+            )
+            cause = (
+                f"at the compaction limit ({compactions} compactions)"
+                if at_comp_limit
+                else "with context at the hard ceiling"
+            )
+            if blocking:
+                body = (
+                    f"A recent Google account switch was detected {cause} and this send was paused to avoid a costly cold read; "
+                    "prefer a fresh `handoff` or run `/compact <next-step>` then resend"
+                )
+            else:
+                body = (
+                    f"A recent Google account switch was detected {cause}; cold cache reads are expensive — "
+                    "prefer a fresh `handoff` or run `/compact <next-step>` (advise mode: not blocking)"
+                )
             return (
                 f"> [!IMPORTANT]\n"
-                f"> **Compact Guard · Account Switch Cold-Read Guard (Handoff)** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
-                f"> A recent Google account switch was detected at the compaction limit and this send was paused to avoid a costly cold read; prefer a fresh `handoff` or run `/compact <next-step>` then resend"
+                f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+                f"> {body}"
             )
         if sub == "high":
             if blocking:
                 body = (
-                    f"A recent Google account switch was detected with high context (`≥ {guard_lbl}`); this send was paused once to avoid a costly cold read — "
+                    f"A recent Google account switch was detected with high context{guard_note_en}; this send was paused once to avoid a costly cold read — "
                     "run `/compact <next-step>`, or resend to continue"
                 )
                 head = "Account Switch Cold-Read Guard"
             else:
                 body = (
-                    f"A recent Google account switch was detected with high context (`≥ {guard_lbl}`); cold cache reads are expensive — "
+                    f"A recent Google account switch was detected with high context{guard_note_en}; cold cache reads are expensive — "
                     "run `/compact <next-step>` (advise mode: not blocking)"
                 )
                 head = "Account Switch Cold-Read Alert"
@@ -1412,20 +1556,24 @@ def _build_account_switch_markdown(
         return (
             f"> [!NOTE]\n"
             f"> **Compact Guard · Account Switch Notice** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
-            f"> A recent Google account switch was detected with low context (below `{guard_lbl}`); you can continue — consider `/compact <next-step>` before pauses"
+            f"> A recent Google account switch was detected with low context{low_note_en}; you can continue — consider `/compact <next-step>` before pauses"
         )
 
     if style == "compact":
         if lang == "zh":
             if sub == "handoff":
-                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读保护，已压 `{compactions}` 次，建议 `handoff`"
+                if blocking:
+                    return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读保护，已拦截，建议 `handoff`"
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读提醒（advise，不拦截），建议 `handoff`"
             if sub == "high":
                 action = "换号冷读保护，已拦截，建议 `/compact`" if blocking else "换号冷读提醒，建议立即 `/compact`"
                 return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · {action}"
             return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读提醒，可继续"
 
         if sub == "handoff":
-            return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · account switch cold-read guard, `{compactions}` compactions, prefer `handoff`"
+            if blocking:
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · account switch cold-read guard, paused — prefer `handoff`"
+            return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · account switch alert (advise) — prefer `handoff`"
         if sub == "high":
             action = (
                 "account switch cold-read guard, paused — run `/compact`"
@@ -1439,52 +1587,74 @@ def _build_account_switch_markdown(
     if lang == "zh":
         stats = f"`{used_k} / {cap_k}`（**{pct_i}%**）· 已压缩 `{compactions}` 次"
         if sub == "handoff":
+            head = "换号冷读保护" if blocking else "换号冷读提醒"
+            cause = "且已达压缩上限" if at_comp_limit else "且上下文已达硬上限"
+            if blocking:
+                action = "换号后的高上下文冷读代价昂贵，本轮已暂停；建议直接 `handoff` 开新对话，或执行 `/compact <下一步指令>` 后重新发送。"
+            else:
+                action = "换号后的高上下文冷读代价较高；建议直接 `handoff` 开新对话，或先执行 `/compact <下一步指令>`（当前为 advise 模式不拦截发送）。"
             return (
-                f"**[Compact Guard] 检测到 Google 账号切换（刚换号），且已达压缩上限（换号冷读保护）**\n"
+                f"**[Compact Guard] 检测到 Google 账号切换（刚换号），{cause}（{head}）**\n"
                 f"- 当前上下文：{stats}\n"
-                f"- 换号后的高上下文冷读代价昂贵，本轮已暂停；建议直接 `handoff` 开新对话，或执行 `/compact <下一步指令>` 后重新发送。"
+                f"- {action}"
             )
         if sub == "high":
+            guard_suffix = f"，阈值 `{guard_lbl}`" if guard_tok is not None else ""
             if blocking:
                 return (
-                    f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读保护，阈值 `{guard_lbl}`）**\n"
+                    f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读保护{guard_suffix}）**\n"
                     f"- 当前上下文：{stats}\n"
                     f"- 本轮发送已暂停一次以避免高额冷读；请先执行 `/compact <下一步指令>`，或重新发送消息继续（零 Token 注入）。"
                 )
             return (
-                f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读提醒，阈值 `{guard_lbl}`）**\n"
+                f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读提醒{guard_suffix}）**\n"
                 f"- 当前上下文：{stats}\n"
                 f"- 换号后的高上下文冷读代价较高；建议先执行 `/compact <下一步指令>`（当前 advise 模式不拦截发送）。"
             )
+        if guard_tok is not None:
+            low_line = f"当前上下文低于换号保护阈值 `{guard_lbl}`，可继续；若即将停顿建议 `/compact <下一步指令>`（零 Token 注入）。"
+        else:
+            low_line = f"当前上下文较低，可继续；若即将停顿建议 `/compact <下一步指令>`（零 Token 注入）。"
         return (
             f"**[Compact Guard] 检测到 Google 账号切换（刚换号）（上下文较低）**\n"
             f"- 当前上下文：{stats}\n"
-            f"- 当前上下文低于换号保护阈值 `{guard_lbl}`，可继续；若即将停顿建议 `/compact <下一步指令>`（零 Token 注入）。"
+            f"- {low_line}"
         )
 
     stats = f"`{used_k} / {cap_k}` (**{pct_i}%**) · compactions `{compactions}`"
     if sub == "handoff":
+        head = "cold-read guard" if blocking else "cold-read alert"
+        cause = "at compaction limit" if at_comp_limit else "at hard ceiling"
+        if blocking:
+            action = "Cold reads after an account switch are expensive, so this send was paused; prefer a fresh `handoff` or run `/compact <next-step>` then resend. *(0 tokens injected.)*"
+        else:
+            action = "Cold reads after an account switch are expensive; prefer a fresh `handoff` or run `/compact <next-step>` (advise mode: not blocking). *(0 tokens injected.)*"
         return (
-            f"**[Compact Guard] Account switch detected at compaction limit (cold-read guard)**\n"
+            f"**[Compact Guard] Account switch detected {cause} ({head})**\n"
             f"- Current context: {stats}\n"
-            f"- Cold reads after an account switch are expensive, so this send was paused; prefer a fresh `handoff` or run `/compact <next-step>` then resend. *(0 tokens injected.)*"
+            f"- {action}"
         )
     if sub == "high":
+        guard_suffix = f", `≥ {guard_lbl}`" if guard_tok is not None else ""
         if blocking:
             return (
-                f"**[Compact Guard] Account switch detected with high context (cold-read guard, `≥ {guard_lbl}`)**\n"
+                f"**[Compact Guard] Account switch detected with high context (cold-read guard{guard_suffix})**\n"
                 f"- Current context: {stats}\n"
                 f"- This send was paused once to avoid a costly cold read; run `/compact <next-step>`, or resend your message to continue. *(0 tokens injected.)*"
             )
         return (
-            f"**[Compact Guard] Account switch detected with high context (cold-read alert, `≥ {guard_lbl}`)**\n"
+            f"**[Compact Guard] Account switch detected with high context (cold-read alert{guard_suffix})**\n"
             f"- Current context: {stats}\n"
             f"- High-context cold cache reads after an account switch are expensive; run `/compact <next-step>` now (advise mode: not blocking). *(0 tokens injected.)*"
         )
+    if guard_tok is not None:
+        low_line = f"Context is below the account-switch guard threshold (`{guard_lbl}`), so you can continue; consider `/compact <next-step>` before any pause. *(0 tokens injected.)*"
+    else:
+        low_line = "Context is low, so you can continue; consider `/compact <next-step>` before any pause. *(0 tokens injected.)*"
     return (
         f"**[Compact Guard] Account switch detected (low context)**\n"
         f"- Current context: {stats}\n"
-        f"- Context is below the account-switch guard threshold (`{guard_lbl}`), so you can continue; consider `/compact <next-step>` before any pause. *(0 tokens injected.)*"
+        f"- {low_line}"
     )
 
 
@@ -1738,12 +1908,19 @@ def build_toast_content(
     if _is_account_switch_tier(tier):
         sub = _account_switch_subtier(tier)
         mode = _coerce_account_switch_mode(cfg.get("accountSwitchGuard", "guard"), "guard")
-        blocking = mode != "advise" and sub != "low"
+        blocking = mode == "guard" and sub != "low"
+        at_comp_limit = _account_switch_at_compaction_limit(metrics, cfg)
         if lang == "zh":
             if sub == "handoff":
+                head = "换号冷读保护（建议交接）" if blocking else "换号冷读提醒（建议交接）"
+                cause = (
+                    f"已达压缩上限（已压 {compactions} 次）"
+                    if at_comp_limit
+                    else "上下文已达硬上限"
+                )
                 return (
-                    f"Compact Guard · 换号冷读保护（建议交接） ({pct_i}%)",
-                    f"{used_k} / {cap_k} · 已压 {compactions} 次 · 建议 handoff 或 /compact 后重发",
+                    f"Compact Guard · {head} ({pct_i}%)",
+                    f"{used_k} / {cap_k} · {cause} · 建议 handoff 或 /compact 后重发",
                 )
             if sub == "high":
                 title = "Compact Guard · 换号冷读保护" if blocking else "Compact Guard · 换号冷读提醒"
@@ -1754,9 +1931,19 @@ def build_toast_content(
                 f"{used_k} / {cap_k} · 检测到账号切换（刚换号），上下文较低可继续",
             )
         if sub == "handoff":
+            head = (
+                "Account Switch Cold-Read Guard (Handoff)"
+                if blocking
+                else "Account Switch Cold-Read Alert (Handoff)"
+            )
+            cause = (
+                f"at compaction limit ({compactions} compactions)"
+                if at_comp_limit
+                else "context at hard ceiling"
+            )
             return (
-                f"Compact Guard · Account Switch Cold-Read Guard (Handoff) ({pct_i}%)",
-                f"{used_k} / {cap_k} · {compactions} compactions · prefer handoff or /compact then resend",
+                f"Compact Guard · {head} ({pct_i}%)",
+                f"{used_k} / {cap_k} · {cause} · prefer handoff or /compact then resend",
             )
         if sub == "high":
             title = (
@@ -1820,15 +2007,22 @@ def build_toast_content(
 def send_desktop_toast(title: str, body: str) -> bool:
     """Dispatch a detached, non-blocking OS toast notification (stdlib only, fail-open)."""
     try:
-        clean_title = _sanitize_single_line(title)
-        clean_body = _sanitize_single_line(body)
+        import shutil
+        import subprocess
+
+        clean_title = _sanitize_single_line(title)[:120].rstrip()
+        clean_body = _sanitize_single_line(body)[:400].rstrip()
         if sys.platform == "win32":
+            if not shutil.which("powershell.exe"):
+                return False
             cmd = _build_windows_toast_command(clean_title, clean_body)
             env = dict(os.environ)
             env["CG_TOAST_TITLE"] = clean_title
             env["CG_TOAST_BODY"] = clean_body
-            creationflags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
-                subprocess, "CREATE_NO_WINDOW", 0x08000000
+            creationflags = (
+                getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
             )
             subprocess.Popen(
                 cmd,
@@ -1836,6 +2030,7 @@ def send_desktop_toast(title: str, body: str) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=creationflags,
+                close_fds=True,
                 env=env,
             )
             return True
@@ -1849,6 +2044,7 @@ def send_desktop_toast(title: str, body: str) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                close_fds=True,
             )
             return True
         notify_bin = shutil.which("notify-send")
@@ -1860,6 +2056,7 @@ def send_desktop_toast(title: str, body: str) -> bool:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            close_fds=True,
         )
         return True
     except Exception:
@@ -1893,26 +2090,53 @@ def build_account_switch_block_message(
     used_k = _fmt_k(metrics["totalInput"])
     cap_k = f"{metrics['ctxCap'] // 1000}k"
     pct_i = int(round(pct))
+    cfg_dict = cfg if isinstance(cfg, dict) else {}
+    mode = _coerce_account_switch_mode(cfg_dict.get("accountSwitchGuard", "guard"), "guard")
+    blocking = mode == "guard" and sub != "low"
+    at_comp_limit = _account_switch_at_compaction_limit(metrics, cfg_dict)
     if lang == "zh":
         if sub == "handoff":
+            cause = "且当前已达压缩上限" if at_comp_limit else "且当前上下文已达硬上限"
+            if blocking:
+                return (
+                    f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号），{cause}（{used_k} / {cap_k}，{pct_i}%）。"
+                    "为避免高额冷读消耗，本轮已拦截发送——建议直接 `handoff` 开新对话，或输入 `/compact <下一步>` 后重新发送。"
+                )
             return (
-                f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号），且当前已达压缩上限（{used_k} / {cap_k}，{pct_i}%）。"
-                "为避免高额冷读消耗，本轮已拦截发送——建议直接 `handoff` 开新对话，或输入 `/compact <下一步>` 后重新发送。"
+                f"[Compact Guard 换号冷读提醒] 检测到 Google 账号切换（刚换号），{cause}（{used_k} / {cap_k}，{pct_i}%）。"
+                "建议直接 `handoff` 开新对话，或先输入 `/compact <下一步>`（当前为 advise 模式，不拦截发送）。"
+            )
+        if blocking:
+            return (
+                f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号）且上下文较高（{used_k} / {cap_k}，{pct_i}%）。"
+                "为避免高额冷读消耗，本轮已拦截发送——建议先输入 `/compact <下一步>`；若仍需直接继续，重新发送消息即可自动放行。"
             )
         return (
-            f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号）且上下文较高（{used_k} / {cap_k}，{pct_i}%）。"
-            "为避免高额冷读消耗，本轮已拦截发送——建议先输入 `/compact <下一步>`；若仍需直接继续，重新发送消息即可自动放行。"
+            f"[Compact Guard 换号冷读提醒] 检测到 Google 账号切换（刚换号）且上下文较高（{used_k} / {cap_k}，{pct_i}%）。"
+            "建议先输入 `/compact <下一步>`（当前为 advise 模式，不拦截发送）。"
         )
     if sub == "handoff":
+        cause = "at the compaction limit" if at_comp_limit else "at the hard ceiling"
+        if blocking:
+            return (
+                f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected {cause} "
+                f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — start a fresh `handoff` "
+                "or run `/compact <next-step>` then resend."
+            )
         return (
-            f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected at the compaction limit "
-            f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — start a fresh `handoff` "
-            "or run `/compact <next-step>` then resend."
+            f"[Compact Guard Account Switch Cold-Read Alert] A recent Google account switch was detected {cause} "
+            f"({used_k} / {cap_k}, {pct_i}%). Consider starting a fresh `handoff` or running `/compact <next-step>` "
+            "(advise mode: not blocking)."
+        )
+    if blocking:
+        return (
+            f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected with high context "
+            f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — run `/compact <next-step>`, "
+            "or resend your message to continue."
         )
     return (
-        f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected with high context "
-        f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — run `/compact <next-step>`, "
-        "or resend your message to continue."
+        f"[Compact Guard Account Switch Cold-Read Alert] A recent Google account switch was detected with high context "
+        f"({used_k} / {cap_k}, {pct_i}%). Consider running `/compact <next-step>` (advise mode: not blocking)."
     )
 
 
@@ -1943,12 +2167,15 @@ def evaluate_hook(
     now_epoch = float(now) if now is not None else time.time()
     now_ts = int(now_epoch)
     detect_log_arg = _resolve_ls_log_path_arg(ls_log_path)
+    sw_cache = app_dir / ".agy_last_account_switch.json"
 
     base_sw_mode = _coerce_account_switch_mode(base_cfg.get("accountSwitchGuard", "guard"), "guard")
     if last_input.lstrip().lower().startswith("/compact"):
         if base_sw_mode != "off":
             try:
-                sw = detect_latest_account_switch(detect_log_arg, now=now_epoch)
+                sw = detect_latest_account_switch(
+                    detect_log_arg, now=now_epoch, cache_path=sw_cache
+                )
             except Exception:
                 sw = None
             if sw is not None:
@@ -1960,11 +2187,14 @@ def evaluate_hook(
                 manual_state = dict(conv_state)
                 manual_state["accountSwitchHandledTs"] = sw["timestamp"]
                 manual_state["accountSwitchLastAction"] = "manual_compact"
+                manual_state.pop("accountSwitchLastTier", None)
                 manual_state["updatedAt"] = now_ts
                 all_state[conversation_id] = manual_state
                 _save_state(state_path, all_state)
                 try:
-                    _try_claim_account_switch(state_path, conversation_id, sw["timestamp"])
+                    _try_claim_account_switch(
+                        state_path, conversation_id, sw["timestamp"], now=now_epoch
+                    )
                 except Exception:
                     pass
         return {}
@@ -2027,7 +2257,9 @@ def evaluate_hook(
     # Account-switch cold-read guard runs before hardBrake and all normal tiers.
     if sw_mode != "off" and total_input > 0 and last_llm_call_ts is not None:
         try:
-            sw = detect_latest_account_switch(detect_log_arg, now=now_epoch)
+            sw = detect_latest_account_switch(
+                detect_log_arg, now=now_epoch, cache_path=sw_cache
+            )
         except Exception:
             sw = None
         if sw is not None:
@@ -2040,17 +2272,23 @@ def evaluate_hook(
             except (TypeError, ValueError):
                 handled_ts = 0.0
             if sw_ts is not None and sw_ts > float(last_llm_call_ts) and handled_ts < sw_ts:
+                notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
+                desktop_toast = bool(eff_cfg.get("desktopToast", False))
+                silent_advise = sw_mode == "advise" and notice_style == "off" and not desktop_toast
                 if eff_cfg.get("deduplicateWithAutoCompact", True):
                     ac_conv = _load_sibling_auto_compact_conv(state_path, conversation_id)
                     try:
                         ac_handled_ts = float(ac_conv.get("accountSwitchHandledTs", 0.0) or 0.0)
                     except (TypeError, ValueError):
                         ac_handled_ts = 0.0
-                    claimed = (
-                        False
-                        if ac_handled_ts >= sw_ts
-                        else _try_claim_account_switch(state_path, conversation_id, sw_ts)
-                    )
+                    if ac_handled_ts >= sw_ts:
+                        claimed = False
+                    elif silent_advise:
+                        claimed = True
+                    else:
+                        claimed = _try_claim_account_switch(
+                            state_path, conversation_id, sw_ts, now=now_epoch
+                        )
                     if ac_handled_ts >= sw_ts or not claimed:
                         dedup_state = dict(conv_state)
                         dedup_state.update(
@@ -2068,13 +2306,18 @@ def evaluate_hook(
                         _save_state(state_path, all_state)
                         return {}
 
-                guard_tok = parse_threshold(
-                    eff_cfg.get("accountSwitchThreshold", "40%"), ctx_cap
-                )
+                guard_tok = resolved["accountSwitchThreshold"]
                 hard_tok = resolved["hardCeiling"]
                 at_handoff = max_comp > 0 and compactions >= max_comp
-                is_very_high = at_handoff or (hard_tok is not None and total_input >= hard_tok)
-                is_high = is_very_high or (guard_tok is not None and total_input >= guard_tok)
+                floor_tok = guard_tok if guard_tok is not None else hard_tok
+                handoff_by_limit = (
+                    at_handoff and floor_tok is not None and total_input >= floor_tok
+                )
+                over_hard = hard_tok is not None and total_input >= hard_tok
+                is_very_high = handoff_by_limit or over_hard
+                is_high = is_very_high or (
+                    guard_tok is not None and total_input >= guard_tok
+                )
                 tier = "handoff" if is_very_high else ("high" if is_high else "low")
                 should_block = sw_mode == "guard" and is_high
                 action = "guard_blocked" if should_block else "advised"
@@ -2095,11 +2338,12 @@ def evaluate_hook(
                     }
                 )
                 all_state[conversation_id] = guard_state
-                _save_state(state_path, all_state)
+                saved_ok = _persist_state(state_path, all_state)
+                if should_block and not saved_ok:
+                    return {}
 
                 tier_key = f"account_switch_{tier}"
-                notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
-                if eff_cfg.get("desktopToast", False):
+                if desktop_toast:
                     toast_title, toast_body = build_toast_content(
                         tier_key, metrics, pct, lang, eff_cfg
                     )
@@ -2189,12 +2433,15 @@ def evaluate_hook(
     tier_to_emit: Optional[str] = None
     hard_tok = resolved["hardCeiling"]
     sweet_tok = resolved["sweetSpot"]
+    over_max_comp = max_comp > 0 and compactions >= max_comp
 
     if hard_tok is not None and total_input >= hard_tok and "hard_ceiling" not in notified:
         tier_to_emit = "hard_ceiling"
         if "sweet_spot" not in notified:
             notified.append("sweet_spot")
         notified.append("hard_ceiling")
+        if over_max_comp and "handoff" not in notified:
+            notified.append("handoff")
     elif sweet_tok is not None and total_input >= sweet_tok and "sweet_spot" not in notified:
         tier_to_emit = "sweet_spot"
         notified.append("sweet_spot")
@@ -2226,14 +2473,15 @@ def evaluate_hook(
                 )
             except (TypeError, ValueError):
                 pass
-            sibling_conv = _load_sibling_auto_compact_conv(state_path, conversation_id)
-            try:
-                handled_sw_ts = max(
-                    handled_sw_ts,
-                    float(sibling_conv.get("accountSwitchHandledTs", 0.0) or 0.0),
-                )
-            except (TypeError, ValueError):
-                pass
+            if eff_cfg.get("deduplicateWithAutoCompact", True):
+                sibling_conv = _load_sibling_auto_compact_conv(state_path, conversation_id)
+                try:
+                    handled_sw_ts = max(
+                        handled_sw_ts,
+                        float(sibling_conv.get("accountSwitchHandledTs", 0.0) or 0.0),
+                    )
+                except (TypeError, ValueError):
+                    pass
             try:
                 prev_suppressed = float(
                     conv_state.get("accountSwitchColdMissSuppressedTs", 0.0) or 0.0
@@ -2333,6 +2581,7 @@ def detect_sibling_auto_compact(
 
     sibling_names = ("auto-compact", "antigravity-auto-compact")
     explicitly_disabled = False
+    host_config_seen = False
     seen_bases = set()
     for base in bases:
         try:
@@ -2343,7 +2592,10 @@ def detect_sibling_auto_compact(
             continue
         seen_bases.add(base_key)
 
-        host_cfg = _load_json_dict(base.parent / "config.json")
+        host_cfg_path = base.parent / "config.json"
+        if host_cfg_path.is_file():
+            host_config_seen = True
+        host_cfg = _load_json_dict(host_cfg_path)
         raw_plugins = host_cfg.get("plugins")
         host_plugins: Dict[str, Any] = raw_plugins if isinstance(raw_plugins, dict) else {}
         for entry_name, entry in host_plugins.items():
@@ -2374,6 +2626,8 @@ def detect_sibling_auto_compact(
                 return True
 
     if explicitly_disabled:
+        return False
+    if host_config_seen:
         return False
 
     if app_data_dir is not None:
@@ -2490,14 +2744,23 @@ def build_doctor_report(
     )
     log_found = effective_log.is_file()
     env_override_present = bool(os.environ.get("COMPACT_GUARD_LS_LOG_PATH", "").strip())
+    override_supplied = ls_log_path is not None or env_override_present
+    sw_cache = app_dir / ".agy_last_account_switch.json"
+    cache_arg: Optional[Path] = None if override_supplied else sw_cache
     sw_event: Optional[Dict[str, Any]] = None
     try:
-        if ls_log_path is not None or env_override_present or log_found:
-            sw_event = detect_latest_account_switch(effective_log, now=now)
+        if override_supplied or log_found:
+            sw_event = detect_latest_account_switch(
+                effective_log, now=now, cache_path=cache_arg, write_cache=False
+            )
         else:
-            sw_event = detect_latest_account_switch(None, now=now)
+            sw_event = detect_latest_account_switch(
+                None, now=now, cache_path=cache_arg, write_cache=False
+            )
     except Exception:
         sw_event = None
+
+    import platform
 
     account_sw_guard = _coerce_account_switch_mode(
         cfg.get("accountSwitchGuard", "guard"), "guard"
@@ -2557,14 +2820,16 @@ def _validate_cli_threshold(key: str, raw: Any) -> Any:
     if isinstance(raw, (int, float)):
         if not math.isfinite(float(raw)):
             raise ValueError(f"'{key}' must be a finite number")
-        if raw <= 0:
+        if raw == 0:
+            return "off"
+        if raw < 0:
             raise ValueError(f"'{key}' must be greater than zero (or 'off')")
         return int(raw) if float(raw).is_integer() else raw
     text = str(raw).strip()
     if not text:
         raise ValueError(f"'{key}' cannot be empty; use 'off' to disable")
     low = text.lower()
-    if low in ("off", "none", "null"):
+    if low in ("off", "none", "null", "false", "0"):
         return "off"
     match = _THRESH_RE.match(text)
     if not match:
@@ -2587,9 +2852,19 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
         if not isinstance(parsed, dict):
             raise ValueError("thresholdsByModel must be a JSON object")
         cleaned: Dict[str, Any] = {}
+        seen_patterns: set[str] = set()
         for pattern, overrides in parsed.items():
             if not isinstance(pattern, str) or not pattern.strip():
                 raise ValueError("thresholdsByModel patterns must be non-empty strings")
+            pattern_key = pattern.strip().lower()
+            if pattern_key in seen_patterns:
+                raise ValueError(
+                    f"duplicate thresholdsByModel model key '{pattern.strip()}'"
+                )
+            seen_patterns.add(pattern_key)
+            if overrides is None:
+                cleaned[pattern.strip()] = None
+                continue
             if not isinstance(overrides, dict):
                 raise ValueError(f"thresholdsByModel['{pattern}'] must be an object")
             entry: Dict[str, Any] = {}
@@ -2627,14 +2902,18 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
         if low not in VALID_LANGUAGES:
             raise ValueError(f"must be one of: {', '.join(VALID_LANGUAGES)}")
         return low
-    if key == "desktopToast":
+    if key in (
+        "desktopToast",
+        "skipSubagents",
+        "hardBrake",
+        "deduplicateWithAutoCompact",
+        "coldMissEnabled",
+    ):
         if low in ("1", "true", "yes", "on"):
             return True
         if low in ("0", "false", "no", "off"):
             return False
         raise ValueError("must be true or false")
-    if key in ("skipSubagents", "hardBrake", "deduplicateWithAutoCompact", "coldMissEnabled"):
-        return _parse_bool(raw)
     if key == "maxCompactionsBeforeHandoff":
         try:
             num = float(raw.strip())

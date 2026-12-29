@@ -49,8 +49,12 @@
 
 ---
 
-## v1.3.0 重点升级
+## v1.5.1 重点升级
 
+- **v1.5.1 稳定性、热路径提速与面板打磨**：
+  - 修复切号冷读守卫在实机 `steps.metadata` 解析中的 `Timestamp.nanos` 误判与全表扫描问题，修复日志轮转后 `--doctor` 72 小时缓存回退（且严格只读），补齐低上下文 `handoff` 防误拦与 `advise`/0 次压缩文案修正，并引入 Hook 懒加载降低空跑耗时；
+  - 加固 MCP 设置面板与服务端：消除打开面板时的重复探测，补齐并发请求保护、WCAG AA 对比度与自定义主题变量同步、继承模型规则删除持久化，以及 CI 内联 JS 语法门禁。
+- **v1.5.0 切号冷读守卫与可视化设置面板**：零隐私本地日志切号守卫（与 Auto-Compact 原子互斥协同）+ 零依赖 MCP App 可视化设置面板（支持全屏与侧边栏入口）。
 - **4 种可自定义提醒样式（`noticeStyle`，默认 `"card"`）**：
   - **`card`** *（默认）*：基于原生 GitHub Alert Callout（`[!TIP]` / `[!WARNING]` / `[!IMPORTANT]` / `[!NOTE]`）的 2 行彩色边框卡片，自带 10 格 Unicode 进度条（`▰▰▰▰▰▱▱▱▱▱`），在 Antigravity 桌面端、网页端和手机端均清晰醒目。
   - **`compact`**：超精简 1 行引用胶囊（`> 🟢 ...`），最适合 CLI TUI 或极简偏好用户。
@@ -63,7 +67,7 @@
 
 ## 切号冷读智能保护
 
-切换 Google 账号后，Antigravity 会重新发送完整对话，高上下文场景下会触发昂贵的 KV 缓存冷读。Compact Guard 通过只读本地 `language_server.log` 中的 `[auth-login] ... attempt=N done` 日志行实现**零隐私**切号检测（仅本地读取，不接触凭据、不联网），并将最近一次切号事件缓存 **72 小时**，重启后无需重扫日志即可复用。
+切换 Google 账号后，Antigravity 会重新发送完整对话，高上下文场景下会触发昂贵的 KV 缓存冷读。Compact Guard 通过只读本地 `language_server.log` 中的 `[auth-login] ... attempt=N done` 日志行实现**零隐私**切号检测（仅本地读取，不接触凭据、不联网），并将最近一次切号事件缓存 **72 小时**，在重启或日志轮转导致日志无记录时自动回退复用。
 
 分档 `PreInvocation` 保护策略（`accountSwitchGuard` 默认 `"guard"`，`accountSwitchThreshold` 默认 `"40%"`）：
 
@@ -77,7 +81,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.5.0）
+## 可视化设置面板（MCP App v1.5.1）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 
@@ -119,7 +123,8 @@
 | **合规与风控等级** | 零风险（纯官方只读提醒） | 极低风险（官方 Hook + 本地系统按键） |
 | **桌面端 App / CLI** | 原生内联提醒卡片 | 五重安全闸门自动 `/compact` + 跳过卡片 |
 | **网页端 / 手机端 Remote Control** | 完整同步内联提醒卡片 | 桌面最小化时安全礼让并弹出 0-Token 卡片 |
-| **切窗失焦自动等待（`180s`）** | 无需等待（回合开始即提示） | 切回当前标签页即无感触发，绝不抢焦点 |
+| **多会话后台队列（默认 `1800s`）** | 无需等待（回合开始即提示） | 切回对应标签页即无感触发，绝不抢焦点 |
+| **切号冷读守卫 & 可视化面板** | 内置（零隐私本地日志 + MCP 设置面板） | 内置（同架构，双插件原子互斥不重复拦截） |
 | **高上下文冷读诊断（`>=180K`）** | 内置（`coldMissEnabled`） | 由 Compact Guard 负责 |
 | **双插件卡片去重** | 自动识别 Auto-Compact 状态 | 自动识别 Compact Guard 状态 |
 | **推荐协同配置** | `sweetSpot: 48%`、`hardCeiling: 62%` | `trigger: 55%`、`cooldown: 900s`、`minCalls: 12` |
@@ -234,6 +239,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `desktopToast` | `COMPACT_GUARD_DESKTOP_TOAST` | `false` | `true` / `false`（系统原生桌面 Toast 通知） |
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选单次硬刹车开关 |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | 百分比、Token 数或 `null`/`"off"` |
+
+> **运行时与路径环境变量**：`COMPACT_GUARD_CONFIG`（自定义用户配置 JSON 路径）、`COMPACT_GUARD_LS_LOG_PATH`（自定义 `language_server.log` 路径）、`COMPACT_GUARD_PYTHON`（`mcp_launcher.mjs` 指定 Python 解释器），以及可选的 `PLUGIN_DATA/config.json`（位于项目 `.agents/compact-guard.json` 与用户 `~/.gemini/config/compact-guard.json` 之间）。
 
 ---
 

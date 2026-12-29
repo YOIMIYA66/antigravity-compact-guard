@@ -26,20 +26,24 @@
   --border: var(--color-border-primary, var(--fb-border));
   --border-soft: var(--color-border-secondary, var(--fb-border-soft));
 
-  --brand: #059669;
+  --brand: #047857;
   --brand-2: #0d9488;
   --brand-fg: #ffffff;
   --brand-soft: color-mix(in srgb, var(--brand) 12%, transparent);
   --brand-border: color-mix(in srgb, var(--brand) 32%, transparent);
 
   --ok: var(--color-text-success, #059669);
-  --ok-soft: color-mix(in srgb, var(--ok) 13%, transparent);
+  --ok-soft: var(--color-background-success, color-mix(in srgb, var(--ok) 13%, transparent));
+  --ok-border: var(--color-border-success, color-mix(in srgb, var(--ok) 28%, transparent));
   --warn: var(--color-text-warning, #b45309);
-  --warn-soft: color-mix(in srgb, var(--warn) 13%, transparent);
+  --warn-soft: var(--color-background-warning, color-mix(in srgb, var(--warn) 13%, transparent));
+  --warn-border: var(--color-border-warning, color-mix(in srgb, var(--warn) 30%, transparent));
   --danger: var(--color-text-danger, #dc2626);
-  --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+  --danger-soft: var(--color-background-danger, color-mix(in srgb, var(--danger) 12%, transparent));
+  --danger-border: var(--color-border-danger, color-mix(in srgb, var(--danger) 30%, transparent));
   --info: var(--color-text-info, #2563eb);
-  --info-soft: color-mix(in srgb, var(--info) 12%, transparent);
+  --info-soft: var(--color-background-info, color-mix(in srgb, var(--info) 12%, transparent));
+  --info-border: var(--color-border-info, color-mix(in srgb, var(--info) 30%, transparent));
 
   --radius: 10px;
   --radius-sm: 7px;
@@ -124,7 +128,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   min-width: 0;
   max-width: 960px;
   margin: 0 auto;
-  padding: 0 14px 88px;
+  padding: 0 14px;
 }
 
 /* Sticky top chrome: compact brand row + single-row underline tabs */
@@ -295,7 +299,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: transparent; }
 .btn-danger-ghost { background: transparent; border-color: transparent; color: var(--danger); }
 .btn-danger-ghost:hover:not(:disabled) { background: var(--danger-soft); border-color: transparent; }
-.btn-danger-ghost.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+.btn-danger-ghost.armed { background: #dc2626; color: #ffffff; border-color: #dc2626; }
 
 .btn:focus-visible, .tab-btn:focus-visible, .style-tile:focus-visible,
 .chip:focus-visible, input:focus-visible, select:focus-visible, .switch:focus-visible {
@@ -316,7 +320,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   align-items: center;
   gap: 6px;
 }
-.banner.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); }
+.banner.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
 .banner.info { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
 .banner code { background: var(--surface); color: var(--text); padding: 1px 5px; border-radius: 4px; }
 
@@ -409,6 +413,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .preview-bar strong { color: var(--text); font-weight: 600; }
 .preview-tiers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .preview-tiers .chip { padding: 2px 8px; font-size: 11px; }
+.preview-sample {
+  padding: 5px 11px;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .preview-canvas { padding: 12px; }
 .callout {
   border-left: 3.5px solid var(--brand);
@@ -625,6 +636,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   line-height: 1.35;
 }
 .field-error.show { display: block; }
+.model-hint { margin-top: 7px; }
 
 /* Accessible toggle switch */
 .switch {
@@ -656,7 +668,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 .switch[aria-checked="true"]::after {
   transform: translateX(16px);
-  background: #ffffff;
+  background: var(--brand-fg);
   border-color: transparent;
 }
 
@@ -703,10 +715,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   border: 1px solid transparent;
   white-space: nowrap;
 }
-.pill-ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
-.pill-warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
-.pill-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
-.pill-info { background: var(--info-soft); color: var(--info); border-color: color-mix(in srgb, var(--info) 30%, transparent); }
+.pill-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+.pill-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+.pill-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+.pill-info { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
 .pill-muted { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
 
 .probe-grid {
@@ -858,6 +870,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   font-size: 12px;
   color: var(--muted);
   min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
 }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
 .status-dot.dirty { background: var(--warn); }
@@ -888,12 +902,17 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 
 /* Container-aware responsive adaptations (340px aux_pane, 620px inline, 1000px global) */
+.tab-panels, main { padding-bottom: 88px; }
 @container (max-width: 660px) {
   .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container (max-width: 520px) {
   .tab-panels, main { padding-bottom: 96px; }
+  .tablist {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  }
 }
 @container (max-width: 500px) {
   .summary-strip { grid-template-columns: minmax(0, 1fr); }
@@ -901,15 +920,25 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   .kbd-hint { display: none; }
 }
 @media (max-width: 520px) {
+  .app-shell { padding-bottom: 0; }
   .tab-panels, main { padding-bottom: 96px; }
+  .tablist {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  }
 }
 @container (max-width: 420px) {
   .row { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
   .row-right { width: 100%; justify-content: flex-end; }
   .topbar { gap: 8px; }
   .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .model-grid { grid-template-columns: minmax(0, 1fr); }
   .brand-name { font-size: 14px; }
+  .preview-bar { align-items: flex-start; }
+  .preview-tiers { gap: 4px; }
+  .preview-tiers .chip { padding: 2px 6px; font-size: 10.5px; }
+}
+@container (max-width: 340px) {
+  .model-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -1014,7 +1043,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       styleOffTitle: "Silent in chat",
       styleOffDesc: "Track state & optional toast only",
       previewTitle: "Live preview",
-      previewSample: "Sample: 250.0k / 512k (49%), cache hit 88.5%, 2 compactions",
+      previewSample: "Sample: 250.0k / 512k (49%), cache hit 88.0%, 1 compaction",
       previewSweetSpot: "Sweet spot",
       previewHardCeiling: "Hard ceiling",
       previewOffHeadline: "Inline chat notices are off",
@@ -1112,6 +1141,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       invalidBanner: "Fix {n} invalid field(s) before saving",
       allSaved: "All changes saved",
       saving: "Saving...",
+      resetting: "Resetting...",
       discard: "Discard",
       save: "Save",
       standaloneAction: "Open inside Antigravity to persist changes.",
@@ -1120,6 +1150,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       errPct: "Enter a number between 0 and 100.",
       errDupPattern: "Duplicate model pattern.",
       errEmptyPattern: "Enter a model substring or remove this rule.",
+      errEmptyOverrides: "Add at least one override value or remove this rule.",
       inheritedRule: "Inherited",
       draftKept: "Refreshed live state; your unsaved edits were kept.",
       refreshConfirm: "Discard & refresh?",
@@ -1145,6 +1176,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swThresholdLabel: "Switch guard threshold",
       swThresholdDesc: "Context level where switched sessions trigger a one-shot soft-block (e.g. 40%).",
       swPresetAria: "Quick switch guard threshold presets",
+      presetGroupAria: "Quick threshold presets",
+      ariaStyleGroup: "Notice style",
       swInactiveNote: "Guard is off — pick Guard or Advise to activate this threshold.",
       probeLastSwitch: "Last Account Switch",
       probeSwitchMode: "Switch Guard Mode",
@@ -1189,7 +1222,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       styleOffTitle: "聊天静默",
       styleOffDesc: "仅记录状态或弹桌面通知",
       previewTitle: "实时预览",
-      previewSample: "示例：250.0k / 512k (49%)，缓存命中 88.5%，已压 2 次",
+      previewSample: "示例：250.0k / 512k (49%)，缓存命中 88.0%，已压 1 次",
       previewSweetSpot: "甜品区",
       previewHardCeiling: "硬上限",
       previewOffHeadline: "已关闭聊天内提醒",
@@ -1287,6 +1320,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       invalidBanner: "请先修正 {n} 处无效输入",
       allSaved: "所有更改已保存",
       saving: "保存中...",
+      resetting: "重置中...",
       discard: "放弃更改",
       save: "保存设置",
       standaloneAction: "请在 Antigravity 中打开以持久化保存。",
@@ -1295,12 +1329,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       errPct: "请输入 0 到 100 之间的数字。",
       errDupPattern: "存在重复的模型匹配串。",
       errEmptyPattern: "请输入模型匹配串，或移除此规则。",
+      errEmptyOverrides: "请至少填写一项覆盖值，或移除此规则。",
       inheritedRule: "继承自配置层",
       draftKept: "已同步最新状态，你的未保存修改已保留。",
       refreshConfirm: "确认丢弃并刷新",
       loadErrorTitle: "未能加载 Compact Guard 设置",
       retry: "重试",
-      tierSweetSpot: "甜点区",
+      tierSweetSpot: "甜品区",
       tierHardCeiling: "硬上限",
       tierColdMiss: "缓存未命中",
       tierHandoff: "交接上限",
@@ -1320,6 +1355,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swThresholdLabel: "切号保护阈值",
       swThresholdDesc: "切号后上下文达到该阈值时触发单次软拦截（如 40%）。",
       swPresetAria: "快捷切号保护阈值预设",
+      presetGroupAria: "快捷阈值预设",
+      ariaStyleGroup: "提醒样式",
       swInactiveNote: "保护已关闭 —— 切换为分档拦截或仅提示后此阈值才会生效。",
       probeLastSwitch: "最近一次切号",
       probeSwitchMode: "切号保护模式",
@@ -1356,6 +1393,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     gotToolResult: false,
     cwd: null,
     saving: false,
+    busy: "",
+    reqSeq: 0,
+    hostCapabilities: {},
+    containerDimensions: null,
+    bootGraceTimer: null,
+    hostVarKeys: [],
+    inheritedPatterns: {},
     previewTier: "sweet_spot",
     toastTestPending: false,
     toastTestFeedback: "",
@@ -1363,6 +1407,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     touched: {},
     submitAttempted: false
   };
+
+  function tierLabel(tier) {
+    var def = PREVIEW_TIER_DEFS.filter(function (d) { return d.id === tier; })[0];
+    return def ? t(def.labelKey) : String(tier == null ? "" : tier);
+  }
 
   function t(key, vars) {
     var lang = state.uiLang === "zh" ? "zh" : "en";
@@ -1489,16 +1538,25 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (hostContext.theme === "dark" || hostContext.theme === "light") {
       document.documentElement.setAttribute("data-theme", hostContext.theme);
     }
+    if (hostContext.containerDimensions && typeof hostContext.containerDimensions === "object") {
+      state.containerDimensions = hostContext.containerDimensions;
+    }
     var styles = hostContext.styles || {};
     var vars = styles.variables || {};
+    var nextKeys = {};
     Object.keys(vars).forEach(function (key) {
       if (/^--[a-zA-Z0-9_-]+$/.test(key)) {
         var val = vars[key];
         if (typeof val === "string" || typeof val === "number") {
           document.documentElement.style.setProperty(key, String(val));
+          nextKeys[key] = true;
         }
       }
     });
+    (state.hostVarKeys || []).forEach(function (key) {
+      if (!nextKeys[key]) document.documentElement.style.removeProperty(key);
+    });
+    state.hostVarKeys = Object.keys(nextKeys);
     if (typeof hostContext.locale === "string" && hostContext.locale) {
       state.hostLocale = hostContext.locale;
       if (state.snapshot && !state.uiLangUserSet) {
@@ -1532,10 +1590,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return null;
   }
 
+  function cancelBootGraceTimer() {
+    if (state.bootGraceTimer) {
+      clearTimeout(state.bootGraceTimer);
+      state.bootGraceTimer = null;
+    }
+  }
+
   function handleToolResultPayload(params) {
     if (!params || typeof params !== "object") return;
     var sc = extractStructuredContent(params);
     if (sc) {
+      cancelBootGraceTimer();
       state.gotToolResult = true;
       var keepDraft = !!(state.draft && countDirtyChanges() > 0);
       applySnapshot(sc, { preserveDraft: keepDraft });
@@ -1578,6 +1644,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
     if (msg.method === "ui/notifications/tool-result") {
       handleToolResultPayload(msg.params || {});
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-cancelled") {
+      var tc = msg.params || {};
+      cancelBootGraceTimer();
+      if (tc.requestId !== undefined && tc.requestId !== null) {
+        var cancelled = state.pending.get(tc.requestId);
+        if (cancelled) {
+          state.pending.delete(tc.requestId);
+          cancelled.reject(new Error(tc.reason || "Tool call cancelled"));
+        }
+      }
+      state.busy = "";
+      state.saving = false;
+      updateFooter();
+      return;
     }
   });
 
@@ -1729,12 +1811,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     (state.draft.modelRows || []).forEach(function (row, idx) {
       var pat = String(row.pattern || "").trim();
       var hasVal = MODEL_FIELDS.some(function (d) { return String(row[d.key] || "").trim() !== ""; });
-      if (!pat && hasVal) {
+      if (!pat) {
         errs["m-" + idx + "-pattern"] = t("errEmptyPattern");
-      } else if (pat) {
+      } else {
         var low = pat.toLowerCase();
         if (seen[low]) errs["m-" + idx + "-pattern"] = t("errDupPattern");
         seen[low] = true;
+        if (!hasVal) errs["m-" + idx + "-overrides"] = t("errEmptyOverrides");
       }
       MODEL_FIELDS.forEach(function (def) {
         var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
@@ -1754,12 +1837,27 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   function coerceScalarForSave(key, value) {
-    if (key === "maxCompactionsBeforeHandoff") return parseInt(String(value), 10);
-    if (key === "coldMissMaxHitPct") return Number(value);
+    if (key === "maxCompactionsBeforeHandoff") return parseInt(String(value).trim(), 10);
+    if (key === "coldMissMaxHitPct") return Number(String(value).trim());
     if (THRESHOLD_FIELDS.indexOf(key) !== -1) {
       return isOffToken(value) ? "off" : String(value).trim();
     }
+    if (typeof value === "string") return value.trim();
     return value;
+  }
+
+  function canonicalScalar(key, value) {
+    if (THRESHOLD_FIELDS.indexOf(key) !== -1) {
+      return isOffToken(value) ? "off" : String(value == null ? "" : value).trim();
+    }
+    if (key === "maxCompactionsBeforeHandoff" || key === "coldMissMaxHitPct") {
+      var text = String(value == null ? "" : value).trim();
+      if (text === "") return "";
+      var num = Number(text);
+      return isFinite(num) ? String(num) : text;
+    }
+    if (typeof value === "boolean") return value ? "true" : "false";
+    return String(value == null ? "" : value).trim();
   }
 
   function rowsToMap(rows) {
@@ -1793,10 +1891,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (!state.draft || !state.baseline) return 0;
     var count = 0;
     SCALAR_KEYS.forEach(function (k) {
-      if (String(state.draft[k]) !== String(state.baseline[k])) count += 1;
+      if (canonicalScalar(k, state.draft[k]) !== canonicalScalar(k, state.baseline[k])) count += 1;
     });
     if (!mapsEqual(rowsToMap(state.draft.modelRows), rowsToMap(state.baseline.modelRows))) count += 1;
     return count;
+  }
+
+  function computeInheritedPatterns(snapshot) {
+    var eff = (snapshot && snapshot.effectiveConfig && snapshot.effectiveConfig.thresholdsByModel) || {};
+    var user = (snapshot && snapshot.userConfig && snapshot.userConfig.thresholdsByModel) || {};
+    var userLower = {};
+    Object.keys(user).forEach(function (k) { userLower[k.toLowerCase()] = true; });
+    var out = {};
+    Object.keys(eff).forEach(function (k) {
+      if (!userLower[k.toLowerCase()]) out[k.toLowerCase()] = k;
+    });
+    return out;
   }
 
   function previewLang() {
@@ -1843,6 +1953,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (!opts.preserveDraft || !state.draft || !state.baseline) {
       state.draft = draftFromConfig(snapshot.effectiveConfig || DEFAULT_CFG);
       state.baseline = clone(state.draft);
+      state.inheritedPatterns = computeInheritedPatterns(snapshot);
       state.touched = {};
       state.submitAttempted = false;
       if (!state.uiLangUserSet) {
@@ -1852,23 +1963,44 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
       }
     }
-    state.saving = false;
     renderAll();
+  }
+
+  function beginRequest(kind) {
+    if (state.busy) return null;
+    state.reqSeq += 1;
+    state.busy = kind;
+    if (kind === "saving") state.saving = true;
+    return state.reqSeq;
+  }
+
+  function finishRequest(seq) {
+    if (seq === null || seq !== state.reqSeq) return false;
+    state.busy = "";
+    state.saving = false;
+    return true;
   }
 
   function loadSettings(opts) {
     opts = opts || {};
+    var seq = beginRequest("loading");
+    if (seq === null) return Promise.resolve();
     var args = {};
     if (state.cwd) args.cwd = state.cwd;
     state.loadError = "";
+    if (state.snapshot) updateFooter();
     return callServerTool("get_settings", args).then(function (res) {
+      if (seq !== state.reqSeq) return;
       var sc = extractStructuredContent(res);
+      finishRequest(seq);
       if (sc) {
         state.gotToolResult = true;
         applySnapshot(sc, { preserveDraft: false });
         if (opts.notify) showToast(t("allSaved"), "info");
       }
     }).catch(function (err) {
+      if (seq !== state.reqSeq) return;
+      finishRequest(seq);
       if (state.standalone) return;
       var msg = (err && err.message) || "";
       if (state.snapshot) {
@@ -1965,7 +2097,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return (
       '<div class="ruler-top">' +
         '<span class="ruler-title">' + esc(t("rulerTitle")) + '</span>' +
-        '<div class="preset-chips">' + presetChips + '</div>' +
+        '<div class="preset-chips" role="group" aria-label="' + esc(t("presetGroupAria")) + '">' + presetChips + '</div>' +
       '</div>' +
       '<div class="ruler-track">' + segs + '</div>' +
       '<div class="ruler-pins' + (hasStagger ? " staggered" : "") + '">' + pins + '</div>' +
@@ -2017,7 +2149,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var pctText = Math.round(SAMPLE_PCT) + "%";
     var sweetLbl = thresholdLabel(state.draft.sweetSpot);
     var hardLbl = thresholdLabel(state.draft.hardCeiling);
-    var metaStats = zh ? "命中 88.5% · 已压 2 次" : "hit 88.5% · 2 compactions";
+    var metaStats = zh ? "命中 88.0% · 已压 1 次" : "hit 88.0% · 1 compaction";
     var foot = '<div class="preview-foot"><span>' + esc(t("previewSweetSpot")) + ': <code>' + esc(state.draft.sweetSpot || "off") + '</code> (' + esc(sweetLbl) + ')</span>' +
       '<span>' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") + '</code> (' + esc(hardLbl) + ')</span></div>';
 
@@ -2063,8 +2195,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
     if (style === "detailed") {
       var lineMeta = zh
-        ? "当前上下文：250.0k / 512k（49%）· 缓存命中 88.5% · 已压缩 2 次"
-        : "Current context: 250.0k / 512k (49%) · cache hit 88.5% · 2 compactions";
+        ? "当前上下文：250.0k / 512k（49%）· 缓存命中 88.0% · 已压缩 1 次"
+        : "Current context: 250.0k / 512k (49%) · cache hit 88.0% · 1 compaction";
       return '<div class="callout-detail"><strong>' + esc(t("previewDetailedHeadline")) + ' (' + esc(sweetLbl) + ')</strong><ul><li>' +
         esc(lineMeta) + '</li><li>' + esc(t("previewDetailedBody")) + '</li></ul></div>' + foot;
     }
@@ -2090,7 +2222,26 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       if (show && errEl) input.setAttribute("aria-describedby", "err-" + key);
       else input.removeAttribute("aria-describedby");
     }
+    var displays = document.querySelectorAll("[data-err-display]");
+    for (var j = 0; j < displays.length; j++) {
+      var displayEl = displays[j];
+      var dKey = displayEl.getAttribute("data-err-display");
+      var patternKey = dKey.replace(/-overrides$/, "-pattern");
+      var dShow = !!(errs[dKey] && (state.submitAttempted || state.touched[dKey] || state.touched[patternKey]));
+      displayEl.textContent = dShow ? errs[dKey] : "";
+      displayEl.classList.toggle("show", dShow);
+    }
     return errs;
+  }
+
+  function isMacPlatform() {
+    try {
+      var uaData = navigator.userAgentData;
+      if (uaData && typeof uaData.platform === "string") return /mac/i.test(uaData.platform);
+      return /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ""));
+    } catch (err) {
+      return false;
+    }
   }
 
   function updateFooter() {
@@ -2103,6 +2254,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         var dotCls = state.toastKind === "err" ? " err" : (state.toastKind === "info" ? " info" : "");
         statusEl.innerHTML = '<span class="status-dot' + dotCls + '"></span>' +
           '<span class="footer-msg ' + esc(state.toastKind) + '">' + esc(state.toastMsg) + '</span>';
+      } else if (state.busy === "resetting") {
+        statusEl.innerHTML = '<span class="status-dot info"></span><span class="footer-msg info">' +
+          esc(t("resetting")) + '</span>';
       } else if (errCount > 0 && (state.submitAttempted || Object.keys(state.touched).length > 0)) {
         statusEl.innerHTML = '<span class="status-dot err"></span><span class="footer-msg err">' +
           esc(t("invalidBanner", { n: errCount })) + '</span>';
@@ -2115,11 +2269,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
     var saveBtn = document.getElementById("saveBtn");
     if (saveBtn) {
-      saveBtn.disabled = state.saving || dirtyCount === 0 || errCount > 0;
-      saveBtn.innerHTML = esc(state.saving ? t("saving") : t("save")) + ' <span class="kbd-hint">Ctrl+S</span>';
+      saveBtn.disabled = !!state.busy || dirtyCount === 0 || errCount > 0;
+      saveBtn.innerHTML = esc(state.saving ? t("saving") : t("save")) +
+        ' <span class="kbd-hint">' + (isMacPlatform() ? "⌘S" : "Ctrl+S") + '</span>';
     }
     var discardBtn = document.getElementById("discardBtn");
-    if (discardBtn) discardBtn.disabled = state.saving || dirtyCount === 0;
+    if (discardBtn) discardBtn.disabled = !!state.busy || dirtyCount === 0;
+    var refreshBtn = document.getElementById("refreshBtn");
+    if (refreshBtn) refreshBtn.disabled = !!state.busy;
+    var resetBtn = document.getElementById("resetBtn");
+    if (resetBtn) {
+      resetBtn.disabled = !!state.busy;
+      resetBtn.textContent = state.busy === "resetting"
+        ? t("resetting")
+        : (state.resetArmed ? t("confirmReset") : t("resetDefaults"));
+    }
   }
 
   function refreshLiveWidgets() {
@@ -2138,6 +2302,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (sumWin) sumWin.textContent = (state.draft.sweetSpot || "off") + " / " + (state.draft.hardCeiling || "off");
     var sumWinSub = document.getElementById("sumWinSub");
     if (sumWinSub) sumWinSub.textContent = thresholdLabel(state.draft.sweetSpot) + " · " + thresholdLabel(state.draft.hardCeiling);
+    var sumHandoff = document.getElementById("sumHandoffVal");
+    if (sumHandoff) {
+      var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
+      var mcNum = Number(mcText);
+      sumHandoff.textContent = (mcText !== "" && isFinite(mcNum) && mcNum > 0)
+        ? t("sumHandoffVal", { n: mcText })
+        : t("sumHandoffOff");
+    }
+    var swVal = String(state.draft.accountSwitchThreshold == null ? "" : state.draft.accountSwitchThreshold).trim();
+    var swChips = document.querySelectorAll('[data-action="sw-preset"]');
+    for (var i = 0; i < swChips.length; i++) {
+      var swActive = swChips[i].getAttribute("data-value") === swVal;
+      swChips[i].classList.toggle("active", swActive);
+      swChips[i].setAttribute("aria-pressed", swActive ? "true" : "false");
+    }
     updateFooter();
     reportSize();
   }
@@ -2191,9 +2370,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<button type="button" data-action="ui-lang" data-lang="zh" aria-pressed="' + (state.uiLang === "zh" ? "true" : "false") + '" class="' + (state.uiLang === "zh" ? "active" : "") + '">中</button>' +
               '<button type="button" data-action="ui-lang" data-lang="en" aria-pressed="' + (state.uiLang === "en" ? "true" : "false") + '" class="' + (state.uiLang === "en" ? "active" : "") + '">EN</button>' +
             '</div>' +
-            '<button type="button" class="btn btn-ghost btn-sm' + (state.refreshArmed ? " btn-danger-ghost armed" : "") + '" id="refreshBtn" data-action="refresh">' + esc(state.refreshArmed ? t("refreshConfirm") : t("refresh")) + '</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm' + (state.refreshArmed ? " btn-danger-ghost armed" : "") + '" id="refreshBtn" data-action="refresh"' + (state.busy ? " disabled" : "") + '>' + esc(state.refreshArmed ? t("refreshConfirm") : t("refresh")) + '</button>' +
             '<button type="button" class="btn btn-danger-ghost btn-sm' + (state.resetArmed ? " armed" : "") +
-              '" id="resetBtn" data-action="reset">' + esc(state.resetArmed ? t("confirmReset") : t("resetDefaults")) + '</button>' +
+              '" id="resetBtn" data-action="reset"' + (state.busy ? " disabled" : "") + '>' + esc(state.busy === "resetting" ? t("resetting") : (state.resetArmed ? t("confirmReset") : t("resetDefaults"))) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="tablist" role="tablist" aria-label="' + esc(t("ariaSections")) + '">' + tabItems + '</div>' +
@@ -2234,7 +2413,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }).join("");
 
     var toastFb = state.toastTestFeedback
-      ? '<span class="inline-feedback ' + (state.toastTestKind === "success" ? "ok" : "err") + '">' + esc(state.toastTestFeedback) + '</span>'
+      ? '<span class="inline-feedback ' + (state.toastTestKind === "success" ? "ok" : "err") + '" role="status">' + esc(state.toastTestFeedback) + '</span>'
       : "";
 
     var langOptions = [["auto", t("langAuto")], ["zh", t("langZh")], ["en", t("langEn")]].map(function (pair) {
@@ -2256,18 +2435,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           '<div class="metric-val">' + esc(styleMap[d.noticeStyle] || d.noticeStyle) + '</div>' +
           '<div class="metric-sub">' + esc(d.desktopToast ? t("sumToastOn") : t("sumToastOff")) + '</div></div>' +
         '<div class="metric-cell"><div class="metric-label">' + esc(t("sumHandoff")) + '</div>' +
-          '<div class="metric-val">' + esc(handoffText) + '</div>' +
+          '<div class="metric-val" id="sumHandoffVal">' + esc(handoffText) + '</div>' +
           '<div class="metric-sub">' + esc(d.coldMissEnabled ? t("coldMissEnabledLabel") : t("disabled")) + '</div></div>' +
       '</div>' +
       '<section class="panel-group">' +
         '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionStyle")) + '</h2>' +
           '<p class="group-desc">' + esc(t("sectionStyleDesc")) + '</p></div></div>' +
         '<div class="group-body">' +
-          '<div class="style-grid">' + styles + '</div>' +
+          '<div class="style-grid" role="group" aria-label="' + esc(t("ariaStyleGroup")) + '">' + styles + '</div>' +
           '<div class="preview-stage">' +
             '<div class="preview-bar"><strong>' + esc(t("previewTitle")) + '</strong>' +
-              '<div class="preview-tiers" role="group" aria-label="' + esc(t("tierGroupAria")) + '">' + tierChips + '</div>' +
-              '<span>' + esc(t("previewSample")) + '</span></div>' +
+              '<div class="preview-tiers" role="group" aria-label="' + esc(t("tierGroupAria")) + '">' + tierChips + '</div></div>' +
+            '<div class="preview-sample">' + esc(t("previewSample")) + '</div>' +
             '<div class="preview-canvas" id="previewBody">' + previewHtml() + '</div>' +
           '</div>' +
         '</div>' +
@@ -2402,16 +2581,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function renderModelsPanel() {
     var rows = state.draft.modelRows || [];
-    var userModels = (state.snapshot && state.snapshot.userConfig && state.snapshot.userConfig.thresholdsByModel) || {};
-    var userLower = {};
-    Object.keys(userModels).forEach(function (k) { userLower[k.toLowerCase()] = true; });
     var body = rows.length === 0
       ? '<div class="empty-state">' + esc(t("noModels")) + '</div>'
       : '<div class="model-list">' + rows.map(function (row, idx) {
           var patErrKey = "m-" + idx + "-pattern";
           var patId = "f-" + patErrKey;
           var patTrim = String(row.pattern || "").trim();
-          var inherited = !!(patTrim && state.baseline && (state.baseline.modelRows || []).some(function (b) { return String(b.pattern || "").trim().toLowerCase() === patTrim.toLowerCase(); }) && !userLower[patTrim.toLowerCase()]);
+          var inherited = !!(patTrim && state.inheritedPatterns && state.inheritedPatterns[patTrim.toLowerCase()]);
           var fields = MODEL_FIELDS.map(function (def) {
             var ek = "m-" + idx + "-" + def.key;
             var fid = "f-" + ek;
@@ -2434,6 +2610,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<button type="button" class="btn btn-danger-ghost btn-sm" data-action="remove-model" data-index="' + idx + '">' + esc(t("remove")) + '</button>' +
             '</div>' +
             '<div class="model-grid">' + fields + '</div>' +
+            '<div class="field-error model-hint" id="err-m-' + idx + '-overrides" data-err-display="m-' + idx + '-overrides"></div>' +
           '</div>';
         }).join("") + '</div>';
 
@@ -2564,7 +2741,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<span>' + esc(tok) + '</span>' +
               '<span>' + esc(t("cacheHit")) + ' ' + esc(cache) + '</span>' +
               '<span>' + esc(comp) + ' ' + esc(t("compactions")) + '</span>' +
-              (c.lastNotifiedTier ? '<span>' + esc(t("lastTier")) + ': ' + esc(c.lastNotifiedTier) + '</span>' : '') +
+              (c.lastNotifiedTier ? '<span>' + esc(t("lastTier")) + ': ' + esc(tierLabel(c.lastNotifiedTier)) + '</span>' : '') +
             '</div>' +
           '</div>';
         }).join("") + '</div>';
@@ -2587,7 +2764,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   function renderFooter() {
     return (
       '<footer class="footer"><div class="footer-inner">' +
-        '<div class="footer-status" id="footerStatus"></div>' +
+        '<div class="footer-status" id="footerStatus" tabindex="-1"></div>' +
         '<div class="footer-actions">' +
           '<button type="button" class="btn btn-ghost" id="discardBtn" data-action="discard">' + esc(t("discard")) + '</button>' +
           '<button type="button" class="btn btn-primary" id="saveBtn" data-action="save">' + esc(t("save")) + '</button>' +
@@ -2600,6 +2777,37 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var active = state.activeTab === id;
     return '<div class="tab-panel" role="tabpanel" id="panel-' + id + '" aria-labelledby="tab-' + id + '"' +
       (active ? '' : ' hidden="until-found"') + '><div class="tab-panel-inner">' + inner + '</div></div>';
+  }
+
+  function captureFocusState() {
+    var el = document.activeElement;
+    var app = document.getElementById("app");
+    if (!el || el === document.body || !app || !app.contains(el)) return null;
+    if (el.id) return { id: el.id };
+    var action = el.getAttribute && el.getAttribute("data-action");
+    if (action) {
+      var selector = '[data-action="' + action + '"]';
+      ["data-field", "data-style", "data-tier", "data-mode", "data-value", "data-preset", "data-lang", "data-tab"].forEach(function (name) {
+        var val = el.getAttribute(name);
+        if (val !== null) selector += '[' + name + '="' + String(val).replace(/"/g, '\\"') + '"]';
+      });
+      return { selector: selector };
+    }
+    return null;
+  }
+
+  function restoreFocusState(focusState) {
+    if (!focusState) return;
+    var el = focusState.id
+      ? document.getElementById(focusState.id)
+      : (focusState.selector ? document.querySelector(focusState.selector) : null);
+    if (!el) return;
+    if (el.disabled) {
+      var footerStatus = document.getElementById("footerStatus");
+      if (footerStatus && footerStatus.focus) footerStatus.focus();
+      return;
+    }
+    if (el.focus) el.focus();
   }
 
   function renderAll() {
@@ -2619,6 +2827,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     document.title = t("appTitle");
     document.documentElement.setAttribute("lang", state.uiLang === "zh" ? "zh-CN" : "en");
     var scrollY = window.scrollY || 0;
+    var focusState = captureFocusState();
     app.innerHTML =
       renderChrome() +
       renderBanners() +
@@ -2630,6 +2839,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       '</main>' +
       renderFooter();
     updateFooter();
+    restoreFocusState(focusState);
     window.scrollTo(0, scrollY);
     reportSize();
   }
@@ -2662,6 +2872,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   // ------------------------------------------------------------------
 
   function handleReset() {
+    if (state.busy) return;
     if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
     if (!state.resetArmed) {
       state.resetArmed = true;
@@ -2678,12 +2889,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
     state.resetArmed = false;
     if (state.resetTimer) clearTimeout(state.resetTimer);
+    var seq = beginRequest("resetting");
+    if (seq === null) return;
+    renderAll();
     var args = state.cwd ? { cwd: state.cwd } : {};
     callServerTool("reset_settings", args).then(function (res) {
+      if (seq !== state.reqSeq) return;
       var sc = extractStructuredContent(res);
+      finishRequest(seq);
       if (sc) applySnapshot(sc);
+      else renderAll();
       showToast(t("resetDone"), "ok");
     }).catch(function (err) {
+      if (seq !== state.reqSeq) return;
+      finishRequest(seq);
+      renderAll();
       showToast((err && err.message) || t("resetFailed"), "err");
     });
   }
@@ -2715,13 +2935,20 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   function handleSave() {
+    if (state.busy) return;
     if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
-    if (state.saving) return;
     state.submitAttempted = true;
     var errs = syncValidationDom();
     if (Object.keys(errs).length > 0) {
       updateFooter();
       var firstErr = document.querySelector("[aria-invalid='true']");
+      if (!firstErr) {
+        var errKeys = Object.keys(errs);
+        var match = errKeys.length ? /^m-(\d+)-overrides$/.exec(errKeys[0]) : null;
+        if (match) {
+          firstErr = document.querySelector('[data-model-field="pattern"][data-model-index="' + match[1] + '"]');
+        }
+      }
       if (firstErr) {
         var parentPanel = firstErr.closest(".tab-panel");
         if (parentPanel && parentPanel.id) selectTab(parentPanel.id.replace("panel-", ""), false);
@@ -2732,27 +2959,46 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var updates = {};
     var count = 0;
     SCALAR_KEYS.forEach(function (key) {
-      if (String(state.draft[key]) !== String(state.baseline[key])) {
+      if (canonicalScalar(key, state.draft[key]) !== canonicalScalar(key, state.baseline[key])) {
         updates[key] = coerceScalarForSave(key, state.draft[key]);
         count += 1;
       }
     });
     var draftMap = rowsToMap(state.draft.modelRows);
     var baseMap = rowsToMap(state.baseline.modelRows);
+    var inherited = state.inheritedPatterns || {};
+    var prevUserModels = (state.userConfig && state.userConfig.thresholdsByModel && typeof state.userConfig.thresholdsByModel === "object")
+      ? state.userConfig.thresholdsByModel
+      : {};
+    Object.keys(prevUserModels).forEach(function (k) {
+      if (prevUserModels[k] === null) {
+        var low = k.toLowerCase();
+        var reAdded = Object.keys(draftMap).some(function (dk) { return dk.toLowerCase() === low; });
+        if (!reAdded) draftMap[k] = null;
+      }
+    });
+    Object.keys(inherited).forEach(function (low) {
+      var stillPresent = Object.keys(draftMap).some(function (k) { return k.toLowerCase() === low; });
+      if (!stillPresent) draftMap[inherited[low]] = null;
+    });
     var args = {};
     if (count > 0) args.updates = updates;
     if (!mapsEqual(draftMap, baseMap)) args.thresholdsByModel = draftMap;
     if (count === 0 && args.thresholdsByModel === undefined) { showToast(t("noChanges"), "info"); return; }
     if (state.cwd) args.cwd = state.cwd;
-    state.saving = true;
+    var seq = beginRequest("saving");
+    if (seq === null) return;
     updateFooter();
     callServerTool("save_settings", args).then(function (res) {
-      state.saving = false;
+      if (seq !== state.reqSeq) return;
       var sc = extractStructuredContent(res);
+      finishRequest(seq);
       if (sc) applySnapshot(sc);
+      else renderAll();
       showToast(t("saved"), "ok");
     }).catch(function (err) {
-      state.saving = false;
+      if (seq !== state.reqSeq) return;
+      finishRequest(seq);
       updateFooter();
       showToast((err && err.message) || t("saveFailed"), "err");
     });
@@ -2801,6 +3047,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
     if (action === "refresh") {
       if (state.standalone) { renderAll(); return; }
+      if (state.busy) return;
       if (countDirtyChanges() > 0 && !state.refreshArmed) {
         state.refreshArmed = true;
         if (state.refreshTimer) clearTimeout(state.refreshTimer);
@@ -2891,6 +3138,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       return;
     }
     if (action === "discard") {
+      if (state.busy) return;
       if (state.baseline) { state.draft = clone(state.baseline); state.touched = {}; state.submitAttempted = false; renderAll(); }
       return;
     }
@@ -2970,6 +3218,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   // Boot
   // ------------------------------------------------------------------
 
+  function scheduleFallbackLoad() {
+    cancelBootGraceTimer();
+    state.bootGraceTimer = setTimeout(function () {
+      state.bootGraceTimer = null;
+      if (!state.gotToolResult) loadSettings();
+    }, 250);
+  }
+
   function boot() {
     state.standalone = isStandalone();
     if (state.standalone) {
@@ -2981,12 +3237,17 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       protocolVersion: "2026-01-26",
       appInfo: { name: "Compact Guard Settings", version: APP_VERSION },
       appCapabilities: {}
-    }, 2500).then(function (result) {
-      applyHostContext((result && result.hostContext) || {});
+    }, 5000).then(function (result) {
+      state.hostCapabilities = (result && result.hostCapabilities) || {};
+      var initHostContext = (result && result.hostContext) || {};
+      if (initHostContext && initHostContext.containerDimensions) {
+        state.containerDimensions = initHostContext.containerDimensions;
+      }
+      applyHostContext(initHostContext);
       sendNotification("ui/notifications/initialized", {});
-      if (!state.gotToolResult) loadSettings();
+      scheduleFallbackLoad();
     }).catch(function () {
-      if (!state.gotToolResult) loadSettings();
+      scheduleFallbackLoad();
     });
   }
 

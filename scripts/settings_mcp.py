@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.5.0).
+"""Compact Guard Settings MCP App server (v1.5.1).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -25,7 +25,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -48,20 +48,48 @@ _BOOL_KEYS = (
     "deduplicateWithAutoCompact",
     "coldMissEnabled",
 )
-_ENV_EXCLUDE = ("COMPACT_GUARD_CONFIG", "COMPACT_GUARD_UI_HTML", "COMPACT_GUARD_PYTHON")
-
-_PREVIEW_METRICS = {
-    "totalInput": 250_000,
-    "ctxCap": 512_000,
-    "cacheHitPct": 88.5,
-    "compactionCount": 2,
+_PREVIEW_TIER_METRICS = {
+    "sweet_spot": {
+        "totalInput": 250_000,
+        "ctxCap": 512_000,
+        "cacheHitPct": 88.0,
+        "compactionCount": 1,
+        "pct": 48.8,
+    },
+    "hard_ceiling": {
+        "totalInput": 332_800,
+        "ctxCap": 512_000,
+        "cacheHitPct": 85.0,
+        "compactionCount": 2,
+        "pct": 65.0,
+    },
+    "cold_miss": {
+        "totalInput": 200_000,
+        "ctxCap": 512_000,
+        "cacheHitPct": 8.0,
+        "compactionCount": 1,
+        "pct": 39.1,
+    },
+    "handoff": {
+        "totalInput": 266_240,
+        "ctxCap": 512_000,
+        "cacheHitPct": 82.0,
+        "compactionCount": 4,
+        "pct": 52.0,
+    },
+    "account_switch": {
+        "totalInput": 230_400,
+        "ctxCap": 512_000,
+        "cacheHitPct": 0.0,
+        "compactionCount": 1,
+        "pct": 45.0,
+    },
 }
-_PREVIEW_PCT = 48.8
 
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.5.0",
+    "description": "Visual settings panel for Compact Guard v1.5.1",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -334,9 +362,11 @@ def _validate_remove_keys(remove_keys: Any) -> List[str]:
     return cleaned
 
 
-def _validate_model_overrides(pattern: str, overrides: Any) -> Dict[str, Any]:
+def _validate_model_overrides(pattern: str, overrides: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(pattern, str) or not pattern.strip():
         raise ToolValidationError("Model pattern keys must be non-empty strings.")
+    if overrides is None:
+        return None
     if not isinstance(overrides, dict):
         raise ToolValidationError(f"Overrides for model pattern '{pattern}' must be an object.")
     cleaned: Dict[str, Any] = {}
@@ -361,10 +391,10 @@ def _validate_model_overrides(pattern: str, overrides: Any) -> Dict[str, Any]:
     return cleaned
 
 
-def _validate_thresholds_by_model(mapping: Any) -> Dict[str, Dict[str, Any]]:
+def _validate_thresholds_by_model(mapping: Any) -> Dict[str, Optional[Dict[str, Any]]]:
     if not isinstance(mapping, dict):
         raise ToolValidationError("'thresholdsByModel' must be an object mapping model patterns to overrides.")
-    out: Dict[str, Dict[str, Any]] = {}
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
     seen_lower: Dict[str, str] = {}
     for pattern, overrides in mapping.items():
         if not isinstance(pattern, str) or not pattern.strip():
@@ -402,32 +432,6 @@ def _read_user_config(path: Path, strict: bool = False) -> Dict[str, Any]:
                 f"User config file '{path}' contains invalid JSON ({exc}); fix or reset it before saving."
             ) from exc
         return {}
-
-
-def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-
-
-def _collect_env_overrides() -> List[str]:
-    names: List[str] = []
-    for key, value in os.environ.items():
-        if not key.startswith("COMPACT_GUARD_"):
-            continue
-        if key in _ENV_EXCLUDE:
-            continue
-        if isinstance(value, str) and value.strip() != "":
-            names.append(key)
-    return sorted(names)
 
 
 def _workspace_from_args(args: Dict[str, Any]) -> Optional[Path]:
@@ -488,6 +492,17 @@ def _build_resolved_structured(cfg: Dict[str, Any], ctx_cap: int) -> Dict[str, D
     return out
 
 
+def _preview_metrics_for_tier(tier: str) -> Tuple[Dict[str, Any], float]:
+    spec = _PREVIEW_TIER_METRICS.get(tier) or _PREVIEW_TIER_METRICS["sweet_spot"]
+    metrics = {
+        "totalInput": spec["totalInput"],
+        "ctxCap": spec["ctxCap"],
+        "cacheHitPct": spec["cacheHitPct"],
+        "compactionCount": spec["compactionCount"],
+    }
+    return metrics, float(spec["pct"])
+
+
 def _build_preview_entry(
     style: str,
     lang: str,
@@ -497,11 +512,16 @@ def _build_preview_entry(
 ) -> Dict[str, Any]:
     style_cfg = dict(cfg)
     style_cfg["noticeStyle"] = style
+    metrics, pct = _preview_metrics_for_tier(tier)
     markdown = cg.build_notice_markdown(
-        tier, _PREVIEW_METRICS, _PREVIEW_PCT, lang, style_cfg, resolved
+        tier, metrics, pct, lang, style_cfg, resolved
     )
-    bar = cg.render_progress_bar(_PREVIEW_PCT, 10)
-    pct_i = int(round(_PREVIEW_PCT))
+    bar = cg.render_progress_bar(pct, 10)
+    pct_i = int(round(pct))
+    used_k = cg._fmt_k(metrics["totalInput"])
+    cap_k = f"{metrics['ctxCap'] // 1000}k"
+    hit = f"{metrics['cacheHitPct']:.1f}%"
+    compactions = int(metrics["compactionCount"])
     sweet_lbl = cg.format_threshold_label(
         cfg.get("sweetSpot"), resolved.get("sweetSpot"), cg.DEFAULT_CTX_CAP
     )
@@ -529,12 +549,12 @@ def _build_preview_entry(
         "tier": tier,
         "markdown": markdown,
         "progressBar": bar,
-        "pct": _PREVIEW_PCT,
+        "pct": pct,
         "pctRounded": pct_i,
-        "usedTokens": _PREVIEW_METRICS["totalInput"],
-        "ctxCap": _PREVIEW_METRICS["ctxCap"],
-        "cacheHitPct": _PREVIEW_METRICS["cacheHitPct"],
-        "compactions": _PREVIEW_METRICS["compactionCount"],
+        "usedTokens": metrics["totalInput"],
+        "ctxCap": metrics["ctxCap"],
+        "cacheHitPct": metrics["cacheHitPct"],
+        "compactions": compactions,
         "thresholdLabel": threshold_lbl,
         "hardCeilingLabel": hard_lbl,
     }
@@ -543,12 +563,12 @@ def _build_preview_entry(
             entry["alertType"] = "tip"
             if lang == "zh":
                 entry["headline"] = "Compact Guard · 甜品区"
-                entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · 命中 88.5% · 已压 2 次"
+                entry["metaLine"] = f"{bar}  {pct_i}%  ({used_k} / {cap_k}) · 命中 {hit} · 已压 {compactions} 次"
                 entry["body"] = "建议节点完成后 /compact <下一步>（长停顿或换号前最省额度 · 0 Token 注入）"
                 entry["pillText"] = ""
             else:
                 entry["headline"] = "Compact Guard · Sweet Spot"
-                entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · hit 88.5% · compactions 2"
+                entry["metaLine"] = f"{bar}  {pct_i}%  ({used_k} / {cap_k}) · hit {hit} · compactions {compactions}"
                 entry["body"] = (
                     "Run /compact <next-step> at your next milestone "
                     "(saves most before pauses/switches · 0 tokens injected)"
@@ -566,12 +586,20 @@ def _build_preview_entry(
             plain = [ln[2:] if ln.startswith("> ") else ln for ln in lines]
             header = plain[1] if len(plain) > 1 else ""
             body = plain[2] if len(plain) > 2 else ""
-            if " · " in header:
-                head_part, meta_part = header.split(" · ", 1)
+            close_bold = header.find("**", 2)
+            if close_bold >= 0:
+                head_part = header[: close_bold + 2]
+                meta_part = header[close_bold + 2 :]
             else:
                 head_part, meta_part = header, ""
-            entry["headline"] = head_part.replace("**", "").strip()
-            entry["metaLine"] = " ".join(meta_part.split())
+            head_text = head_part.strip()
+            if head_text.startswith("**") and head_text.endswith("**") and len(head_text) >= 4:
+                head_text = head_text[2:-2]
+            entry["headline"] = head_text.strip()
+            meta_text = meta_part.strip()
+            if meta_text.startswith("·"):
+                meta_text = meta_text[1:].strip()
+            entry["metaLine"] = " ".join(meta_text.split())
             entry["body"] = body.strip()
             entry["pillText"] = ""
     elif style == "compact":
@@ -635,7 +663,7 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
         user_cfg_file=ufile,
     )
     sources_out = dict(sources)
-    sources_out["envOverrides"] = _collect_env_overrides()
+    sources_out["envOverrides"] = sorted(sources.get("env") or [])
     doctor = cg.build_doctor_report(
         plugin_root=None,
         workspace_dir=workspace_dir,
@@ -720,7 +748,7 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     for legacy_key, canonical_key in cg._LEGACY_KEY_MAP.items():
         if canonical_key in validated or canonical_key in cleaned_remove:
             existing.pop(legacy_key, None)
-    _atomic_write_json(ufile, existing)
+    cg._atomic_write_json_file(ufile, existing, trailing_newline=True)
 
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
     structured = dict(snapshot)

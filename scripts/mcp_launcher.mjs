@@ -7,12 +7,16 @@ const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "sett
 
 function works(cmd, prefix) {
   try {
-    const res = spawnSync(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], {
-      encoding: "utf8",
-      timeout: 4000,
-      windowsHide: true,
-    });
-    return !res.error && res.status === 0 && String(res.stdout || "").trim() === "3";
+    const res = spawnSync(
+      cmd,
+      [...prefix, "-c", "import sys; print(1 if sys.version_info >= (3, 9) else 0)"],
+      {
+        encoding: "utf8",
+        timeout: 4000,
+        windowsHide: true,
+      }
+    );
+    return !res.error && res.status === 0 && String(res.stdout || "").trim() === "1";
   } catch {
     return false;
   }
@@ -36,7 +40,9 @@ function candidates() {
 }
 
 let chosen = null;
+const tried = [];
 for (const candidate of candidates()) {
+  tried.push([candidate.cmd, ...candidate.prefix].join(" "));
   if (works(candidate.cmd, candidate.prefix)) {
     chosen = candidate;
     break;
@@ -45,7 +51,8 @@ for (const candidate of candidates()) {
 
 if (!chosen) {
   console.error(
-    "Compact Guard: Python 3 was not found. Install Python 3.9+ or set COMPACT_GUARD_PYTHON to a Python 3 executable."
+    "Compact Guard: Python >= 3.9 was not found. Install Python 3.9+ or set COMPACT_GUARD_PYTHON to a Python 3.9+ executable.\n" +
+      `Tried: ${tried.join(", ")}`
   );
   process.exit(1);
 }
@@ -53,6 +60,11 @@ if (!chosen) {
 const child = spawn(chosen.cmd, [...chosen.prefix, "-u", scriptPath], {
   stdio: "inherit",
   windowsHide: true,
+  env: {
+    ...process.env,
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+  },
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -68,6 +80,6 @@ child.on("error", (err) => {
   process.exit(1);
 });
 
-child.on("exit", (code) => {
-  process.exit(code == null ? 1 : code);
+child.on("exit", (code, signal) => {
+  process.exit(code ?? (signal ? 0 : 1));
 });

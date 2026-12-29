@@ -49,8 +49,12 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 
 ---
 
-## What's New in v1.3.0
+## What's New in v1.5.1
 
+- **v1.5.1 Reliability, Performance & UI Polish**:
+  - Fixed real-world Antigravity `steps.metadata` parsing for the account-switch cold-read guard (`Timestamp.nanos` no longer causes false LLM-call matches, and step scans now inspect `metadata` only with early exit), fixed `--doctor` 72-hour cache fallback on rotated logs (strictly read-only), gated low-context `handoff` blocks, corrected `advise`/0-compaction copy, and added lazy hook imports for faster no-op turns.
+  - Hardened the MCP Settings UI & server: eliminated duplicate boot probes, added request concurrency guards, fixed WCAG AA light/dark contrast & host theme token tracking, supported persistent deletion of inherited `thresholdsByModel` rules, and added CI inline JS syntax checks.
+- **v1.5.0 Account-Switch Cold-Read Guard & Visual Settings Panel**: Zero-privacy `language_server.log` switch guard with atomic Auto-Compact coordination + zero-dependency MCP App Settings UI (`global` & `aux_pane`).
 - **4 Customizable Notice Styles (`noticeStyle`, default `"card"`)**:
   - **`card`** *(default)*: 2-line native GitHub Alert Callout (`[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`, `[!NOTE]`) with colored accent border and a 10-segment Unicode progress bar (`▰▰▰▰▰▱▱▱▱▱`) across Antigravity Desktop, Web, and Mobile.
   - **`compact`**: Ultra-minimal 1-line blockquote pill (`> 🟢 ...`) with progress bar — ideal for Antigravity CLI TUI or minimalists.
@@ -63,7 +67,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 
 ## Account-Switch Cold-Read Guard
 
-Switching Google accounts re-sends the full conversation and can force an expensive cold KV-cache read. Compact Guard detects account switches with **zero privacy impact** by tailing the local `language_server.log` for `[auth-login] ... attempt=N done` lines (read-only, local only, no credentials, no network), and caches the latest switch event for **72 hours** so restarts reuse it without re-scanning.
+Switching Google accounts re-sends the full conversation and can force an expensive cold KV-cache read. Compact Guard detects account switches with **zero privacy impact** by tailing the local `language_server.log` for `[auth-login] ... attempt=N done` lines (read-only, local only, no credentials, no network), and caches the latest switch event for **72 hours** as a fallback when Antigravity restarts or rotates the log.
 
 Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accountSwitchThreshold`, default `"40%"`):
 
@@ -77,7 +81,7 @@ Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accou
 
 ---
 
-## Visual Settings Panel (MCP App, v1.5.0)
+## Visual Settings Panel (MCP App, v1.5.1)
 
 Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
 
@@ -119,7 +123,8 @@ Configure everything visually inside Antigravity App — no terminal required. C
 | **Account-Ban / Patching Risk** | Zero (pure advisory hook) | Ultra-low (official hooks + OS keystrokes) |
 | **Desktop App / CLI** | Inline cards | 5-gate automatic `/compact` + inline skip cards |
 | **Web / Mobile Remote Control** | Full inline cards | Safe yield + inline skip cards when host minimized |
-| **Wait-for-Focus Window (`180s`)** | N/A (instant inline card) | Polls cleanly until you return to the tab |
+| **Background Multi-Session Queue (`1800s`)** | N/A (instant inline card) | Polls cleanly until you return to any queued tab |
+| **Account-Switch Guard & Settings UI** | Built-in (zero-privacy log + MCP App) | Built-in (same architecture, atomic mutual exclusion) |
 | **Cold-Cache-Miss Diagnostic (`>=180K`)** | Built-in (`coldMissEnabled`) | Delegates to Compact Guard |
 | **Dual-Plugin Deduplication** | Auto-syncs with Auto-Compact | Auto-syncs with Compact Guard |
 | **Recommended Paired Setup** | `sweetSpot: 48%`, `hardCeiling: 62%` | `trigger: 55%`, `cooldown: 900s`, `minCalls: 12` |
@@ -242,6 +247,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | Opt-in once-per-cycle pre-turn pause |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | `%`, tokens, or `null`/`"off"` |
 
+> **Runtime & path overrides:** `COMPACT_GUARD_CONFIG` (custom user config JSON path), `COMPACT_GUARD_LS_LOG_PATH` (custom `language_server.log` path), `COMPACT_GUARD_PYTHON` (Python binary for `mcp_launcher.mjs`), and optional `PLUGIN_DATA/config.json` (layer between workspace `.agents/compact-guard.json` and user `~/.gemini/config/compact-guard.json`).
+>
 > **Using Antigravity CLI (`agy` v1.5.15+)?** Pair Compact Guard (App) with Google's official CLI env var: `export AGY_CLI_AUTO_COMPACT_OVERRIDE=280K` (or `55%`).
 
 ---

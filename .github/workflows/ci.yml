@@ -31,6 +31,22 @@ jobs:
           for p in ('plugin.json', 'hooks.json', 'config.json', 'mcp_config.json')];
           print('JSON validation passed')"
 
+      - name: Check inline settings UI JavaScript syntax
+        run: |
+          python -c "import pathlib, re, subprocess, tempfile
+          html = pathlib.Path('assets/settings-ui.html').read_text(encoding='utf-8')
+          blocks = re.findall(r'<script>([\s\S]*?)</script>', html)
+          assert blocks, 'no inline <script> block found'
+          for src in blocks:
+              with tempfile.NamedTemporaryFile('w', suffix='.js', encoding='utf-8', delete=False) as fh:
+                  fh.write(src)
+                  tmp_path = fh.name
+              try:
+                  subprocess.run(['node', '--check', tmp_path], check=True)
+              finally:
+                  pathlib.Path(tmp_path).unlink(missing_ok=True)
+          print('Inline JS syntax check passed')"
+
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 

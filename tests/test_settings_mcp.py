@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.5.0"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.5.1"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -128,7 +129,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.5.0")
+        self.assertEqual(snap["version"], "1.5.1")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
@@ -187,7 +188,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.5.0")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.5.1")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -411,11 +412,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.5.0")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.5.1")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.5.0")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.5.1")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -654,7 +655,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.5.0")
+        self.assertEqual(snap["version"], "1.5.1")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -702,12 +703,13 @@ class SettingsMcpTests(unittest.TestCase):
             "切号冷读智能保护",
             "Account-Switch Cold-Read Guard",
             "tierSweetSpot",
-            "甜点区",
+            "甜品区",
         ):
             self.assertIn(marker, html)
+        self.assertNotIn("甜点区", html)
 
         self.assertIn('sendRequest("ui/initialize"', html)
-        self.assertRegex(html, r'sendRequest\("ui/initialize"[\s\S]{0,300}?2500\)')
+        self.assertRegex(html, r'sendRequest\("ui/initialize"[\s\S]{0,300}?5000\)')
         self.assertIn("< 11", html)
         self.assertNotIn("第 #{n}", html)
         self.assertNotIn('w >= 62 ? "danger" : (w >= 48', html)
@@ -741,6 +743,132 @@ class SettingsMcpTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
         self.assertIn("JS_OK", proc.stdout.decode("utf-8", "replace"))
+
+    def test_inline_script_blocks_parse_with_node_check(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        blocks = re.findall(r"<script>([\s\S]*?)</script>", html)
+        self.assertTrue(blocks)
+        for idx, script in enumerate(blocks):
+            script_path = self.tmp / f"inline-settings-ui-{idx}.js"
+            script_path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [node, "--check", str(script_path)],
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                msg=proc.stderr.decode("utf-8", "replace"),
+            )
+
+    def test_card_preview_headline_and_meta_split_on_closing_bold(self) -> None:
+        snap = sm.build_state_snapshot()
+        by_tier = snap["noticePreviewsByTier"]
+        expected = {
+            "hard_ceiling": (
+                "Compact Guard · 硬上限",
+                "Compact Guard · Hard Ceiling",
+            ),
+            "cold_miss": (
+                "Compact Guard · 冷缓存提醒",
+                "Compact Guard · Cold Cache Miss",
+            ),
+            "handoff": (
+                "Compact Guard · 建议交接",
+                "Compact Guard · Handoff Recommended",
+            ),
+            "account_switch": (
+                "Compact Guard · 换号冷读保护",
+                "Compact Guard · Account Switch Cold-Read Guard",
+            ),
+        }
+        for tier, (zh_head, en_head) in expected.items():
+            with self.subTest(tier=tier):
+                zh_entry = by_tier[tier]["card"]["zh"]
+                en_entry = by_tier[tier]["card"]["en"]
+                self.assertEqual(zh_entry["headline"], zh_head)
+                self.assertEqual(en_entry["headline"], en_head)
+                for entry in (zh_entry, en_entry):
+                    self.assertNotIn("**", entry["headline"])
+                    self.assertNotIn("`", entry["headline"])
+                    self.assertNotIn("Compact Guard", entry["metaLine"])
+                    self.assertNotIn("**Compact Guard", entry["metaLine"])
+                    self.assertFalse(entry["metaLine"].startswith("·"))
+                    self.assertTrue(entry["metaLine"].strip())
+                    self.assertIn("▰", entry["metaLine"])
+
+    def test_env_overrides_ignore_non_config_and_unknown_env_vars(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "COMPACT_GUARD_LS_LOG_PATH": "C:/tmp/language_server.log",
+                "COMPACT_GUARD_UNKNOWN_SETTING": "1",
+                "COMPACT_GUARD_SWEET_SPOT": "46%",
+            },
+            clear=False,
+        ):
+            snap = sm.build_state_snapshot()
+        overrides = snap["sources"]["envOverrides"]
+        self.assertEqual(overrides, ["COMPACT_GUARD_SWEET_SPOT"])
+        self.assertNotIn("COMPACT_GUARD_LS_LOG_PATH", overrides)
+        self.assertNotIn("COMPACT_GUARD_UNKNOWN_SETTING", overrides)
+
+    def test_tier_preview_metrics_are_realistic_per_tier(self) -> None:
+        by_tier = sm.build_state_snapshot()["noticePreviewsByTier"]
+        cold = by_tier["cold_miss"]["card"]["en"]
+        self.assertLess(cold["cacheHitPct"], 20)
+        self.assertEqual(cold["usedTokens"], 200_000)
+        self.assertEqual(cold["pctRounded"], 39)
+        self.assertIn("8.0%", cold["metaLine"])
+        self.assertIn("200.0k", cold["markdown"])
+
+        hard = by_tier["hard_ceiling"]["card"]["en"]
+        self.assertGreater(hard["pctRounded"], 62)
+        self.assertEqual(hard["pctRounded"], 65)
+        self.assertIn("65%", hard["metaLine"])
+
+        handoff = by_tier["handoff"]["card"]["en"]
+        self.assertGreaterEqual(handoff["compactions"], 4)
+        self.assertEqual(handoff["compactions"], 4)
+        self.assertIn("compactions `4`", handoff["markdown"])
+
+        account = by_tier["account_switch"]["card"]["en"]
+        self.assertEqual(account["cacheHitPct"], 0)
+        self.assertEqual(account["compactions"], 1)
+        self.assertEqual(by_tier["sweet_spot"]["card"]["en"]["compactions"], 1)
+
+    def test_save_model_override_null_tombstone_suppresses_inherited_workspace_rule(self) -> None:
+        ws = self.tmp / "ws-tombstone"
+        (ws / ".agents").mkdir(parents=True)
+        (ws / ".agents" / "compact-guard.json").write_text(
+            json.dumps({"thresholdsByModel": {"claude": {"sweetSpot": "45%"}}}),
+            encoding="utf-8",
+        )
+        snap = self.call_tool("get_settings", {"cwd": str(ws)})["result"]["structuredContent"]
+        self.assertIn("claude", snap["effectiveConfig"]["thresholdsByModel"])
+        self.assertNotIn("claude", snap["userConfig"].get("thresholdsByModel", {}))
+
+        self.assertEqual(sm._validate_thresholds_by_model({"claude": None}), {"claude": None})
+
+        save = self.call_tool(
+            "save_settings",
+            {"thresholdsByModel": {"claude": None}, "cwd": str(ws)},
+        )["result"]
+        self.assertNotIn("isError", save)
+        sc = save["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertNotIn("claude", sc["effectiveConfig"]["thresholdsByModel"])
+
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertIn("claude", persisted["thresholdsByModel"])
+        self.assertIsNone(persisted["thresholdsByModel"]["claude"])
+        reloaded = cg.load_config(user_cfg_file=self.ufile, workspace_dir=ws)
+        self.assertNotIn("claude", reloaded["thresholdsByModel"])
 
 
 if __name__ == "__main__":

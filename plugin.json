@@ -1,7 +1,7 @@
 {
   "name": "compact-guard",
   "displayName": "Compact Guard",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Zero-injection, ban-safe context window advisor for Antigravity (Desktop, Web & Mobile): visual MCP App settings panel, customizable notice styles (card/compact/detailed/off) with progress bar, optional native desktop toasts, percentage/token/per-model thresholds, cold-cache-miss diagnostics, workspace overrides, and dual-plugin deduplication plus zero-privacy Google account-switch cold-read protection that add 0 tokens to the model and never break KV cache.",
   "logo": "assets/logo.svg",
   "author": {

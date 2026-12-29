@@ -4,7 +4,7 @@ description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
   notice styles (card/compact/detailed/off), optional desktop toasts,
   per-model overrides, workspace overrides, cold-cache-miss alerts, the
-  account-switch cold-read guard, and the v1.5.0 visual MCP App settings
+  account-switch cold-read guard, and the v1.5.1 visual MCP App settings
   panel for Antigravity (Desktop, Web, and Mobile Remote Control).
 ---
 
@@ -15,7 +15,7 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
 
-## Visual Settings Panel (MCP App, v1.5.0)
+## Visual Settings Panel (MCP App, v1.5.1)
 
 Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
 
@@ -24,7 +24,7 @@ Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guar
 
 The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
 
-- v1.5.0 UI polish: a 5-tier interactive live preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`) rendered safely from backend `noticePreviewsByTier` output, staggered ruler pins so adjacent labels stay legible at 380px, live Draft-derived diagnostics thresholds, and a fast SEP-1865 `ui/initialize` bridge (2.5s timeout) with `structuredContent` fallbacks so cold starts never stall.
+- v1.5.1 UI polish: a 5-tier interactive live preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`) rendered safely from backend `noticePreviewsByTier` output with tier-realistic sample metrics, staggered ruler pins so adjacent labels stay legible at 380px, live Draft-derived diagnostics thresholds, WCAG AA light/dark contrast & host theme token sync, and a SEP-1865 `ui/initialize` bridge (5s timeout + 250ms `tool-result` grace window) with request-sequence concurrency guards.
 - `open_settings` is visible to the model and Antigravity UI entrypoints.
 - `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so only the settings UI calls them and the model does not see them in Antigravity App.
 - Saving writes validated overrides atomically (temp file + `os.replace`) to `~/.gemini/config/compact-guard.json`; Reset removes that user override file.
@@ -32,7 +32,7 @@ The panel configures every setting with live notice previews: `noticeStyle` (`ca
 
 ## Account-Switch Cold-Read Guard
 
-Switching Google accounts re-sends high-context conversations and triggers expensive cold KV-cache reads. Compact Guard detects switches with zero privacy impact by tailing the local `language_server.log` for `[auth-login] ... attempt=N done` lines (read-only, local only, no credentials, no network) and caches the latest switch event for 72 hours so restarts reuse it without re-scanning.
+Switching Google accounts re-sends high-context conversations and triggers expensive cold KV-cache reads. Compact Guard detects switches with zero privacy impact by tailing the local `language_server.log` for `[auth-login] ... attempt=N done` lines (read-only, local only, no credentials, no network) and caches the latest switch event for 72 hours as a fallback when Antigravity restarts or rotates the log.
 
 Tiered `PreInvocation` protection (`accountSwitchGuard`, default `"guard"`; `accountSwitchThreshold`, default `"40%"`):
 
