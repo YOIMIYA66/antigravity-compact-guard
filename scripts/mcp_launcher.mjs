@@ -5,14 +5,14 @@ import { fileURLToPath } from "node:url";
 
 const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "settings_mcp.py");
 
-function probe(cmd, prefix) {
+function works(cmd, prefix) {
   try {
     const res = spawnSync(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], {
       encoding: "utf8",
       timeout: 4000,
       windowsHide: true,
     });
-    return res.status === 0 && String(res.stdout || "").trim() === "3";
+    return !res.error && res.status === 0 && String(res.stdout || "").trim() === "3";
   } catch {
     return false;
   }
@@ -37,7 +37,7 @@ function candidates() {
 
 let chosen = null;
 for (const candidate of candidates()) {
-  if (probe(candidate.cmd, candidate.prefix)) {
+  if (works(candidate.cmd, candidate.prefix)) {
     chosen = candidate;
     break;
   }
@@ -50,7 +50,10 @@ if (!chosen) {
   process.exit(1);
 }
 
-const child = spawn(chosen.cmd, [...chosen.prefix, "-u", scriptPath], { stdio: "inherit" });
+const child = spawn(chosen.cmd, [...chosen.prefix, "-u", scriptPath], {
+  stdio: "inherit",
+  windowsHide: true,
+});
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {

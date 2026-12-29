@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v140">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v150">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.4** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）** 与 **高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**。
+**Compact Guard v1.5** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,7 +44,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.3 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.5 零注入架构图" width="100%" />
 </picture>
 
 ---
@@ -61,7 +61,23 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.4.0）
+## 切号冷读智能保护
+
+切换 Google 账号后，Antigravity 会重新发送完整对话，高上下文场景下会触发昂贵的 KV 缓存冷读。Compact Guard 通过只读本地 `language_server.log` 中的 `[auth-login] ... attempt=N done` 日志行实现**零隐私**切号检测（仅本地读取，不接触凭据、不联网），并将最近一次切号事件缓存 **72 小时**，重启后无需重扫日志即可复用。
+
+分档 `PreInvocation` 保护策略（`accountSwitchGuard` 默认 `"guard"`，`accountSwitchThreshold` 默认 `"40%"`）：
+
+- **`< 40%`**：放行发送，并展示低上下文提示卡片。
+- **`40%–62%`**：每次切号仅软拦截一次并提示 `/compact`；重新发送或执行 `/compact` 即可继续。
+- **`>= 62%`（硬上限）或 `>= 4` 次压缩**：触发交接软拦截，建议开新会话。
+- **`/compact` 始终豁免**：永远不会被拦截或提示，一条命令即可恢复。
+- 模式：`guard`（分档保护）、`advise`（仅提示、从不拦截）、`off`（关闭）。
+- 按模型覆盖：`thresholdsByModel` 支持 `accountSwitchThreshold`。
+- 双插件协同：通过 `O_CREAT | O_EXCL` 原子抢占标记与 Auto-Compact 无竞态协同，避免同一轮切号被两个插件重复拦截或重复通知。
+
+---
+
+## 可视化设置面板（MCP App v1.5.0）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 
@@ -70,12 +86,13 @@
   2. 侧边面板 **`+` 菜单** / **Overview > Plugins**（`aux_pane` 入口），
   3. 插件详情页 **Suggested Prompts** 快捷指令：**Open Compact Guard visual settings panel**（`open_settings`）。
 - **可配置内容**：
-  - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**实时提醒预览**；
+  - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**五档交互式实时预览**（`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`），与后端实际输出保持一致；
   - `desktopToast` 开关与一键**发送测试通知**；
   - `language`（`auto` / `zh` / `en`）；
-  - 全部上下文阈值（`sweetSpot`、`hardCeiling`、`resetBelow`、`maxCompactionsBeforeHandoff`、`hardBrake` / `hardBrakeAt`、`coldMiss*`），输入时实时显示 512K 窗口下的换算徽章；
-  - 按模型覆盖 `thresholdsByModel`；
-  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标）。
+  - 全部上下文阈值（`sweetSpot`、`hardCeiling`、`resetBelow`、`maxCompactionsBeforeHandoff`、`hardBrake` / `hardBrakeAt`、`coldMiss*`），输入时实时显示 512K 窗口下的换算徽章与防重叠错位标尺；
+  - **切号冷读智能保护**（`accountSwitchGuard` 模式切换、`accountSwitchThreshold` 快捷预设）；
+  - 按模型覆盖 `thresholdsByModel`（含 `accountSwitchThreshold`）；
+  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标、最近切号探针与切号动作徽章）。
 - **仅应用可见工具**：`open_settings` 对模型与 UI 入口可见；`get_settings`、`save_settings`、`reset_settings`、`test_toast` 均使用 `"visibility": ["app"]`，在 Antigravity App 中对模型隐藏。保存时会严格校验所有值并原子写入 `~/.gemini/config/compact-guard.json`。
 - **零外部依赖**：UI 为单个自包含 HTML 文件，MCP 服务端仅用 Python 3 标准库（复用 `compact_guard.py` 的配置与阈值解析逻辑），`scripts/mcp_launcher.mjs` 仅用 Node.js 内置模块（自动回退到 Antigravity 内置 Node 运行时）。
 - **希望完全不启动 MCP 进程？** 仅禁用设置服务即可：`agy mcp disable compact-guard_settings`，`hooks.json` + `scripts/compact_guard.py` 的 Hook 功能 100% 保持原样。
@@ -163,8 +180,11 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set not
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=330K
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set coldMissMinTokens=200K --set maxCompactionsBeforeHandoff=5
 
+# 切号冷读智能保护
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%
+
 # 按模型设置差异化阈值
-python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%"}}'
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%"},"gemini":{"accountSwitchThreshold":"28%"}}'
 
 # 关闭某一档提醒，或一键恢复实测默认
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set hardCeiling=off
@@ -189,6 +209,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
   "coldMissEnabled": true,
   "coldMissMinTokens": "180K",
   "coldMissMaxHitPct": 20,
+  "accountSwitchGuard": "guard",
+  "accountSwitchThreshold": "40%",
   "thresholdsByModel": {}
 }
 ```
@@ -202,6 +224,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `coldMissEnabled` | `COMPACT_GUARD_COLD_MISS_ENABLED` | `true` | `true` / `false` |
 | `coldMissMinTokens` | `COMPACT_GUARD_COLD_MISS_MIN_TOKENS` | `"180K"` | 百分比、Token 数或 `null`/`"off"` |
 | `coldMissMaxHitPct` | `COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT` | `20` | 数值（`0–100`） |
+| `accountSwitchGuard` | `COMPACT_GUARD_ACCOUNT_SWITCH_GUARD` | `"guard"` | `"guard"` / `"advise"` / `"off"` |
+| `accountSwitchThreshold` | `COMPACT_GUARD_ACCOUNT_SWITCH_THRESHOLD` | `"40%"` | 百分比、Token 数或 `null`/`"off"` |
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
 | `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象） |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |

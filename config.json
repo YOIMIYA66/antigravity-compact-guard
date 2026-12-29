@@ -13,5 +13,7 @@
   "coldMissEnabled": true,
   "coldMissMinTokens": "180K",
   "coldMissMaxHitPct": 20,
+  "accountSwitchGuard": "guard",
+  "accountSwitchThreshold": "40%",
   "thresholdsByModel": {}
 }

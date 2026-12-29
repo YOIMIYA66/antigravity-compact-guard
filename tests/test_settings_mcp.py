@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.4.0 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.5.0 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.4.0"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.5.0"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -128,21 +128,36 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.4.0")
+        self.assertEqual(snap["version"], "1.5.0")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
+        self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
+        self.assertEqual(snap["defaults"]["accountSwitchThreshold"], "40%")
         self.assertEqual(snap["userConfig"], {})
         self.assertEqual(snap["userConfigPath"], str(self.ufile))
         self.assertIsInstance(snap["sources"]["envOverrides"], list)
-        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens"):
+        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"):
             self.assertIn(key, snap["resolvedAt512k"])
+            entry = snap["resolvedAt512k"][key]
+            self.assertEqual(set(entry.keys()), {"raw", "tokens", "label", "pct"})
+        sweet = snap["resolvedAt512k"]["sweetSpot"]
+        self.assertEqual(sweet["raw"], "48%")
+        self.assertEqual(sweet["tokens"], 245_760)
+        self.assertIn("48%", sweet["label"])
+        self.assertAlmostEqual(sweet["pct"], 48.0, places=1)
+        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"):
+            self.assertIn(key, snap["resolvedAt200k"])
+        self.assertEqual(snap["resolvedAt200k"]["accountSwitchThreshold"], {"raw": "40%", "tokens": 80_000, "label": "40% (~80k)", "pct": 40.0})
         self.assertEqual(snap["validNoticeStyles"], list(cg.VALID_NOTICE_STYLES))
+        self.assertEqual(snap["validAccountSwitchModes"], list(cg.VALID_ACCOUNT_SWITCH_MODES))
         self.assertEqual(snap["modelOverrideKeys"], list(cg._MODEL_OVERRIDE_KEYS))
         doctor = snap["doctor"]
         self.assertIn("siblingAutoCompactDetected", doctor)
         self.assertIn("recentConversations", doctor)
         self.assertIn("configSources", doctor)
         self.assertIn("resolvedOn512k", doctor)
+        self.assertIn("accountSwitchGuard", doctor)
+        self.assertIn("accountSwitchStatus", doctor)
         previews = snap["noticePreviews"]
         for style in ("card", "compact", "detailed", "off"):
             self.assertIn(style, previews)
@@ -154,13 +169,39 @@ class SettingsMcpTests(unittest.TestCase):
                 self.assertIn("headline", entry)
         self.assertEqual(previews["off"]["zh"]["markdown"], "")
 
+        by_tier = snap["noticePreviewsByTier"]
+        for tier in ("sweet_spot", "hard_ceiling", "cold_miss", "handoff", "account_switch"):
+            self.assertIn(tier, by_tier)
+            for style in ("card", "compact", "detailed", "off"):
+                self.assertIn(style, by_tier[tier])
+                for lang in ("zh", "en"):
+                    entry = by_tier[tier][style][lang]
+                    self.assertEqual(entry["tier"], tier)
+                    self.assertEqual(entry["style"], style)
+                    self.assertEqual(entry["lang"], lang)
+                    if style == "off":
+                        self.assertEqual(entry["markdown"], "")
+                    else:
+                        self.assertTrue(entry["markdown"])
+        self.assertIn("Account Switch", by_tier["account_switch"]["card"]["en"]["markdown"])
+        self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
+
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.4.0")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.5.0")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
             snap_env = self.call_tool("get_settings")["result"]["structuredContent"]
             self.assertIn("COMPACT_GUARD_SWEET_SPOT", snap_env["sources"]["envOverrides"])
+
+        with mock.patch.dict(
+            os.environ,
+            {"COMPACT_GUARD_SWEET_SPOT": "200K", "COMPACT_GUARD_EMPTY": "   "},
+            clear=False,
+        ):
+            snap_env2 = self.call_tool("get_settings")["result"]["structuredContent"]
+            self.assertIn("COMPACT_GUARD_SWEET_SPOT", snap_env2["sources"]["envOverrides"])
+            self.assertNotIn("COMPACT_GUARD_EMPTY", snap_env2["sources"]["envOverrides"])
 
         ws = self.tmp / "ws-cwd"
         (ws / ".agents").mkdir(parents=True)
@@ -220,14 +261,14 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(persisted["noticeStyle"], "compact")
         self.assertTrue(persisted["desktopToast"])
         self.assertEqual(persisted["sweetSpot"], "260K")
-        self.assertIsNone(persisted["hardCeiling"])
+        self.assertEqual(persisted["hardCeiling"], "off")
         self.assertEqual(persisted["thresholdsByModel"]["claude"]["sweetSpot"], "45%")
 
         effective = cg.load_config(user_cfg_file=self.ufile, workspace_dir=self.tmp)
         self.assertEqual(effective["noticeStyle"], "compact")
         self.assertTrue(effective["desktopToast"])
         self.assertEqual(effective["sweetSpot"], "260K")
-        self.assertIsNone(effective["hardCeiling"])
+        self.assertEqual(effective["hardCeiling"], "off")
         self.assertEqual(effective["thresholdsByModel"]["claude"]["coldMissMaxHitPct"], 25)
 
         remove = self.call_tool(
@@ -251,7 +292,7 @@ class SettingsMcpTests(unittest.TestCase):
             {"updates": {"sweetSpot": "0"}, "thresholdsByModel": {}},
         )["result"]["structuredContent"]
         self.assertTrue(zero_res["ok"])
-        self.assertIsNone(zero_res["effectiveConfig"]["sweetSpot"])
+        self.assertEqual(zero_res["effectiveConfig"]["sweetSpot"], "off")
         self.assertEqual(zero_res["effectiveConfig"]["thresholdsByModel"], {})
 
     def test_save_settings_validation_rejections(self) -> None:
@@ -370,11 +411,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.4.0")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.5.0")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.4.0")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.5.0")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -468,6 +509,238 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(len(recent), 1)
         self.assertEqual(recent[0]["conversationIdPrefix"], cid[:8])
         self.assertEqual(recent[0]["title"], "MCP Settings UI Handoff")
+
+
+    def test_save_settings_account_switch_legacy_keys_and_off_overrides(self) -> None:
+        self.assertEqual(sm._validate_updates({"sweetSpotPct": "45%"}), {"sweetSpot": "45%"})
+        self.assertEqual(
+            sm._validate_model_overrides(
+                "claude", {"sweetSpotPct": "42%", "hardCeilingPct": "off"}
+            ),
+            {"sweetSpot": "42%", "hardCeiling": "off"},
+        )
+        self.assertEqual(sm._validate_remove_keys(["sweetSpotPct"]), ["sweetSpot"])
+
+        for raw_value in ("off", "none", "null", "false", "0"):
+            self.assertEqual(sm._validate_threshold("sweetSpot", raw_value), "off")
+        self.assertEqual(sm._validate_threshold("sweetSpot", 0), "off")
+
+        res = self.call_tool(
+            "save_settings",
+            {
+                "updates": {
+                    "accountSwitchGuard": "advise",
+                    "accountSwitchThreshold": "35%",
+                    "hardCeiling": "off",
+                    "hardBrakePct": "75%",
+                },
+                "thresholdsByModel": {
+                    "gemini": {
+                        "accountSwitchThreshold": "28%",
+                        "sweetSpotPct": "40%",
+                        "hardCeiling": "none",
+                    }
+                },
+            },
+        )["result"]
+        self.assertNotIn("isError", res)
+        sc = res["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["accountSwitchGuard"], "advise")
+        self.assertEqual(sc["effectiveConfig"]["accountSwitchThreshold"], "35%")
+        self.assertEqual(sc["effectiveConfig"]["hardBrakeAt"], "75%")
+        self.assertEqual(sc["effectiveConfig"]["hardCeiling"], "off")
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["accountSwitchGuard"], "advise")
+        self.assertEqual(persisted["accountSwitchThreshold"], "35%")
+        self.assertEqual(persisted["hardCeiling"], "off")
+        self.assertEqual(persisted["hardBrakeAt"], "75%")
+        self.assertNotIn("hardBrakePct", persisted)
+        gemini = persisted["thresholdsByModel"]["gemini"]
+        self.assertEqual(gemini["accountSwitchThreshold"], "28%")
+        self.assertEqual(gemini["sweetSpot"], "40%")
+        self.assertEqual(gemini["hardCeiling"], "off")
+        self.assertNotIn("sweetSpotPct", gemini)
+
+        self.ufile.write_text(
+            json.dumps({"sweetSpotPct": "47%", "desktopToast": True}), encoding="utf-8"
+        )
+        save_canonical = self.call_tool("save_settings", {"updates": {"sweetSpot": "44%"}})[
+            "result"
+        ]["structuredContent"]
+        self.assertTrue(save_canonical["ok"])
+        persisted2 = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertEqual(persisted2["sweetSpot"], "44%")
+        self.assertNotIn("sweetSpotPct", persisted2)
+
+        self.ufile.write_text(
+            json.dumps({"sweetSpotPct": "47%", "desktopToast": True}), encoding="utf-8"
+        )
+        removed = self.call_tool("save_settings", {"removeKeys": ["sweetSpotPct"]})["result"][
+            "structuredContent"
+        ]
+        self.assertTrue(removed["ok"])
+        self.assertEqual(removed["removedKeys"], ["sweetSpot"])
+        persisted3 = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertNotIn("sweetSpotPct", persisted3)
+        self.assertNotIn("sweetSpot", persisted3)
+
+    def test_validation_rejects_non_finite_numbers_and_invalid_guard(self) -> None:
+        self.assertFalse(sm._is_number(float("inf")))
+        self.assertFalse(sm._is_number(float("nan")))
+        self.assertTrue(sm._is_number(3.5))
+        with self.assertRaises(ValueError):
+            sm._validate_threshold("sweetSpot", float("inf"))
+        with self.assertRaises(ValueError):
+            sm._validate_threshold("sweetSpot", float("nan"))
+        with self.assertRaises(ValueError):
+            sm._validate_hit_pct("coldMissMaxHitPct", float("inf"))
+        with self.assertRaises(ValueError):
+            sm._validate_hit_pct("coldMissMaxHitPct", float("nan"))
+        self.assertEqual(sm._validate_threshold("accountSwitchThreshold", 0), "off")
+
+        invalid_cases = [
+            {"updates": {"accountSwitchGuard": "automatic"}},
+            {"updates": {"accountSwitchThreshold": "garbage"}},
+            {"updates": {"accountSwitchThreshold": "101%"}},
+            {"updates": {"coldMissMaxHitPct": float("inf")}},
+            {"updates": {"coldMissMaxHitPct": float("nan")}},
+            {"updates": {"sweetSpot": float("inf")}},
+            {"updates": {"sweetSpot": float("nan")}},
+            {"thresholdsByModel": {"claude": {"accountSwitchThreshold": "garbage"}}},
+            {"thresholdsByModel": {"claude": {"coldMissMaxHitPct": float("inf")}}},
+        ]
+        for args in invalid_cases:
+            with self.subTest(args=str(args)):
+                res = self.call_tool("save_settings", args)["result"]
+                self.assertTrue(res.get("isError") is True)
+                self.assertFalse(res["structuredContent"]["ok"])
+        self.assertFalse(self.ufile.exists())
+
+    def test_handle_test_toast_cwd_language_validation_and_errors(self) -> None:
+        ws = self.tmp / "ws-lang"
+        (ws / ".agents").mkdir(parents=True)
+        (ws / ".agents" / "compact-guard.json").write_text(
+            json.dumps({"language": "zh"}), encoding="utf-8"
+        )
+        with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True) as mocked:
+            res = self.call_tool("test_toast", {"cwd": str(ws)})["result"]["structuredContent"]
+            self.assertEqual(res["language"], "zh")
+            self.assertIn("测试通知", res["title"])
+            mocked.assert_called_once()
+
+        with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True):
+            auto_zh = self.call_tool("test_toast", {"language": "auto", "locale": "zh-CN"})[
+                "result"
+            ]["structuredContent"]
+            self.assertEqual(auto_zh["language"], "zh")
+            auto_en = self.call_tool("test_toast", {"language": "auto", "locale": "en-US"})[
+                "result"
+            ]["structuredContent"]
+            self.assertEqual(auto_en["language"], "en")
+
+        for bad in ("fr", "zh-cn", "garbage"):
+            with self.subTest(language=bad):
+                err_res = self.call_tool("test_toast", {"language": bad})["result"]
+                self.assertTrue(err_res.get("isError") is True)
+                self.assertFalse(err_res["structuredContent"]["ok"])
+                self.assertIn("language", err_res["structuredContent"]["error"].lower())
+
+        with self.assertRaises(sm.ToolValidationError):
+            sm._handle_test_toast({"language": "fr"})
+
+    def test_snapshot_loads_config_once_and_handles_internal_errors(self) -> None:
+        real_loader = cg._load_config_with_sources
+        with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
+            snap = sm.build_state_snapshot(cwd=str(self.tmp))
+        self.assertEqual(loader.call_count, 1)
+        self.assertEqual(snap["version"], "1.5.0")
+
+        with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
+            resp = sm.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "resources/read",
+                    "params": {"uri": sm.APP_URI},
+                }
+            )
+        self.assertEqual(resp["id"], 99)
+        self.assertEqual(resp["error"]["code"], -32603)
+        self.assertIn("Internal error", resp["error"]["message"])
+        self.assertIn("boom", resp["error"]["message"])
+
+
+    def test_settings_ui_v150_polish_markers(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        self.assertIn('APP_VERSION = "1.5.0"', html)
+        self.assertNotIn('APP_VERSION = "1.4.0"', html)
+
+        for marker in (
+            "extractStructuredContent",
+            "accountSwitchGuard",
+            "accountSwitchThreshold",
+            "noticePreviewsByTier",
+            "pick-preview-tier",
+            "set-sw-mode",
+            "sw-preset",
+            "mAccountSwitch",
+            "probe-grid",
+            "inlineMd",
+            "aria-controls=\"panel-",
+            "ruler-pin.stagger",
+            ".ruler-pins.staggered",
+            "pinList.sort",
+            "hasStagger",
+            "第 {n} 次登录",
+            "accountSwitchLastAction",
+            "badgeGuardBlocked",
+            "badgeAdvised",
+            "badgeSiblingDeduped",
+            "badgeManualCompact",
+            "sectionAccountSwitch",
+            "切号冷读智能保护",
+            "Account-Switch Cold-Read Guard",
+            "tierSweetSpot",
+            "甜点区",
+        ):
+            self.assertIn(marker, html)
+
+        self.assertIn('sendRequest("ui/initialize"', html)
+        self.assertRegex(html, r'sendRequest\("ui/initialize"[\s\S]{0,300}?2500\)')
+        self.assertIn("< 11", html)
+        self.assertNotIn("第 #{n}", html)
+        self.assertNotIn('w >= 62 ? "danger" : (w >= 48', html)
+        self.assertNotIn("comp >= 4", html)
+        self.assertIn('w >= hardPct ? "danger" : (w >= sweetPct ? "warn" : "")', html)
+        self.assertIn("pctOf(state.draft.sweetSpot, SAMPLE_CAP)", html)
+        self.assertIn("pctOf(state.draft.hardCeiling, SAMPLE_CAP)", html)
+        self.assertIn("Number(state.draft.maxCompactionsBeforeHandoff)", html)
+        self.assertIn("@container (max-width: 520px)", html)
+        self.assertIn("@media (max-width: 520px)", html)
+        self.assertIn(".tab-panels, main { padding-bottom: 96px; }", html)
+        self.assertIn("scroll-behavior: smooth", html)
+
+    def test_settings_ui_inline_js_syntax(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        proc = subprocess.run(
+            [
+                node,
+                "-e",
+                "const fs=require('fs');const src=fs.readFileSync(0,'utf8');"
+                "new Function(src);console.log('JS_OK');",
+            ],
+            input=script.encode("utf-8"),
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("JS_OK", proc.stdout.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

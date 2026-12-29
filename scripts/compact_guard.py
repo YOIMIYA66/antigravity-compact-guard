@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.3.0: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.5.0: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -10,19 +10,24 @@ Official Antigravity PreInvocation lifecycle hook:
 - Supports 4 customizable notice styles (`card` default GFM callout with Unicode
   progress bar, `compact` 1-line pill, `detailed` multi-line, `off` silent) plus
   optional non-blocking native desktop toast notifications (`desktopToast`).
+- Zero-privacy Google account-switch cold-read guard: tail-reads the local
+  read-only `language_server.log` for `[auth-login] ... done` events (with a
+  short-lived restart/rotation cache) and blocks/advises high-context turns
+  right after an account switch before expensive cold cache reads happen.
 - Reads hook stdin as raw UTF-8 bytes and writes ASCII-escaped JSON UTF-8 bytes
   to stdout so Windows CJK locales (cp936), Desktop, Web, and Mobile Remote
   Control always parse reminders cleanly via Go protojson.
 - Supports 4-layer config (bundled < workspace .agents/compact-guard.json <
   user ~/.gemini/config/compact-guard.json < env vars), per-model threshold
   overrides (`thresholdsByModel`), high-context cold-cache-miss diagnostics,
-  dual-plugin deduplication with Auto Compact, and CLI `--show` / `--set` /
-  `--reset` / `--doctor`.
+  race-free dual-plugin coordination with Auto Compact, and CLI `--show` /
+  `--set` / `--reset` / `--doctor`.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -31,13 +36,15 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from xml.sax.saxutils import escape as xml_escape
 
 
-VERSION = "1.3.0"
+VERSION = "1.5.0"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
+VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
+VALID_LANGUAGES = ("auto", "zh", "en")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "sweetSpot": "48%",
@@ -54,6 +61,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "coldMissEnabled": True,
     "coldMissMinTokens": "180K",
     "coldMissMaxHitPct": 20,
+    "accountSwitchGuard": "guard",
+    "accountSwitchThreshold": "40%",
     "thresholdsByModel": {},
 }
 
@@ -73,6 +82,7 @@ _MODEL_OVERRIDE_KEYS = (
     "coldMissMinTokens",
     "coldMissMaxHitPct",
     "maxCompactionsBeforeHandoff",
+    "accountSwitchThreshold",
 )
 
 _PREVIEW_THRESHOLD_KEYS = (
@@ -81,6 +91,16 @@ _PREVIEW_THRESHOLD_KEYS = (
     "resetBelow",
     "hardBrakeAt",
     "coldMissMinTokens",
+    "accountSwitchThreshold",
+)
+
+_THRESHOLD_KEYS = (
+    "sweetSpot",
+    "hardCeiling",
+    "resetBelow",
+    "hardBrakeAt",
+    "coldMissMinTokens",
+    "accountSwitchThreshold",
 )
 
 DEFAULT_CTX_CAP = 512_000
@@ -148,6 +168,8 @@ def parse_threshold(value: Any, ctx_cap: int) -> Optional[int]:
     if value is None or value is False:
         return None
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
         if value <= 0:
             return None
         if value <= 100:
@@ -161,9 +183,9 @@ def parse_threshold(value: Any, ctx_cap: int) -> Optional[int]:
     if not m:
         return None
     num = float(m.group(1))
-    unit = (m.group(2) or "").lower()
-    if num <= 0:
+    if not math.isfinite(num) or num <= 0:
         return None
+    unit = (m.group(2) or "").lower()
     if unit == "%":
         return max(1, int(round(ctx_cap * (min(num, 100.0) / 100.0))))
     if unit == "k":
@@ -195,6 +217,8 @@ def _coerce_hit_pct(value: Any, default: float = 20) -> Any:
             num = float(str(value).strip().rstrip("%").strip())
     except (TypeError, ValueError):
         return default
+    if not math.isfinite(num):
+        return default
     num = max(0.0, min(100.0, num))
     return int(num) if num.is_integer() else round(num, 2)
 
@@ -204,6 +228,13 @@ def _coerce_notice_style(value: Any, default: str = "card") -> str:
         return default
     text = str(value).strip().lower()
     return text if text in VALID_NOTICE_STYLES else default
+
+
+def _coerce_account_switch_mode(value: Any, default: str = "guard") -> str:
+    if value is None or isinstance(value, bool):
+        return default
+    text = str(value).strip().lower()
+    return text if text in VALID_ACCOUNT_SWITCH_MODES else default
 
 
 def render_progress_bar(pct: float, width: int = 10) -> str:
@@ -319,6 +350,10 @@ def parse_gen_metadata(blob: bytes) -> Optional[Dict[str, Any]]:
         if model_fields and isinstance(model_fields[0], (bytes, bytearray))
         else ""
     )
+    if not model_name:
+        top_model_fields = _get_fields(top, 21)
+        if top_model_fields and isinstance(top_model_fields[0], (bytes, bytearray)):
+            model_name = top_model_fields[0].decode("utf-8", "replace")
 
     ctx_cap = DEFAULT_CTX_CAP
     f9_list = _get_fields(f1, 9)
@@ -339,6 +374,160 @@ def parse_gen_metadata(blob: bytes) -> Optional[Dict[str, Any]]:
         "ctxCap": ctx_cap,
         "modelName": model_name,
     }
+
+
+# ---------------------------------------------------------------------------
+# Protobuf timestamp extraction (account-switch last-LLM-call detection)
+# ---------------------------------------------------------------------------
+
+_STEP_TIMESTAMP_FIELDS = (7, 8, 6, 32, 1)
+_MIN_PROTO_EPOCH = 946_684_800.0      # 2000-01-01T00:00:00Z
+_MAX_PROTO_EPOCH = 4_102_444_800.0    # 2100-01-01T00:00:00Z
+
+
+def _timestamp_from_varint(value: Any) -> Optional[float]:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        return None
+    if _MIN_PROTO_EPOCH <= value <= _MAX_PROTO_EPOCH:
+        return float(value)
+    if 1_000_000_000_000 <= value <= 10_000_000_000_000:
+        return value / 1000.0
+    if 1_000_000_000_000_000 <= value <= 10_000_000_000_000_000:
+        return value / 1_000_000.0
+    return None
+
+
+def _timestamp_from_message(fields: Optional[List[Tuple[int, int, Any]]]) -> Optional[float]:
+    """Parse a google.protobuf.Timestamp-like message ({1: seconds, 2: nanos})."""
+    if not fields:
+        return None
+    seconds: Optional[int] = None
+    nanos = 0
+    for field_num, wire_type, val in fields:
+        if wire_type != 0 or not isinstance(val, int) or isinstance(val, bool):
+            continue
+        if field_num == 1:
+            seconds = val
+        elif field_num == 2:
+            nanos = val
+    if seconds is None:
+        return None
+    if _MIN_PROTO_EPOCH <= seconds <= _MAX_PROTO_EPOCH:
+        if nanos < 0 or nanos >= 1_000_000_000:
+            nanos = 0
+        return float(seconds) + (nanos / 1_000_000_000.0)
+    return _timestamp_from_varint(seconds)
+
+
+def _timestamp_value(wire_type: int, value: Any, depth: int = 0) -> Optional[float]:
+    if wire_type == 0:
+        return _timestamp_from_varint(value)
+    if wire_type == 2 and isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        sub = decode_protobuf(raw)
+        if sub:
+            ts = _timestamp_from_message(sub)
+            if ts is not None:
+                return ts
+        if depth < 4:
+            return _parse_proto_timestamp(raw, _depth=depth + 1)
+    return None
+
+
+def _parse_proto_timestamp(buf: Any, _depth: int = 0) -> Optional[float]:
+    """Extract a unix timestamp from a protobuf Timestamp or container blob.
+
+    Handles a bare google.protobuf.Timestamp, the timestamp candidate fields
+    (7, 8, 6, 32, 1) used across Antigravity step metadata layouts, and nested
+    wrapper messages up to a shallow recursion depth.
+    """
+    if _depth > 5:
+        return None
+    if isinstance(buf, memoryview):
+        buf = buf.tobytes()
+    if isinstance(buf, (bytes, bytearray)):
+        fields = decode_protobuf(bytes(buf))
+    elif isinstance(buf, (list, tuple)):
+        fields = list(buf)
+    else:
+        return None
+    if not fields:
+        return None
+
+    has_specific_fields = any(f in (7, 8, 6, 32) for f, _wt, _val in fields)
+    if not has_specific_fields:
+        ts = _timestamp_from_message(fields)
+        if ts is not None:
+            return ts
+
+    for candidate in _STEP_TIMESTAMP_FIELDS:
+        if candidate == 1 and not has_specific_fields:
+            continue
+        for field_num, wire_type, val in fields:
+            if field_num != candidate:
+                continue
+            if candidate == 1:
+                ts = _timestamp_from_message(fields)
+                if ts is not None:
+                    return ts
+            ts = _timestamp_value(wire_type, val, _depth)
+            if ts is not None:
+                return ts
+
+    if _depth < 4:
+        for _field_num, wire_type, val in fields:
+            if wire_type != 2 or not isinstance(val, (bytes, bytearray, memoryview)):
+                continue
+            ts = _parse_proto_timestamp(val, _depth=_depth + 1)
+            if ts is not None:
+                return ts
+    return None
+
+
+def _fields_usage_total(fields: Optional[List[Tuple[int, int, Any]]]) -> int:
+    if not fields:
+        return 0
+    usage_map: Dict[int, int] = {}
+    for field_num, wire_type, val in fields:
+        if wire_type == 0 and isinstance(val, int) and not isinstance(val, bool):
+            usage_map[field_num] = val
+    return int(usage_map.get(2, 0) or 0) + int(usage_map.get(5, 0) or 0)
+
+
+def _fields_have_nested_usage(
+    fields: Optional[List[Tuple[int, int, Any]]], depth: int = 0
+) -> bool:
+    if not fields or depth > 5:
+        return False
+    if depth > 0 and _fields_usage_total(fields) > 0:
+        return True
+    for field_num, wire_type, val in fields:
+        if wire_type != 2 or not isinstance(val, (bytes, bytearray, memoryview)):
+            continue
+        sub = decode_protobuf(bytes(val))
+        if not sub:
+            continue
+        if field_num == 4 and _fields_usage_total(sub) > 0:
+            return True
+        if _fields_have_nested_usage(sub, depth + 1):
+            return True
+    return False
+
+
+def _step_blob_has_positive_usage(blob: bytes) -> bool:
+    try:
+        if parse_gen_metadata(blob) is not None:
+            return True
+    except Exception:
+        pass
+    fields = decode_protobuf(blob)
+    if not fields:
+        return False
+    if _fields_usage_total(fields) > 0 and any(
+        f in _STEP_TIMESTAMP_FIELDS for f, _wt, _val in fields
+    ):
+        return True
+    return _fields_have_nested_usage(fields, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +648,7 @@ def _load_config_with_sources(
         ("COMPACT_GUARD_HARD_BRAKE_PCT", "hardBrakeAt"),
         ("COMPACT_GUARD_HARD_BRAKE_AT", "hardBrakeAt"),
         ("COMPACT_GUARD_COLD_MISS_MIN_TOKENS", "coldMissMinTokens"),
+        ("COMPACT_GUARD_ACCOUNT_SWITCH_THRESHOLD", "accountSwitchThreshold"),
     ]
     for env_key, cfg_key in thresh_envs:
         raw = os.environ.get(env_key)
@@ -466,48 +656,63 @@ def _load_config_with_sources(
             cfg[cfg_key] = raw.strip()
             applied_envs.append(env_key)
 
-    if os.environ.get("COMPACT_GUARD_MAX_COMPACTIONS"):
+    def _nonempty_env(name: str) -> Optional[str]:
+        raw = os.environ.get(name)
+        if raw is None or raw.strip() == "":
+            return None
+        return raw
+
+    raw_max_comp = _nonempty_env("COMPACT_GUARD_MAX_COMPACTIONS")
+    if raw_max_comp is not None:
         try:
-            cfg["maxCompactionsBeforeHandoff"] = max(
-                0, int(float(os.environ["COMPACT_GUARD_MAX_COMPACTIONS"]))
-            )
+            cfg["maxCompactionsBeforeHandoff"] = max(0, int(float(raw_max_comp)))
             applied_envs.append("COMPACT_GUARD_MAX_COMPACTIONS")
         except ValueError:
             pass
-    if os.environ.get("COMPACT_GUARD_SKIP_SUBAGENTS"):
-        cfg["skipSubagents"] = _parse_bool(os.environ["COMPACT_GUARD_SKIP_SUBAGENTS"])
+    raw_skip = _nonempty_env("COMPACT_GUARD_SKIP_SUBAGENTS")
+    if raw_skip is not None:
+        cfg["skipSubagents"] = _parse_bool(raw_skip)
         applied_envs.append("COMPACT_GUARD_SKIP_SUBAGENTS")
-    if os.environ.get("COMPACT_GUARD_HARD_BRAKE"):
-        cfg["hardBrake"] = _parse_bool(os.environ["COMPACT_GUARD_HARD_BRAKE"])
+    raw_brake = _nonempty_env("COMPACT_GUARD_HARD_BRAKE")
+    if raw_brake is not None:
+        cfg["hardBrake"] = _parse_bool(raw_brake)
         applied_envs.append("COMPACT_GUARD_HARD_BRAKE")
-    if os.environ.get("COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT"):
-        cfg["deduplicateWithAutoCompact"] = _parse_bool(
-            os.environ["COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT"]
-        )
+    raw_dedup = _nonempty_env("COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT")
+    if raw_dedup is not None:
+        cfg["deduplicateWithAutoCompact"] = _parse_bool(raw_dedup)
         applied_envs.append("COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT")
-    if os.environ.get("COMPACT_GUARD_COLD_MISS_ENABLED"):
-        cfg["coldMissEnabled"] = _parse_bool(os.environ["COMPACT_GUARD_COLD_MISS_ENABLED"])
+    raw_cold = _nonempty_env("COMPACT_GUARD_COLD_MISS_ENABLED")
+    if raw_cold is not None:
+        cfg["coldMissEnabled"] = _parse_bool(raw_cold)
         applied_envs.append("COMPACT_GUARD_COLD_MISS_ENABLED")
-    if os.environ.get("COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT"):
-        raw_hit = os.environ["COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT"]
+    raw_hit = _nonempty_env("COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT")
+    if raw_hit is not None:
         try:
             float(raw_hit.strip().rstrip("%").strip())
             cfg["coldMissMaxHitPct"] = _coerce_hit_pct(raw_hit, 20)
             applied_envs.append("COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT")
         except ValueError:
             pass
-    if os.environ.get("COMPACT_GUARD_LANG"):
-        cfg["language"] = os.environ["COMPACT_GUARD_LANG"].strip().lower()
+    raw_lang = _nonempty_env("COMPACT_GUARD_LANG")
+    if raw_lang is not None:
+        cfg["language"] = raw_lang.strip().lower()
         applied_envs.append("COMPACT_GUARD_LANG")
-    if os.environ.get("COMPACT_GUARD_NOTICE_STYLE"):
-        cfg["noticeStyle"] = os.environ["COMPACT_GUARD_NOTICE_STYLE"].strip().lower()
+    raw_style = _nonempty_env("COMPACT_GUARD_NOTICE_STYLE")
+    if raw_style is not None:
+        cfg["noticeStyle"] = raw_style.strip().lower()
         applied_envs.append("COMPACT_GUARD_NOTICE_STYLE")
-    if os.environ.get("COMPACT_GUARD_DESKTOP_TOAST"):
-        cfg["desktopToast"] = _parse_bool(os.environ["COMPACT_GUARD_DESKTOP_TOAST"])
+    raw_toast = _nonempty_env("COMPACT_GUARD_DESKTOP_TOAST")
+    if raw_toast is not None:
+        cfg["desktopToast"] = _parse_bool(raw_toast)
         applied_envs.append("COMPACT_GUARD_DESKTOP_TOAST")
-    if os.environ.get("COMPACT_GUARD_THRESHOLDS_BY_MODEL"):
+    raw_sw_guard = _nonempty_env("COMPACT_GUARD_ACCOUNT_SWITCH_GUARD")
+    if raw_sw_guard is not None:
+        cfg["accountSwitchGuard"] = raw_sw_guard.strip().lower()
+        applied_envs.append("COMPACT_GUARD_ACCOUNT_SWITCH_GUARD")
+    raw_models = _nonempty_env("COMPACT_GUARD_THRESHOLDS_BY_MODEL")
+    if raw_models is not None:
         try:
-            parsed_models = json.loads(os.environ["COMPACT_GUARD_THRESHOLDS_BY_MODEL"])
+            parsed_models = json.loads(raw_models)
             if isinstance(parsed_models, dict):
                 _merge_dict_with_legacy(cfg, {"thresholdsByModel": parsed_models})
                 applied_envs.append("COMPACT_GUARD_THRESHOLDS_BY_MODEL")
@@ -527,6 +732,9 @@ def _load_config_with_sources(
     cfg["language"] = str(cfg.get("language", "auto")).strip().lower() or "auto"
     cfg["noticeStyle"] = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
     cfg["desktopToast"] = bool(cfg.get("desktopToast", False))
+    cfg["accountSwitchGuard"] = _coerce_account_switch_mode(
+        cfg.get("accountSwitchGuard", "guard"), "guard"
+    )
     if not isinstance(cfg.get("thresholdsByModel"), dict):
         cfg["thresholdsByModel"] = {}
 
@@ -681,6 +889,42 @@ def _read_conversation_titles(app_data_dir: Path, conversation_ids: List[str]) -
     return titles
 
 
+def _extract_last_llm_call_ts(conn: sqlite3.Connection) -> Optional[float]:
+    """Find the newest steps metadata blob with real LLM usage and a timestamp."""
+    try:
+        try:
+            rows = conn.execute("SELECT * FROM steps ORDER BY idx DESC LIMIT 256").fetchall()
+        except Exception:
+            try:
+                rows = conn.execute("SELECT * FROM steps ORDER BY rowid DESC LIMIT 256").fetchall()
+            except Exception:
+                rows = conn.execute("SELECT * FROM steps LIMIT 256").fetchall()
+    except Exception:
+        return None
+    best_ts: Optional[float] = None
+    for row in rows:
+        blobs: List[bytes] = []
+        for val in row:
+            if isinstance(val, memoryview):
+                val = val.tobytes()
+            if isinstance(val, (bytes, bytearray)) and val:
+                blobs.append(bytes(val))
+        if not blobs:
+            continue
+        row_ts: Optional[float] = None
+        row_has_usage = False
+        for blob in blobs:
+            ts = _parse_proto_timestamp(blob)
+            if ts is not None and (row_ts is None or ts > row_ts):
+                row_ts = ts
+            if _step_blob_has_positive_usage(blob):
+                row_has_usage = True
+        if row_ts is not None and row_has_usage:
+            if best_ts is None or row_ts > best_ts:
+                best_ts = row_ts
+    return best_ts
+
+
 def read_conversation_metrics(app_data_dir: Path, conversation_id: str) -> Optional[Dict[str, Any]]:
     conn = _open_readonly_sqlite(app_data_dir / "conversations" / f"{conversation_id}.db")
     if conn is None:
@@ -717,6 +961,7 @@ def read_conversation_metrics(app_data_dir: Path, conversation_id: str) -> Optio
             compactions = 0
 
         latest["compactionCount"] = compactions
+        latest["lastLlmCallTs"] = _extract_last_llm_call_ts(conn)
         return latest
     except Exception:
         return None
@@ -731,14 +976,84 @@ def read_conversation_metrics(app_data_dir: Path, conversation_id: str) -> Optio
 # Anti-nagging state management & sibling Auto Compact deduplication
 # ---------------------------------------------------------------------------
 
+_FALLBACK_STATE_GLOB = ".compact_guard_state_*.json"
+_FALLBACK_STATE_MAX_FILES = 200
+_FALLBACK_STATE_MAX_AGE_S = 30 * 86_400
+_ACCOUNT_SWITCH_CLAIM_MAX_AGE_S = 86_400
+_ACCOUNT_SWITCH_CACHE_TTL_S = 259_200  # 72h
+
+
+def _safe_conversation_id(conversation_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(conversation_id or "")[:16]) or "conv"
+
+
+def _account_switch_claim_path(state_path: Path, conversation_id: str, switch_ts: float) -> Path:
+    return state_path.parent / f".agy_account_switch_{_safe_conversation_id(conversation_id)}_{int(switch_ts)}.claim"
+
+
+def _prune_fallback_state_files(
+    directory: Path,
+    *,
+    now: Optional[float] = None,
+    max_files: int = _FALLBACK_STATE_MAX_FILES,
+    max_age_s: int = _FALLBACK_STATE_MAX_AGE_S,
+) -> int:
+    try:
+        if not directory.is_dir():
+            return 0
+        files = list(directory.glob(_FALLBACK_STATE_GLOB))
+        if len(files) <= max_files:
+            return 0
+        cutoff = (float(now) if now is not None else time.time()) - max_age_s
+        removed = 0
+        for path in files:
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                pass
+        return removed
+    except Exception:
+        return 0
+
+
+def _atomic_write_json_file(
+    path: Path, data: Dict[str, Any], *, trailing_newline: bool = False
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    text = json.dumps(data, ensure_ascii=False, indent=2) + ("\n" if trailing_newline else "")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt >= 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
 def _state_file_path(payload: Dict[str, Any], app_data_dir: Path) -> Path:
     art_dir = payload.get("artifactDirectoryPath")
     if isinstance(art_dir, str) and art_dir.strip():
         return Path(art_dir) / "scratch" / ".compact_guard_state.json"
     env_data = os.environ.get("PLUGIN_DATA")
-    if env_data:
-        return Path(env_data) / "compact_guard_state.json"
-    return app_data_dir / "compact_guard_state.json"
+    if env_data and env_data.strip():
+        fallback = Path(env_data)
+        _prune_fallback_state_files(fallback)
+        return fallback / "compact_guard_state.json"
+    safe_cid = _safe_conversation_id(str(payload.get("conversationId") or ""))
+    _prune_fallback_state_files(app_data_dir)
+    return app_data_dir / f".compact_guard_state_{safe_cid}.json"
 
 
 def _load_state(path: Path) -> Dict[str, Any]:
@@ -753,23 +1068,57 @@ def _load_state(path: Path) -> Dict[str, Any]:
 
 def _save_state(path: Path, state: Dict[str, Any]) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        _atomic_write_json_file(path, state)
+        if path.name.startswith(".compact_guard_state_") and path.name.endswith(".json"):
+            _prune_fallback_state_files(path.parent)
     except Exception:
         pass
+
+
+def _load_sibling_auto_compact_conv(state_path: Path, conversation_id: str) -> Dict[str, Any]:
+    sibling = state_path.parent / ".auto_compact_state.json"
+    if not sibling.is_file():
+        return {}
+    auto_state = _load_state(sibling)
+    entry = auto_state.get(conversation_id)
+    return entry if isinstance(entry, dict) else {}
+
+
+def _try_claim_account_switch(
+    state_path: Path,
+    conversation_id: str,
+    switch_ts: float,
+    *,
+    now: Optional[float] = None,
+) -> bool:
+    try:
+        parent = state_path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        now_s = float(now) if now is not None else time.time()
+        for old_claim in parent.glob(".agy_account_switch_*.claim"):
+            try:
+                if now_s - old_claim.stat().st_mtime > _ACCOUNT_SWITCH_CLAIM_MAX_AGE_S:
+                    old_claim.unlink()
+            except OSError:
+                pass
+        claim_path = _account_switch_claim_path(state_path, conversation_id, switch_ts)
+        fd = os.open(str(claim_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return True
+    except FileExistsError:
+        return False
+    except Exception:
+        return False
 
 
 def _auto_compact_notified_handoff(
     state_path: Path, conversation_id: str, compactions: int
 ) -> bool:
-    sibling = state_path.parent / ".auto_compact_state.json"
-    if not sibling.is_file():
-        return False
-    auto_state = _load_state(sibling)
-    entry = auto_state.get(conversation_id)
-    if not isinstance(entry, dict):
+    entry = _load_sibling_auto_compact_conv(state_path, conversation_id)
+    if not entry:
         return False
     if entry.get("handoffNotified") is not True:
         return False
@@ -777,6 +1126,175 @@ def _auto_compact_notified_handoff(
         return int(entry.get("compactionCount", -1)) == compactions
     except (TypeError, ValueError):
         return False
+
+
+# ---------------------------------------------------------------------------
+# Zero-privacy Google account-switch detection (read-only log tail + cache)
+# ---------------------------------------------------------------------------
+
+_AUTH_LOGIN_DONE_RE = re.compile(
+    r"[IWEF](\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+.*\[auth-login\]\s+attempt=(\d+)\s+done\b"
+)
+_ACCOUNT_SWITCH_TAIL_WINDOWS = (65_536, 262_144, 1_048_576)
+
+
+def language_server_log_path() -> Path:
+    override = os.environ.get("COMPACT_GUARD_LS_LOG_PATH")
+    if override and override.strip():
+        return Path(override.strip()).expanduser()
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata and appdata.strip() else (Path.home() / "AppData" / "Roaming")
+        return base / "Antigravity" / "logs" / "language_server.log"
+    if sys.platform == "darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / "Antigravity"
+            / "logs"
+            / "language_server.log"
+        )
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg and xdg.strip() else (Path.home() / ".config")
+    return base / "Antigravity" / "logs" / "language_server.log"
+
+
+def _default_account_switch_cache_path() -> Path:
+    return Path.home() / ".gemini" / "antigravity" / ".agy_last_account_switch.json"
+
+
+def _resolve_ls_log_path_arg(ls_log_path: Optional[Any]) -> Optional[Any]:
+    if ls_log_path is not None:
+        return ls_log_path
+    override = os.environ.get("COMPACT_GUARD_LS_LOG_PATH")
+    if override and override.strip():
+        return Path(override.strip()).expanduser()
+    return None
+
+
+def _clean_timestamp(ts: float) -> Any:
+    return int(ts) if float(ts).is_integer() else float(ts)
+
+
+def _iter_auth_login_matches(text: str, ref_ts: float):
+    ref_year = datetime.fromtimestamp(ref_ts).year
+    for match in _AUTH_LOGIN_DONE_RE.finditer(text):
+        try:
+            month = int(match.group(1))
+            day = int(match.group(2))
+            hour = int(match.group(3))
+            minute = int(match.group(4))
+            second = int(match.group(5))
+            frac_digits = match.group(6)
+            frac = float("0." + frac_digits) if frac_digits else 0.0
+            attempt = int(match.group(7))
+        except (TypeError, ValueError):
+            continue
+        cand_ts: Optional[float] = None
+        for cand_year in (ref_year, ref_year - 1):
+            try:
+                base = datetime(cand_year, month, day, hour, minute, second).timestamp()
+            except (ValueError, OverflowError, OSError):
+                continue
+            candidate = base + frac
+            if candidate <= ref_ts + 86_400.0:
+                cand_ts = candidate
+                break
+        if cand_ts is None:
+            continue
+        yield cand_ts, attempt
+
+
+def detect_latest_account_switch(
+    log_path: Optional[Any] = None,
+    *,
+    now: Optional[float] = None,
+    cache_path: Optional[Any] = None,
+) -> Optional[Dict[str, Any]]:
+    now_ts = float(now) if now is not None else time.time()
+    effective_path = (
+        Path(log_path).expanduser() if log_path is not None else language_server_log_path()
+    )
+
+    if cache_path is not None:
+        effective_cache: Optional[Path] = Path(cache_path).expanduser()
+    elif log_path is None:
+        effective_cache = _default_account_switch_cache_path()
+    else:
+        effective_cache = None
+
+    latest_ts: Optional[float] = None
+    latest_attempt: int = 0
+    if effective_path.is_file():
+        for window in _ACCOUNT_SWITCH_TAIL_WINDOWS:
+            try:
+                size = effective_path.stat().st_size
+                start = max(0, size - window)
+                with effective_path.open("rb") as fh:
+                    if start > 0:
+                        fh.seek(start - 1)
+                        raw = fh.read(window + 1)
+                        if raw[:1] == b"\n":
+                            raw = raw[1:]
+                        else:
+                            nl = raw.find(b"\n")
+                            raw = raw[nl + 1 :] if nl != -1 else b""
+                    else:
+                        raw = fh.read(window)
+            except Exception:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            best_ts: Optional[float] = None
+            best_attempt = 0
+            for cand_ts, attempt in _iter_auth_login_matches(text, now_ts):
+                if best_ts is None or cand_ts >= best_ts:
+                    best_ts = cand_ts
+                    best_attempt = attempt
+            if best_ts is not None:
+                latest_ts = best_ts
+                latest_attempt = best_attempt
+                break
+
+    if latest_ts is not None:
+        cleaned_ts = _clean_timestamp(latest_ts)
+        result: Dict[str, Any] = {"timestamp": cleaned_ts, "attempt": int(latest_attempt)}
+        if effective_cache is not None:
+            try:
+                _atomic_write_json_file(
+                    effective_cache,
+                    {
+                        "timestamp": cleaned_ts,
+                        "attempt": int(latest_attempt),
+                        "logPath": str(effective_path),
+                        "recordedAt": int(now_ts),
+                    },
+                )
+            except Exception:
+                pass
+        return result
+
+    if effective_cache is not None and effective_cache.is_file():
+        try:
+            cached = json.loads(effective_cache.read_text(encoding="utf-8"))
+        except Exception:
+            cached = None
+        if isinstance(cached, dict):
+            try:
+                cts = float(cached.get("timestamp"))
+                c_attempt = int(cached.get("attempt", 0) or 0)
+            except (TypeError, ValueError):
+                cts = None
+                c_attempt = 0
+            if cts is not None and not math.isfinite(cts):
+                cts = None
+            if cts is not None and cts <= now_ts + 86_400.0 and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S:
+                return {
+                    "timestamp": _clean_timestamp(cts),
+                    "attempt": c_attempt,
+                    "fromCache": True,
+                }
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -797,6 +1315,179 @@ def _fmt_k(tokens: int) -> str:
     return f"{tokens / 1000.0:.1f}k"
 
 
+def _account_switch_subtier(tier: str) -> str:
+    if tier == "account_switch":
+        return "high"
+    if tier.startswith("account_switch_"):
+        sub = tier[len("account_switch_"):]
+        if sub in ("low", "high", "handoff"):
+            return sub
+    return "high"
+
+
+def _is_account_switch_tier(tier: str) -> bool:
+    return tier == "account_switch" or tier.startswith("account_switch_")
+
+
+def _build_account_switch_markdown(
+    tier: str,
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    cfg: Dict[str, Any],
+    resolved: Dict[str, Optional[int]],
+    style: str,
+) -> str:
+    sub = _account_switch_subtier(tier)
+    ctx_cap = int(metrics["ctxCap"])
+    used_k = _fmt_k(metrics["totalInput"])
+    cap_k = f"{ctx_cap // 1000}k"
+    compactions = int(metrics["compactionCount"])
+    pct_i = int(round(pct))
+    bar = render_progress_bar(pct, width=10)
+    guard_lbl = format_threshold_label(
+        cfg.get("accountSwitchThreshold", "40%"),
+        resolved.get("accountSwitchThreshold"),
+        ctx_cap,
+    )
+    mode = _coerce_account_switch_mode(cfg.get("accountSwitchGuard", "guard"), "guard")
+    blocking = mode != "advise" and sub != "low"
+
+    if style == "card":
+        if lang == "zh":
+            if sub == "handoff":
+                return (
+                    f"> [!IMPORTANT]\n"
+                    f"> **Compact Guard · 换号冷读保护（建议交接）** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                    f"> 检测到 Google 账号切换（刚换号）且已达压缩上限，本轮已暂停以避免高额冷读；建议直接 `handoff` 开新对话，或 `/compact <下一步>` 后重新发送"
+                )
+            if sub == "high":
+                if blocking:
+                    body = (
+                        f"检测到 Google 账号切换（刚换号）且上下文较高（`≥ {guard_lbl}`），已暂停本轮发送以避免高额冷读；"
+                        "建议先输入 `/compact <下一步>`，重新发送即可继续"
+                    )
+                    head = "换号冷读保护"
+                else:
+                    body = (
+                        f"检测到 Google 账号切换（刚换号）且上下文较高（`≥ {guard_lbl}`），冷读代价较高；"
+                        "强烈建议先输入 `/compact <下一步>`（当前为 advise 模式，不拦截发送）"
+                    )
+                    head = "换号冷读提醒"
+                return (
+                    f"> [!WARNING]\n"
+                    f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                    f"> {body}"
+                )
+            return (
+                f"> [!NOTE]\n"
+                f"> **Compact Guard · 换号冷读提醒** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                f"> 检测到 Google 账号切换（刚换号），当前上下文较低（低于 `{guard_lbl}`），可继续；若即将停顿建议 `/compact <下一步>`"
+            )
+
+        if sub == "handoff":
+            return (
+                f"> [!IMPORTANT]\n"
+                f"> **Compact Guard · Account Switch Cold-Read Guard (Handoff)** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+                f"> A recent Google account switch was detected at the compaction limit and this send was paused to avoid a costly cold read; prefer a fresh `handoff` or run `/compact <next-step>` then resend"
+            )
+        if sub == "high":
+            if blocking:
+                body = (
+                    f"A recent Google account switch was detected with high context (`≥ {guard_lbl}`); this send was paused once to avoid a costly cold read — "
+                    "run `/compact <next-step>`, or resend to continue"
+                )
+                head = "Account Switch Cold-Read Guard"
+            else:
+                body = (
+                    f"A recent Google account switch was detected with high context (`≥ {guard_lbl}`); cold cache reads are expensive — "
+                    "run `/compact <next-step>` (advise mode: not blocking)"
+                )
+                head = "Account Switch Cold-Read Alert"
+            return (
+                f"> [!WARNING]\n"
+                f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+                f"> {body}"
+            )
+        return (
+            f"> [!NOTE]\n"
+            f"> **Compact Guard · Account Switch Notice** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+            f"> A recent Google account switch was detected with low context (below `{guard_lbl}`); you can continue — consider `/compact <next-step>` before pauses"
+        )
+
+    if style == "compact":
+        if lang == "zh":
+            if sub == "handoff":
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读保护，已压 `{compactions}` 次，建议 `handoff`"
+            if sub == "high":
+                action = "换号冷读保护，已拦截，建议 `/compact`" if blocking else "换号冷读提醒，建议立即 `/compact`"
+                return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · {action}"
+            return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 换号冷读提醒，可继续"
+
+        if sub == "handoff":
+            return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · account switch cold-read guard, `{compactions}` compactions, prefer `handoff`"
+        if sub == "high":
+            action = (
+                "account switch cold-read guard, paused — run `/compact`"
+                if blocking
+                else "account switch alert, run `/compact`"
+            )
+            return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · {action}"
+        return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · account switch notice, safe to continue"
+
+    # style == "detailed"
+    if lang == "zh":
+        stats = f"`{used_k} / {cap_k}`（**{pct_i}%**）· 已压缩 `{compactions}` 次"
+        if sub == "handoff":
+            return (
+                f"**[Compact Guard] 检测到 Google 账号切换（刚换号），且已达压缩上限（换号冷读保护）**\n"
+                f"- 当前上下文：{stats}\n"
+                f"- 换号后的高上下文冷读代价昂贵，本轮已暂停；建议直接 `handoff` 开新对话，或执行 `/compact <下一步指令>` 后重新发送。"
+            )
+        if sub == "high":
+            if blocking:
+                return (
+                    f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读保护，阈值 `{guard_lbl}`）**\n"
+                    f"- 当前上下文：{stats}\n"
+                    f"- 本轮发送已暂停一次以避免高额冷读；请先执行 `/compact <下一步指令>`，或重新发送消息继续（零 Token 注入）。"
+                )
+            return (
+                f"**[Compact Guard] 检测到 Google 账号切换（刚换号）且上下文较高（换号冷读提醒，阈值 `{guard_lbl}`）**\n"
+                f"- 当前上下文：{stats}\n"
+                f"- 换号后的高上下文冷读代价较高；建议先执行 `/compact <下一步指令>`（当前 advise 模式不拦截发送）。"
+            )
+        return (
+            f"**[Compact Guard] 检测到 Google 账号切换（刚换号）（上下文较低）**\n"
+            f"- 当前上下文：{stats}\n"
+            f"- 当前上下文低于换号保护阈值 `{guard_lbl}`，可继续；若即将停顿建议 `/compact <下一步指令>`（零 Token 注入）。"
+        )
+
+    stats = f"`{used_k} / {cap_k}` (**{pct_i}%**) · compactions `{compactions}`"
+    if sub == "handoff":
+        return (
+            f"**[Compact Guard] Account switch detected at compaction limit (cold-read guard)**\n"
+            f"- Current context: {stats}\n"
+            f"- Cold reads after an account switch are expensive, so this send was paused; prefer a fresh `handoff` or run `/compact <next-step>` then resend. *(0 tokens injected.)*"
+        )
+    if sub == "high":
+        if blocking:
+            return (
+                f"**[Compact Guard] Account switch detected with high context (cold-read guard, `≥ {guard_lbl}`)**\n"
+                f"- Current context: {stats}\n"
+                f"- This send was paused once to avoid a costly cold read; run `/compact <next-step>`, or resend your message to continue. *(0 tokens injected.)*"
+            )
+        return (
+            f"**[Compact Guard] Account switch detected with high context (cold-read alert, `≥ {guard_lbl}`)**\n"
+            f"- Current context: {stats}\n"
+            f"- High-context cold cache reads after an account switch are expensive; run `/compact <next-step>` now (advise mode: not blocking). *(0 tokens injected.)*"
+        )
+    return (
+        f"**[Compact Guard] Account switch detected (low context)**\n"
+        f"- Current context: {stats}\n"
+        f"- Context is below the account-switch guard threshold (`{guard_lbl}`), so you can continue; consider `/compact <next-step>` before any pause. *(0 tokens injected.)*"
+    )
+
+
 def build_notice_markdown(
     tier: str,
     metrics: Dict[str, Any],
@@ -808,6 +1499,8 @@ def build_notice_markdown(
     style = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
     if style == "off":
         return ""
+    if _is_account_switch_tier(tier):
+        return _build_account_switch_markdown(tier, metrics, pct, lang, cfg, resolved, style)
 
     ctx_cap = int(metrics["ctxCap"])
     used_k = _fmt_k(metrics["totalInput"])
@@ -977,30 +1670,15 @@ def _sanitize_single_line(text: str) -> str:
     return " ".join(str(text).replace("\r", " ").replace("\n", " ").split())
 
 
-def _escape_toast_xml(text: str) -> str:
-    return xml_escape(_sanitize_single_line(text), {'"': "&quot;", "'": "&apos;"})
-
-
-def _escape_applescript_string(text: str) -> str:
-    cleaned = _sanitize_single_line(text)
-    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _build_windows_toast_command(title: str, body: str) -> List[str]:
-    safe_title = _escape_toast_xml(title).replace("'", "''")
-    safe_body = _escape_toast_xml(body).replace("'", "''")
-    toast_xml = (
-        f'<toast><visual><binding template="ToastText02">'
-        f'<text id="1">{safe_title}</text>'
-        f'<text id="2">{safe_body}</text>'
-        f"</binding></visual></toast>"
-    )
+def _build_windows_toast_command(title: str = "", body: str = "") -> List[str]:
     app_id = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
     ps_script = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; "
         "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; "
         "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
-        f"$xml.LoadXml('{toast_xml}'); "
+        "$title = [System.Security.SecurityElement]::Escape([string]$env:CG_TOAST_TITLE); "
+        "$body = [System.Security.SecurityElement]::Escape([string]$env:CG_TOAST_BODY); "
+        "$xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">' + $title + '</text><text id=\"2\">' + $body + '</text></binding></visual></toast>'); "
         "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; "
         f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
     )
@@ -1016,12 +1694,17 @@ def _build_windows_toast_command(title: str, body: str) -> List[str]:
 
 
 def _build_macos_toast_command(title: str, body: str) -> List[str]:
-    safe_title = _escape_applescript_string(title)
-    safe_body = _escape_applescript_string(body)
     return [
         "osascript",
         "-e",
-        f'display notification "{safe_body}" with title "{safe_title}"',
+        "on run argv",
+        "-e",
+        "display notification (item 2 of argv) with title (item 1 of argv)",
+        "-e",
+        "end run",
+        "--",
+        _sanitize_single_line(title),
+        _sanitize_single_line(body),
     ]
 
 
@@ -1040,6 +1723,53 @@ def build_toast_content(
     pct_i = int(round(pct))
     max_comp = int(cfg.get("maxCompactionsBeforeHandoff", 4))
     over_max_comp = max_comp > 0 and compactions >= max_comp
+
+    if tier == "hard_brake":
+        if lang == "zh":
+            return (
+                f"Compact Guard · 硬刹车 ({pct_i}%)",
+                f"{used_k} / {cap_k} · 已拦截本轮发送，建议立即 /compact 或重新发送",
+            )
+        return (
+            f"Compact Guard · Hard Brake ({pct_i}%)",
+            f"{used_k} / {cap_k} · paused once · run /compact or resend",
+        )
+
+    if _is_account_switch_tier(tier):
+        sub = _account_switch_subtier(tier)
+        mode = _coerce_account_switch_mode(cfg.get("accountSwitchGuard", "guard"), "guard")
+        blocking = mode != "advise" and sub != "low"
+        if lang == "zh":
+            if sub == "handoff":
+                return (
+                    f"Compact Guard · 换号冷读保护（建议交接） ({pct_i}%)",
+                    f"{used_k} / {cap_k} · 已压 {compactions} 次 · 建议 handoff 或 /compact 后重发",
+                )
+            if sub == "high":
+                title = "Compact Guard · 换号冷读保护" if blocking else "Compact Guard · 换号冷读提醒"
+                action = "已拦截 · 建议 /compact 后重发" if blocking else "建议立即 /compact"
+                return (f"{title} ({pct_i}%)", f"{used_k} / {cap_k} · {action}")
+            return (
+                f"Compact Guard · 换号冷读提醒 ({pct_i}%)",
+                f"{used_k} / {cap_k} · 检测到账号切换（刚换号），上下文较低可继续",
+            )
+        if sub == "handoff":
+            return (
+                f"Compact Guard · Account Switch Cold-Read Guard (Handoff) ({pct_i}%)",
+                f"{used_k} / {cap_k} · {compactions} compactions · prefer handoff or /compact then resend",
+            )
+        if sub == "high":
+            title = (
+                "Compact Guard · Account Switch Cold-Read Guard"
+                if blocking
+                else "Compact Guard · Account Switch Cold-Read Alert"
+            )
+            action = "paused · run /compact then resend" if blocking else "run /compact now"
+            return (f"{title} ({pct_i}%)", f"{used_k} / {cap_k} · {action}")
+        return (
+            f"Compact Guard · Account Switch Notice ({pct_i}%)",
+            f"{used_k} / {cap_k} · account switch detected, low context — safe to continue",
+        )
 
     if lang == "zh":
         if tier == "handoff":
@@ -1090,10 +1820,15 @@ def build_toast_content(
 def send_desktop_toast(title: str, body: str) -> bool:
     """Dispatch a detached, non-blocking OS toast notification (stdlib only, fail-open)."""
     try:
+        clean_title = _sanitize_single_line(title)
+        clean_body = _sanitize_single_line(body)
         if sys.platform == "win32":
-            cmd = _build_windows_toast_command(title, body)
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
-                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+            cmd = _build_windows_toast_command(clean_title, clean_body)
+            env = dict(os.environ)
+            env["CG_TOAST_TITLE"] = clean_title
+            env["CG_TOAST_BODY"] = clean_body
+            creationflags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+                subprocess, "CREATE_NO_WINDOW", 0x08000000
             )
             subprocess.Popen(
                 cmd,
@@ -1101,12 +1836,13 @@ def send_desktop_toast(title: str, body: str) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=creationflags,
+                env=env,
             )
             return True
         if sys.platform == "darwin":
             if not shutil.which("osascript"):
                 return False
-            cmd = _build_macos_toast_command(title, body)
+            cmd = _build_macos_toast_command(clean_title, clean_body)
             subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -1119,7 +1855,7 @@ def send_desktop_toast(title: str, body: str) -> bool:
         if not notify_bin:
             return False
         subprocess.Popen(
-            [notify_bin, _sanitize_single_line(title), _sanitize_single_line(body)],
+            [notify_bin, "--", clean_title, clean_body],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1146,6 +1882,40 @@ def build_hard_brake_message(metrics: Dict[str, Any], pct: float, lang: str) -> 
     )
 
 
+def build_account_switch_block_message(
+    tier: str,
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> str:
+    sub = _account_switch_subtier(tier)
+    used_k = _fmt_k(metrics["totalInput"])
+    cap_k = f"{metrics['ctxCap'] // 1000}k"
+    pct_i = int(round(pct))
+    if lang == "zh":
+        if sub == "handoff":
+            return (
+                f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号），且当前已达压缩上限（{used_k} / {cap_k}，{pct_i}%）。"
+                "为避免高额冷读消耗，本轮已拦截发送——建议直接 `handoff` 开新对话，或输入 `/compact <下一步>` 后重新发送。"
+            )
+        return (
+            f"[Compact Guard 换号冷读保护] 检测到 Google 账号切换（刚换号）且上下文较高（{used_k} / {cap_k}，{pct_i}%）。"
+            "为避免高额冷读消耗，本轮已拦截发送——建议先输入 `/compact <下一步>`；若仍需直接继续，重新发送消息即可自动放行。"
+        )
+    if sub == "handoff":
+        return (
+            f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected at the compaction limit "
+            f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — start a fresh `handoff` "
+            "or run `/compact <next-step>` then resend."
+        )
+    return (
+        f"[Compact Guard Account Switch Cold-Read Guard] A recent Google account switch was detected with high context "
+        f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly cold read — run `/compact <next-step>`, "
+        "or resend your message to continue."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Core evaluation logic
 # ---------------------------------------------------------------------------
@@ -1155,6 +1925,8 @@ def evaluate_hook(
     cfg: Optional[Dict[str, Any]] = None,
     app_data_dir: Optional[Path] = None,
     toast_sender: Optional[Callable[[str, str], Any]] = None,
+    ls_log_path: Optional[Any] = None,
+    now: Optional[float] = None,
 ) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("invocationNum", 0) != 0:
         return {}
@@ -1165,12 +1937,37 @@ def evaluate_hook(
     conversation_id = conversation_id.strip()
 
     last_input = str(payload.get("lastUserInput") or "")
-    if last_input.lstrip().lower().startswith("/compact"):
-        return {}
-
     workspace_dir = resolve_workspace_dir(payload)
     base_cfg = cfg if cfg is not None else load_config(workspace_dir=workspace_dir)
     app_dir = app_data_dir if app_data_dir is not None else resolve_app_data_dir(payload)
+    now_epoch = float(now) if now is not None else time.time()
+    now_ts = int(now_epoch)
+    detect_log_arg = _resolve_ls_log_path_arg(ls_log_path)
+
+    base_sw_mode = _coerce_account_switch_mode(base_cfg.get("accountSwitchGuard", "guard"), "guard")
+    if last_input.lstrip().lower().startswith("/compact"):
+        if base_sw_mode != "off":
+            try:
+                sw = detect_latest_account_switch(detect_log_arg, now=now_epoch)
+            except Exception:
+                sw = None
+            if sw is not None:
+                state_path = _state_file_path(payload, app_dir)
+                all_state = _load_state(state_path)
+                conv_state = all_state.get(conversation_id)
+                if not isinstance(conv_state, dict):
+                    conv_state = {}
+                manual_state = dict(conv_state)
+                manual_state["accountSwitchHandledTs"] = sw["timestamp"]
+                manual_state["accountSwitchLastAction"] = "manual_compact"
+                manual_state["updatedAt"] = now_ts
+                all_state[conversation_id] = manual_state
+                _save_state(state_path, all_state)
+                try:
+                    _try_claim_account_switch(state_path, conversation_id, sw["timestamp"])
+                except Exception:
+                    pass
+        return {}
 
     if base_cfg.get("skipSubagents", True) and is_subagent_conversation(app_dir, conversation_id):
         return {}
@@ -1195,6 +1992,9 @@ def evaluate_hook(
         "resetBelow": parse_threshold(eff_cfg.get("resetBelow"), ctx_cap),
         "hardBrakeAt": parse_threshold(eff_cfg.get("hardBrakeAt"), ctx_cap),
         "coldMissMinTokens": parse_threshold(eff_cfg.get("coldMissMinTokens"), ctx_cap),
+        "accountSwitchThreshold": parse_threshold(
+            eff_cfg.get("accountSwitchThreshold", "40%"), ctx_cap
+        ),
     }
 
     state_path = _state_file_path(payload, app_dir)
@@ -1221,24 +2021,163 @@ def evaluate_hook(
 
     lang = detect_language(str(eff_cfg.get("language", "auto")), last_input)
     max_comp = int(eff_cfg.get("maxCompactionsBeforeHandoff", 4))
-    now_ts = int(time.time())
+    sw_mode = _coerce_account_switch_mode(eff_cfg.get("accountSwitchGuard", "guard"), "guard")
+    last_llm_call_ts = metrics.get("lastLlmCallTs")
+
+    # Account-switch cold-read guard runs before hardBrake and all normal tiers.
+    if sw_mode != "off" and total_input > 0 and last_llm_call_ts is not None:
+        try:
+            sw = detect_latest_account_switch(detect_log_arg, now=now_epoch)
+        except Exception:
+            sw = None
+        if sw is not None:
+            try:
+                sw_ts = float(sw["timestamp"])
+            except (TypeError, ValueError, KeyError):
+                sw_ts = None
+            try:
+                handled_ts = float(conv_state.get("accountSwitchHandledTs", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                handled_ts = 0.0
+            if sw_ts is not None and sw_ts > float(last_llm_call_ts) and handled_ts < sw_ts:
+                if eff_cfg.get("deduplicateWithAutoCompact", True):
+                    ac_conv = _load_sibling_auto_compact_conv(state_path, conversation_id)
+                    try:
+                        ac_handled_ts = float(ac_conv.get("accountSwitchHandledTs", 0.0) or 0.0)
+                    except (TypeError, ValueError):
+                        ac_handled_ts = 0.0
+                    claimed = (
+                        False
+                        if ac_handled_ts >= sw_ts
+                        else _try_claim_account_switch(state_path, conversation_id, sw_ts)
+                    )
+                    if ac_handled_ts >= sw_ts or not claimed:
+                        dedup_state = dict(conv_state)
+                        dedup_state.update(
+                            {
+                                "accountSwitchHandledTs": sw["timestamp"],
+                                "accountSwitchLastAction": "deduped_by_sibling",
+                                "compactionCount": compactions,
+                                "lastPct": round(pct, 1),
+                                "updatedAt": now_ts,
+                                "notified": notified,
+                                "hardBrakeUsed": brake_used,
+                            }
+                        )
+                        all_state[conversation_id] = dedup_state
+                        _save_state(state_path, all_state)
+                        return {}
+
+                guard_tok = parse_threshold(
+                    eff_cfg.get("accountSwitchThreshold", "40%"), ctx_cap
+                )
+                hard_tok = resolved["hardCeiling"]
+                at_handoff = max_comp > 0 and compactions >= max_comp
+                is_very_high = at_handoff or (hard_tok is not None and total_input >= hard_tok)
+                is_high = is_very_high or (guard_tok is not None and total_input >= guard_tok)
+                tier = "handoff" if is_very_high else ("high" if is_high else "low")
+                should_block = sw_mode == "guard" and is_high
+                action = "guard_blocked" if should_block else "advised"
+
+                guard_state = dict(conv_state)
+                guard_state.update(
+                    {
+                        "accountSwitchHandledTs": sw["timestamp"],
+                        "accountSwitchLastTier": tier,
+                        "accountSwitchLastAction": action,
+                        "lastNotifiedAt": now_ts,
+                        "lastNotifiedTier": f"account_switch_{tier}",
+                        "updatedAt": now_ts,
+                        "compactionCount": compactions,
+                        "lastPct": round(pct, 1),
+                        "notified": notified,
+                        "hardBrakeUsed": brake_used,
+                    }
+                )
+                all_state[conversation_id] = guard_state
+                _save_state(state_path, all_state)
+
+                tier_key = f"account_switch_{tier}"
+                notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
+                if eff_cfg.get("desktopToast", False):
+                    toast_title, toast_body = build_toast_content(
+                        tier_key, metrics, pct, lang, eff_cfg
+                    )
+                    sender = toast_sender if toast_sender is not None else send_desktop_toast
+                    try:
+                        sender(toast_title, toast_body)
+                    except Exception:
+                        pass
+
+                if should_block:
+                    if notice_style == "off":
+                        return {
+                            "injectSteps": [
+                                {
+                                    "errorMessage": {
+                                        "userMessage": build_account_switch_block_message(
+                                            tier, metrics, pct, lang, eff_cfg
+                                        )
+                                    }
+                                }
+                            ],
+                            "terminationBehavior": "terminate",
+                        }
+                    markdown = build_notice_markdown(
+                        tier_key, metrics, pct, lang, eff_cfg, resolved
+                    )
+                    return {
+                        "injectSteps": [
+                            {
+                                "systemMessage": {
+                                    "systemMessage": "",
+                                    "metadata": {"user_markdown": markdown},
+                                }
+                            }
+                        ],
+                        "terminationBehavior": "terminate",
+                    }
+                if notice_style != "off":
+                    markdown = build_notice_markdown(
+                        tier_key, metrics, pct, lang, eff_cfg, resolved
+                    )
+                    if markdown:
+                        return {
+                            "injectSteps": [
+                                {
+                                    "systemMessage": {
+                                        "systemMessage": "",
+                                        "metadata": {"user_markdown": markdown},
+                                    }
+                                }
+                            ]
+                        }
+                return {}
 
     # Optional opt-in hard brake (once per cycle)
     brake_tok = resolved["hardBrakeAt"]
     if eff_cfg.get("hardBrake", False) and not brake_used and brake_tok is not None and total_input >= brake_tok:
-        brake_state: Dict[str, Any] = {
-            "compactionCount": compactions,
-            "notified": notified,
-            "hardBrakeUsed": True,
-            "lastPct": round(pct, 1),
-            "updatedAt": now_ts,
-        }
-        if "lastNotifiedAt" in conv_state:
-            brake_state["lastNotifiedAt"] = conv_state["lastNotifiedAt"]
-        if "lastNotifiedTier" in conv_state:
-            brake_state["lastNotifiedTier"] = conv_state["lastNotifiedTier"]
+        brake_state = dict(conv_state)
+        brake_state.update(
+            {
+                "compactionCount": compactions,
+                "notified": notified,
+                "hardBrakeUsed": True,
+                "lastPct": round(pct, 1),
+                "updatedAt": now_ts,
+                "lastNotifiedAt": now_ts,
+                "lastNotifiedTier": "hard_brake",
+            }
+        )
         all_state[conversation_id] = brake_state
         _save_state(state_path, all_state)
+        if eff_cfg.get("desktopToast", False):
+            toast_title, toast_body = build_toast_content("hard_brake", metrics, pct, lang, eff_cfg)
+            sender = toast_sender if toast_sender is not None else send_desktop_toast
+            try:
+                sender(toast_title, toast_body)
+            except Exception:
+                pass
         return {
             "injectSteps": [
                 {"errorMessage": {"userMessage": build_hard_brake_message(metrics, pct, lang)}}
@@ -1269,6 +2208,7 @@ def evaluate_hook(
             notified.append("handoff")
 
     # High-context cold-cache-miss diagnostic (only when no higher tier is firing)
+    cold_miss_suppressed_ts: Optional[float] = None
     if tier_to_emit is None and eff_cfg.get("coldMissEnabled", True):
         cold_tok = resolved["coldMissMinTokens"]
         max_hit = float(eff_cfg.get("coldMissMaxHitPct", 20))
@@ -1279,22 +2219,52 @@ def evaluate_hook(
             and not is_post_compaction_drop
             and "cold_miss" not in notified
         ):
-            tier_to_emit = "cold_miss"
-            notified.append("cold_miss")
+            handled_sw_ts = 0.0
+            try:
+                handled_sw_ts = max(
+                    handled_sw_ts, float(conv_state.get("accountSwitchHandledTs", 0.0) or 0.0)
+                )
+            except (TypeError, ValueError):
+                pass
+            sibling_conv = _load_sibling_auto_compact_conv(state_path, conversation_id)
+            try:
+                handled_sw_ts = max(
+                    handled_sw_ts,
+                    float(sibling_conv.get("accountSwitchHandledTs", 0.0) or 0.0),
+                )
+            except (TypeError, ValueError):
+                pass
+            try:
+                prev_suppressed = float(
+                    conv_state.get("accountSwitchColdMissSuppressedTs", 0.0) or 0.0
+                )
+            except (TypeError, ValueError):
+                prev_suppressed = 0.0
+            if handled_sw_ts > 0 and prev_suppressed < handled_sw_ts:
+                cold_miss_suppressed_ts = handled_sw_ts
+            else:
+                tier_to_emit = "cold_miss"
+                notified.append("cold_miss")
 
     if (
         tier_to_emit is not None
         or last_compactions != compactions
         or conv_state.get("notified") != notified
         or conv_state.get("hardBrakeUsed") != brake_used
+        or cold_miss_suppressed_ts is not None
     ):
-        new_state: Dict[str, Any] = {
-            "compactionCount": compactions,
-            "notified": notified,
-            "hardBrakeUsed": brake_used,
-            "lastPct": round(pct, 1),
-            "updatedAt": now_ts,
-        }
+        new_state = dict(conv_state)
+        new_state.update(
+            {
+                "compactionCount": compactions,
+                "notified": notified,
+                "hardBrakeUsed": brake_used,
+                "lastPct": round(pct, 1),
+                "updatedAt": now_ts,
+            }
+        )
+        if cold_miss_suppressed_ts is not None:
+            new_state["accountSwitchColdMissSuppressedTs"] = cold_miss_suppressed_ts
         if tier_to_emit is not None:
             new_state["lastNotifiedAt"] = now_ts
             new_state["lastNotifiedTier"] = tier_to_emit
@@ -1339,15 +2309,83 @@ def evaluate_hook(
 # Diagnostics (--doctor)
 # ---------------------------------------------------------------------------
 
-def detect_sibling_auto_compact(plugin_root: Optional[Path] = None) -> bool:
+def _load_json_dict(path: Path) -> Dict[str, Any]:
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def detect_sibling_auto_compact(
+    plugin_root: Optional[Path] = None,
+    app_data_dir: Optional[Path] = None,
+) -> bool:
     root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parent.parent
-    candidates: List[Path] = []
+    bases: List[Path] = []
     env_root = os.environ.get("PLUGIN_ROOT")
-    if env_root:
-        candidates.append(Path(env_root).parent / "auto-compact" / "plugin.json")
-    candidates.append(root.parent / "auto-compact" / "plugin.json")
-    candidates.append(Path.home() / ".gemini" / "config" / "plugins" / "auto-compact" / "plugin.json")
-    return any(p.is_file() for p in candidates)
+    if env_root and env_root.strip():
+        bases.append(Path(env_root).expanduser().parent)
+    bases.append(root.parent)
+    bases.append(Path.home() / ".gemini" / "config" / "plugins")
+
+    sibling_names = ("auto-compact", "antigravity-auto-compact")
+    explicitly_disabled = False
+    seen_bases = set()
+    for base in bases:
+        try:
+            base_key = str(base.resolve())
+        except Exception:
+            base_key = str(base)
+        if base_key in seen_bases:
+            continue
+        seen_bases.add(base_key)
+
+        host_cfg = _load_json_dict(base.parent / "config.json")
+        raw_plugins = host_cfg.get("plugins")
+        host_plugins: Dict[str, Any] = raw_plugins if isinstance(raw_plugins, dict) else {}
+        for entry_name, entry in host_plugins.items():
+            if (
+                isinstance(entry_name, str)
+                and entry_name in sibling_names
+                and isinstance(entry, dict)
+                and entry.get("enabled") is False
+            ):
+                explicitly_disabled = True
+
+        for folder in sibling_names:
+            plugin_json = base / folder / "plugin.json"
+            if not plugin_json.is_file():
+                continue
+            names = {folder}
+            meta_name = _load_json_dict(plugin_json).get("name")
+            if isinstance(meta_name, str) and meta_name.strip():
+                names.add(meta_name.strip())
+            disabled = False
+            for name in names:
+                entry = host_plugins.get(name)
+                if isinstance(entry, dict) and entry.get("enabled") is False:
+                    disabled = True
+                    explicitly_disabled = True
+                    break
+            if not disabled:
+                return True
+
+    if explicitly_disabled:
+        return False
+
+    if app_data_dir is not None:
+        try:
+            brain_dir = Path(app_data_dir) / "brain"
+            if brain_dir.is_dir() and any(
+                brain_dir.glob("*/scratch/.auto_compact_state.json")
+            ):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def collect_recent_conversations(app_data_dir: Path, limit: int = 8) -> List[Dict[str, Any]]:
@@ -1390,6 +2428,8 @@ def collect_recent_conversations(app_data_dir: Path, limit: int = 8) -> List[Dic
             "notified": entry.get("notified", []),
             "lastNotifiedTier": entry.get("lastNotifiedTier"),
             "lastNotifiedAt": entry.get("lastNotifiedAt"),
+            "accountSwitchLastAction": entry.get("accountSwitchLastAction"),
+            "accountSwitchLastTier": entry.get("accountSwitchLastTier"),
         }
         if live is not None:
             cap = max(1, int(live["ctxCap"]))
@@ -1431,13 +2471,38 @@ def build_doctor_report(
     workspace_dir: Optional[Path] = None,
     user_cfg_file: Optional[Path] = None,
     app_data_dir: Optional[Path] = None,
+    ls_log_path: Optional[Any] = None,
+    now: Optional[float] = None,
+    _preloaded: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    cfg, sources = _load_config_with_sources(
-        plugin_root=plugin_root,
-        workspace_dir=workspace_dir,
-        user_cfg_file=user_cfg_file,
-    )
+    if _preloaded is not None:
+        cfg, sources = _preloaded
+    else:
+        cfg, sources = _load_config_with_sources(
+            plugin_root=plugin_root,
+            workspace_dir=workspace_dir,
+            user_cfg_file=user_cfg_file,
+        )
     app_dir = app_data_dir if app_data_dir is not None else (Path.home() / ".gemini" / "antigravity")
+
+    effective_log = (
+        Path(ls_log_path).expanduser() if ls_log_path is not None else language_server_log_path()
+    )
+    log_found = effective_log.is_file()
+    env_override_present = bool(os.environ.get("COMPACT_GUARD_LS_LOG_PATH", "").strip())
+    sw_event: Optional[Dict[str, Any]] = None
+    try:
+        if ls_log_path is not None or env_override_present or log_found:
+            sw_event = detect_latest_account_switch(effective_log, now=now)
+        else:
+            sw_event = detect_latest_account_switch(None, now=now)
+    except Exception:
+        sw_event = None
+
+    account_sw_guard = _coerce_account_switch_mode(
+        cfg.get("accountSwitchGuard", "guard"), "guard"
+    )
+    account_sw_threshold = cfg.get("accountSwitchThreshold", "40%")
     return {
         "version": VERSION,
         "pythonVersion": platform.python_version(),
@@ -1445,11 +2510,28 @@ def build_doctor_report(
         "platform": platform.platform(),
         "noticeStyle": cfg.get("noticeStyle", "card"),
         "desktopToast": bool(cfg.get("desktopToast", False)),
+        "accountSwitchGuard": account_sw_guard,
+        "accountSwitchStatus": {
+            "guardMode": account_sw_guard,
+            "threshold": account_sw_threshold,
+            "resolvedOn512k": parse_threshold(account_sw_threshold, 512_000),
+            "resolvedOn200k": parse_threshold(account_sw_threshold, 200_000),
+            "logPath": str(effective_log),
+            "logFound": log_found,
+            "lastSwitchTimestamp": (
+                sw_event.get("timestamp") if isinstance(sw_event, dict) else None
+            ),
+            "lastSwitchAttempt": (
+                sw_event.get("attempt") if isinstance(sw_event, dict) else None
+            ),
+        },
         "configSources": sources,
         "effectiveConfig": cfg,
         "resolvedOn512k": _resolve_preview_map(cfg, 512_000),
         "resolvedOn200k": _resolve_preview_map(cfg, 200_000),
-        "siblingAutoCompactDetected": detect_sibling_auto_compact(plugin_root=plugin_root),
+        "siblingAutoCompactDetected": detect_sibling_auto_compact(
+            plugin_root=plugin_root, app_data_dir=app_dir
+        ),
         "recentConversations": collect_recent_conversations(app_dir, limit=8),
     }
 
@@ -1469,16 +2551,81 @@ def _extract_cwd_arg(argv: List[str]) -> Optional[Path]:
     return None
 
 
+def _validate_cli_threshold(key: str, raw: Any) -> Any:
+    if isinstance(raw, bool):
+        raise ValueError(f"'{key}' must be a percentage, token count, or 'off'")
+    if isinstance(raw, (int, float)):
+        if not math.isfinite(float(raw)):
+            raise ValueError(f"'{key}' must be a finite number")
+        if raw <= 0:
+            raise ValueError(f"'{key}' must be greater than zero (or 'off')")
+        return int(raw) if float(raw).is_integer() else raw
+    text = str(raw).strip()
+    if not text:
+        raise ValueError(f"'{key}' cannot be empty; use 'off' to disable")
+    low = text.lower()
+    if low in ("off", "none", "null"):
+        return "off"
+    match = _THRESH_RE.match(text)
+    if not match:
+        raise ValueError(f"invalid threshold {raw!r}; use e.g. '48%', '260K', or 'off'")
+    num = float(match.group(1))
+    if not math.isfinite(num) or num <= 0:
+        raise ValueError(f"'{key}' must be greater than zero (or 'off')")
+    unit = (match.group(2) or "").lower()
+    if unit == "%" and num > 100:
+        raise ValueError(f"'{key}' percentage must be <= 100")
+    if text.isdigit():
+        return int(text)
+    return text
+
+
 def _coerce_cli_value(key: str, raw: str) -> Any:
+    key = _LEGACY_KEY_MAP.get(key, key)
     if key == "thresholdsByModel":
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
             raise ValueError("thresholdsByModel must be a JSON object")
-        return parsed
+        cleaned: Dict[str, Any] = {}
+        for pattern, overrides in parsed.items():
+            if not isinstance(pattern, str) or not pattern.strip():
+                raise ValueError("thresholdsByModel patterns must be non-empty strings")
+            if not isinstance(overrides, dict):
+                raise ValueError(f"thresholdsByModel['{pattern}'] must be an object")
+            entry: Dict[str, Any] = {}
+            for raw_ok, ov in overrides.items():
+                if not isinstance(raw_ok, str):
+                    raise ValueError("thresholdsByModel override keys must be strings")
+                canon = _LEGACY_KEY_MAP.get(raw_ok.strip(), raw_ok.strip())
+                if canon not in _MODEL_OVERRIDE_KEYS:
+                    raise ValueError(
+                        f"unknown model override key '{raw_ok}'. Allowed: {', '.join(_MODEL_OVERRIDE_KEYS)}"
+                    )
+                if canon in _THRESHOLD_KEYS:
+                    entry[canon] = _validate_cli_threshold(canon, ov)
+                elif canon == "coldMissMaxHitPct":
+                    if isinstance(ov, bool) or not isinstance(ov, (int, float)) or not math.isfinite(float(ov)):
+                        raise ValueError(f"'{canon}' must be a finite number")
+                    entry[canon] = _coerce_hit_pct(ov, 20)
+                elif canon == "maxCompactionsBeforeHandoff":
+                    if isinstance(ov, bool) or not isinstance(ov, (int, float)) or not math.isfinite(float(ov)):
+                        raise ValueError(f"'{canon}' must be a finite integer")
+                    entry[canon] = max(0, int(ov))
+            cleaned[pattern.strip()] = entry
+        return cleaned
+
     low = raw.strip().lower()
     if key == "noticeStyle":
         if low not in VALID_NOTICE_STYLES:
             raise ValueError(f"must be one of: {', '.join(VALID_NOTICE_STYLES)}")
+        return low
+    if key == "accountSwitchGuard":
+        if low not in VALID_ACCOUNT_SWITCH_MODES:
+            raise ValueError(f"must be one of: {', '.join(VALID_ACCOUNT_SWITCH_MODES)}")
+        return low
+    if key == "language":
+        if low not in VALID_LANGUAGES:
+            raise ValueError(f"must be one of: {', '.join(VALID_LANGUAGES)}")
         return low
     if key == "desktopToast":
         if low in ("1", "true", "yes", "on"):
@@ -1486,21 +2633,29 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
         if low in ("0", "false", "no", "off"):
             return False
         raise ValueError("must be true or false")
-    if low in ("null", "none", "off"):
-        return None
     if key in ("skipSubagents", "hardBrake", "deduplicateWithAutoCompact", "coldMissEnabled"):
         return _parse_bool(raw)
     if key == "maxCompactionsBeforeHandoff":
-        return max(0, int(float(raw)))
+        try:
+            num = float(raw.strip())
+        except ValueError:
+            raise ValueError("must be a non-negative integer")
+        if not math.isfinite(num):
+            raise ValueError("must be a finite number")
+        return max(0, int(num))
     if key == "coldMissMaxHitPct":
-        # Validate numeric explicitly so garbage raises ValueError
-        float(raw.strip().rstrip("%").strip())
-        return _coerce_hit_pct(raw, 20)
-    if key == "language":
-        return low
-    # Threshold keys: keep strings like "48%" / "260K" or parse plain ints
-    if raw.strip().isdigit():
-        return int(raw.strip())
+        text = raw.strip()
+        if text.lower().endswith("%"):
+            text = text[:-1].strip()
+        try:
+            num = float(text)
+        except ValueError:
+            raise ValueError("must be a number between 0 and 100")
+        if not math.isfinite(num):
+            raise ValueError("must be a finite number")
+        return _coerce_hit_pct(num, 20)
+    if key in _THRESHOLD_KEYS:
+        return _validate_cli_threshold(key, raw)
     return raw.strip()
 
 
@@ -1554,13 +2709,16 @@ def run_cli_config(
         i = 0
         updated: Dict[str, Any] = {}
         while i < len(argv):
-            if argv[i] == "--set" and i + 1 < len(argv):
+            if argv[i] == "--set":
+                if i + 1 >= len(argv):
+                    _write_cli_error("Missing key=value argument after --set")
+                    return 2
                 pair = argv[i + 1]
                 if "=" not in pair:
                     _write_cli_error(f"Invalid --set argument (expected key=value): {pair}")
                     return 2
-                k, v = pair.split("=", 1)
-                k = _LEGACY_KEY_MAP.get(k.strip(), k.strip())
+                raw_key, v = pair.split("=", 1)
+                k = _LEGACY_KEY_MAP.get(raw_key.strip(), raw_key.strip())
                 if k not in DEFAULT_CONFIG:
                     _write_cli_error(
                         f"Unknown config key '{k}'. Valid keys: {', '.join(DEFAULT_CONFIG.keys())}"
@@ -1572,12 +2730,18 @@ def run_cli_config(
                     _write_cli_error(f"Invalid value for '{k}': {exc}")
                     return 2
                 existing[k] = coerced
+                for legacy_key, canonical_key in _LEGACY_KEY_MAP.items():
+                    if canonical_key == k and legacy_key in existing:
+                        existing.pop(legacy_key, None)
                 updated[k] = coerced
                 i += 2
             else:
                 i += 1
-        ufile.parent.mkdir(parents=True, exist_ok=True)
-        ufile.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        try:
+            _atomic_write_json_file(ufile, existing, trailing_newline=True)
+        except Exception as exc:
+            _write_cli_error(f"Could not write user config '{ufile}': {exc}")
+            return 1
         _write_cli_output(
             json.dumps(
                 {

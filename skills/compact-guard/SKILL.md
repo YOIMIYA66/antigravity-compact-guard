@@ -3,9 +3,9 @@ name: compact-guard
 description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
   notice styles (card/compact/detailed/off), optional desktop toasts,
-  per-model overrides, workspace overrides, cold-cache-miss alerts, and the
-  v1.4.0 visual MCP App settings panel for Antigravity (Desktop, Web, and
-  Mobile Remote Control).
+  per-model overrides, workspace overrides, cold-cache-miss alerts, the
+  account-switch cold-read guard, and the v1.5.0 visual MCP App settings
+  panel for Antigravity (Desktop, Web, and Mobile Remote Control).
 ---
 
 # Compact Guard
@@ -15,19 +15,34 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
 
-## Visual Settings Panel (MCP App, v1.4.0)
+## Visual Settings Panel (MCP App, v1.5.0)
 
 Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
 
 - **Left Sidebar > Plugins** full-page view (`global` entrypoint)
 - **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint)
 
-The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, deduplication, `skipSubagents`, per-model `thresholdsByModel` rows, and live `--doctor` diagnostics with recent conversations.
+The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
 
+- v1.5.0 UI polish: a 5-tier interactive live preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`) rendered safely from backend `noticePreviewsByTier` output, staggered ruler pins so adjacent labels stay legible at 380px, live Draft-derived diagnostics thresholds, and a fast SEP-1865 `ui/initialize` bridge (2.5s timeout) with `structuredContent` fallbacks so cold starts never stall.
 - `open_settings` is visible to the model and Antigravity UI entrypoints.
 - `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so only the settings UI calls them and the model does not see them in Antigravity App.
-- Saving writes validated overrides atomically to `~/.gemini/config/compact-guard.json`; Reset removes that user override file.
+- Saving writes validated overrides atomically (temp file + `os.replace`) to `~/.gemini/config/compact-guard.json`; Reset removes that user override file.
 - To run with zero MCP processes, disable only the settings server with `agy mcp disable compact-guard_settings`; 100% of hook functionality (`hooks.json` + `scripts/compact_guard.py`) keeps working unchanged.
+
+## Account-Switch Cold-Read Guard
+
+Switching Google accounts re-sends high-context conversations and triggers expensive cold KV-cache reads. Compact Guard detects switches with zero privacy impact by tailing the local `language_server.log` for `[auth-login] ... attempt=N done` lines (read-only, local only, no credentials, no network) and caches the latest switch event for 72 hours so restarts reuse it without re-scanning.
+
+Tiered `PreInvocation` protection (`accountSwitchGuard`, default `"guard"`; `accountSwitchThreshold`, default `"40%"`):
+
+- **`< 40%`**: allow the send and show a low-context advice card.
+- **`40%–62%`**: one-shot soft-block once per switch with a `/compact` reminder; resending or running `/compact` continues.
+- **`>= 62%` (hard ceiling) or `>= 4` compactions**: handoff soft-block recommending a fresh session.
+- **`/compact` is always exempt** — never blocked or advised, so recovery is one command away.
+- Modes: `guard` (tiered protection), `advise` (never blocks, only reminds), `off` (disabled).
+- Per-model override: `thresholdsByModel` accepts `accountSwitchThreshold`.
+- Dual-plugin coordination: an atomic `O_CREAT | O_EXCL` claim file coordinates with Auto-Compact so the two plugins never double-block or double-notify the same switch.
 
 ## Diagnostic & Config CLI
 
@@ -49,12 +64,16 @@ Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
   - `off`: suppress inline chat cards (still updates state and optional desktop toast).
 - **Optional native desktop toast (`true | false`, default `false`)**:
   `python scripts/compact_guard.py --set desktopToast=true`
-  Detached, non-blocking OS notification (Windows WinRT Toast, macOS `osascript`, Linux `notify-send`). Combine with `noticeStyle=off` for toast-only alerts.
+  Hardened, detached, non-blocking OS notification (Windows WinRT Toast, macOS `osascript`, Linux `notify-send`) with sanitized single-line text and safe argument/env quoting. Combine with `noticeStyle=off` for toast-only alerts.
+- **Account-switch cold-read guard**:
+  `python scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%`
+  Accepts `guard`, `advise`, or `off` for the mode; `accountSwitchThreshold` accepts any threshold format or `off`.
 - **Cold-cache-miss alert**:
   `--set coldMissEnabled=true --set coldMissMinTokens=180K --set coldMissMaxHitPct=20`
 - **Per-model overrides (`thresholdsByModel`)**:
-  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%"},"gemini":{"sweetSpot":"50%"}}'`
+  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%"},"gemini":{"sweetSpot":"50%","accountSwitchThreshold":"28%"}}'`
   Matches case-insensitive substrings of the active model name (longest match wins).
+- **Atomic persistence**: runtime state files and CLI `--set` / `--reset` writes (plus MCP saves) use temp-file + atomic replace so concurrent hooks or sibling plugins never observe partial JSON.
 - **Reset user overrides**: `python scripts/compact_guard.py --reset`
 
 ## 4-Layer Precedence

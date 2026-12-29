@@ -204,6 +204,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scroll-snap-type: inline proximity;
   margin: 0 -2px;
 }
@@ -404,6 +407,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   color: var(--muted);
 }
 .preview-bar strong { color: var(--text); font-weight: 600; }
+.preview-tiers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.preview-tiers .chip { padding: 2px 8px; font-size: 11px; }
 .preview-canvas { padding: 12px; }
 .callout {
   border-left: 3.5px solid var(--brand);
@@ -502,6 +507,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   height: 18px;
   margin-top: 2px;
 }
+.ruler-pins.staggered { height: 35px; }
 .ruler-pin {
   position: absolute;
   top: 0;
@@ -511,6 +517,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   color: var(--muted);
   white-space: nowrap;
 }
+.ruler-pin.stagger { top: 17px; }
 .ruler-pin::before {
   content: "";
   display: block;
@@ -699,7 +706,34 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .pill-ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
 .pill-warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 .pill-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+.pill-info { background: var(--info-soft); color: var(--info); border-color: color-mix(in srgb, var(--info) 30%, transparent); }
 .pill-muted { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
+
+.probe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.probe-cell {
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  min-width: 0;
+}
+.probe-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.probe-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.probe-val .pill { white-space: normal; max-width: 100%; }
 
 .layer-list { display: flex; flex-direction: column; gap: 6px; }
 .layer-item {
@@ -858,10 +892,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@container (max-width: 520px) {
+  .tab-panels, main { padding-bottom: 96px; }
+}
 @container (max-width: 500px) {
   .summary-strip { grid-template-columns: minmax(0, 1fr); }
-  .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .field-grid, .probe-grid { grid-template-columns: minmax(0, 1fr); }
   .kbd-hint { display: none; }
+}
+@media (max-width: 520px) {
+  .tab-panels, main { padding-bottom: 96px; }
 }
 @container (max-width: 420px) {
   .row { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
@@ -883,11 +923,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.4.0";
+  var APP_VERSION = "1.5.0";
   var SAMPLE_PCT = 48.8;
   var SAMPLE_CAP = 512000;
   var SMALL_CAP = 200000;
   var TABS = ["overview", "thresholds", "models", "diagnostics"];
+  var PREVIEW_TIER_DEFS = [
+    { id: "sweet_spot", labelKey: "tierSweetSpot" },
+    { id: "hard_ceiling", labelKey: "tierHardCeiling" },
+    { id: "cold_miss", labelKey: "tierColdMiss" },
+    { id: "handoff", labelKey: "tierHandoff" },
+    { id: "account_switch", labelKey: "tierAccountSwitch" }
+  ];
 
   var DEFAULT_CFG = {
     sweetSpot: "48%",
@@ -904,6 +951,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     coldMissEnabled: true,
     coldMissMinTokens: "180K",
     coldMissMaxHitPct: 20,
+    accountSwitchGuard: "guard",
+    accountSwitchThreshold: "40%",
     thresholdsByModel: {}
   };
 
@@ -911,9 +960,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     "noticeStyle", "desktopToast", "language",
     "sweetSpot", "hardCeiling", "resetBelow", "maxCompactionsBeforeHandoff",
     "hardBrake", "hardBrakeAt", "coldMissEnabled", "coldMissMinTokens",
-    "coldMissMaxHitPct", "skipSubagents", "deduplicateWithAutoCompact"
+    "coldMissMaxHitPct", "skipSubagents", "deduplicateWithAutoCompact",
+    "accountSwitchGuard", "accountSwitchThreshold"
   ];
-  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens"];
+  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"];
   var MODEL_FIELDS = [
     { key: "sweetSpot", labelKey: "mSweetSpot", placeholder: "48%" },
     { key: "hardCeiling", labelKey: "mHardCeiling", placeholder: "62%" },
@@ -921,7 +971,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { key: "hardBrakeAt", labelKey: "mHardBrakeAt", placeholder: "70%" },
     { key: "coldMissMinTokens", labelKey: "mColdMissMinTokens", placeholder: "180K" },
     { key: "coldMissMaxHitPct", labelKey: "mColdMissMaxHitPct", placeholder: "20", type: "number" },
-    { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" }
+    { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" },
+    { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" }
   ];
 
   var PRESETS = [
@@ -1033,6 +1084,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMinTokens: "Cold-miss min",
       mColdMissMaxHitPct: "Cold-miss max %",
       mMaxCompactions: "Max compactions",
+      mAccountSwitch: "Switch Guard",
       sectionDiagStatus: "Environment & config layers",
       sectionDiagSessions: "Recent conversations",
       siblingDetected: "Auto-Compact detected",
@@ -1073,6 +1125,35 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       refreshConfirm: "Discard & refresh?",
       loadErrorTitle: "Could not load Compact Guard settings",
       retry: "Retry",
+      tierSweetSpot: "Sweet Spot",
+      tierHardCeiling: "Hard Ceiling",
+      tierColdMiss: "Cold Miss",
+      tierHandoff: "Handoff",
+      tierAccountSwitch: "Account Switch",
+      tierGroupAria: "Preview tier",
+      sectionAccountSwitch: "Account-Switch Cold-Read Guard",
+      sectionAccountSwitchDesc: "Zero-privacy detection from local language_server.log tail; tiered PreInvocation protection after an account switch (0 tokens injected).",
+      swModeLabel: "Protection mode",
+      swModeGuard: "Guard",
+      swModeAdvise: "Advise",
+      swModeOff: "Off",
+      swModeOffProbe: "Off",
+      swModeHintGuard: "Below threshold: allow + advise. At/above threshold: one-shot soft-block. At hard ceiling or compaction limit: handoff soft-block. /compact is always exempt.",
+      swModeHintAdvise: "Never blocks sends; only shows an inline reminder and optional desktop toast after an account switch.",
+      swModeHintOff: "Account-switch guard is off; no switch notices or blocks.",
+      swModeAria: "Account-switch protection mode",
+      swThresholdLabel: "Switch guard threshold",
+      swThresholdDesc: "Context level where switched sessions trigger a one-shot soft-block (e.g. 40%).",
+      swPresetAria: "Quick switch guard threshold presets",
+      swInactiveNote: "Guard is off — pick Guard or Advise to activate this threshold.",
+      probeLastSwitch: "Last Account Switch",
+      probeSwitchMode: "Switch Guard Mode",
+      notDetected: "Not detected",
+      lastSwitchFmt: "{time} (attempt #{n})",
+      badgeGuardBlocked: "Switch Blocked",
+      badgeAdvised: "Switch Advised",
+      badgeSiblingDeduped: "Sibling Deduped",
+      badgeManualCompact: "Manual Compact",
       ariaLang: "Display language",
       ariaSections: "Settings sections"
     },
@@ -1178,6 +1259,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMinTokens: "冷读最小",
       mColdMissMaxHitPct: "冷读命中 %",
       mMaxCompactions: "最大压缩",
+      mAccountSwitch: "切号阈值",
       sectionDiagStatus: "运行状态与配置层级",
       sectionDiagSessions: "近期会话遥测",
       siblingDetected: "已检测到 Auto-Compact",
@@ -1218,6 +1300,35 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       refreshConfirm: "确认丢弃并刷新",
       loadErrorTitle: "未能加载 Compact Guard 设置",
       retry: "重试",
+      tierSweetSpot: "甜点区",
+      tierHardCeiling: "硬上限",
+      tierColdMiss: "缓存未命中",
+      tierHandoff: "交接上限",
+      tierAccountSwitch: "切号保护",
+      tierGroupAria: "预览档位",
+      sectionAccountSwitch: "切号冷读智能保护",
+      sectionAccountSwitchDesc: "基于本地 language_server.log 尾部零隐私检测，切号后分档 PreInvocation 保护（0 Token 注入）。",
+      swModeLabel: "保护模式",
+      swModeGuard: "分档拦截",
+      swModeAdvise: "仅提示",
+      swModeOff: "关闭",
+      swModeOffProbe: "已关闭",
+      swModeHintGuard: "低于阈值：放行并提示；达到阈值：单次软拦截；触及硬上限或压缩上限：交接软拦截；/compact 始终豁免。",
+      swModeHintAdvise: "从不拦截发送，仅在切号后展示内联提示与可选桌面通知。",
+      swModeHintOff: "已关闭切号保护，不再检测提醒或拦截。",
+      swModeAria: "切号保护模式",
+      swThresholdLabel: "切号保护阈值",
+      swThresholdDesc: "切号后上下文达到该阈值时触发单次软拦截（如 40%）。",
+      swPresetAria: "快捷切号保护阈值预设",
+      swInactiveNote: "保护已关闭 —— 切换为分档拦截或仅提示后此阈值才会生效。",
+      probeLastSwitch: "最近一次切号",
+      probeSwitchMode: "切号保护模式",
+      notDetected: "未检测到",
+      lastSwitchFmt: "{time} (第 {n} 次登录)",
+      badgeGuardBlocked: "切号拦截",
+      badgeAdvised: "切号放行",
+      badgeSiblingDeduped: "协同去重",
+      badgeManualCompact: "手动压缩",
       ariaLang: "界面语言",
       ariaSections: "设置分类"
     }
@@ -1245,6 +1356,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     gotToolResult: false,
     cwd: null,
     saving: false,
+    previewTier: "sweet_spot",
     toastTestPending: false,
     toastTestFeedback: "",
     toastTestKind: "info",
@@ -1405,12 +1517,25 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (el && el.focus) el.focus();
   }
 
+  function extractStructuredContent(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    var candidates = [
+      payload.structuredContent,
+      payload.result && payload.result.structuredContent,
+      payload.content && payload.content.structuredContent,
+      payload
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      if (c && typeof c === "object" && c.effectiveConfig) return c;
+    }
+    return null;
+  }
+
   function handleToolResultPayload(params) {
     if (!params || typeof params !== "object") return;
-    var sc = params.structuredContent ||
-      (params.result && params.result.structuredContent) ||
-      (params.content && params.content.structuredContent);
-    if (sc && typeof sc === "object" && sc.effectiveConfig) {
+    var sc = extractStructuredContent(params);
+    if (sc) {
       state.gotToolResult = true;
       var keepDraft = !!(state.draft && countDirtyChanges() > 0);
       applySnapshot(sc, { preserveDraft: keepDraft });
@@ -1554,7 +1679,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       var row = { pattern: pattern };
       MODEL_FIELDS.forEach(function (def) {
         var val = ov[def.key];
-        row[def.key] = val === null || val === undefined ? "" : String(val);
+        if (def.type === "number") {
+          row[def.key] = val === null || val === undefined ? "" : String(val);
+        } else {
+          row[def.key] = val === null ? "off" : (val === undefined ? "" : String(val));
+        }
       });
       rows.push(row);
     });
@@ -1563,6 +1692,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function draftFromConfig(cfg) {
     var c = cfg || DEFAULT_CFG;
+    var swGuard = c.accountSwitchGuard === "advise" || c.accountSwitchGuard === "off" ? c.accountSwitchGuard : "guard";
     var draft = {
       noticeStyle: c.noticeStyle || "card",
       desktopToast: !!c.desktopToast,
@@ -1573,6 +1703,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       coldMissMaxHitPct: Number(c.coldMissMaxHitPct == null ? 20 : c.coldMissMaxHitPct),
       skipSubagents: !!c.skipSubagents,
       deduplicateWithAutoCompact: !!c.deduplicateWithAutoCompact,
+      accountSwitchGuard: swGuard,
       modelRows: rowsFromMap(c.thresholdsByModel)
     };
     THRESHOLD_FIELDS.forEach(function (key) { draft[key] = stringifyThreshold(c[key]); });
@@ -1625,6 +1756,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   function coerceScalarForSave(key, value) {
     if (key === "maxCompactionsBeforeHandoff") return parseInt(String(value), 10);
     if (key === "coldMissMaxHitPct") return Number(value);
+    if (THRESHOLD_FIELDS.indexOf(key) !== -1) {
+      return isOffToken(value) ? "off" : String(value).trim();
+    }
     return value;
   }
 
@@ -1637,7 +1771,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       MODEL_FIELDS.forEach(function (def) {
         var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
         if (!raw) return;
-        ov[def.key] = def.type === "number" ? Number(raw) : raw;
+        if (def.type === "number") ov[def.key] = Number(raw);
+        else ov[def.key] = isOffToken(raw) ? "off" : raw;
       });
       if (Object.keys(ov).length > 0) out[pattern] = ov;
     });
@@ -1727,9 +1862,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (state.cwd) args.cwd = state.cwd;
     state.loadError = "";
     return callServerTool("get_settings", args).then(function (res) {
-      if (res && res.structuredContent && res.structuredContent.effectiveConfig) {
+      var sc = extractStructuredContent(res);
+      if (sc) {
         state.gotToolResult = true;
-        applySnapshot(res.structuredContent, { preserveDraft: false });
+        applySnapshot(sc, { preserveDraft: false });
         if (opts.notify) showToast(t("allSaved"), "info");
       }
     }).catch(function (err) {
@@ -1785,16 +1921,30 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       segs += '<span class="ruler-seg hard" style="left:' + cur.toFixed(1) + '%;width:' + (100 - cur).toFixed(1) + '%"></span>';
     }
 
-    var pins = "";
+    var pinList = [];
     var addPin = function (pct, lbl) {
       if (pct === null) return;
-      var clamped = Math.max(4, Math.min(96, pct));
-      pins += '<span class="ruler-pin" style="left:' + clamped.toFixed(1) + '%">' + esc(lbl) + '</span>';
+      pinList.push({ pct: Math.max(4, Math.min(96, pct)), lbl: lbl });
     };
     addPin(pReset, Math.round(pReset) + "%");
     addPin(pSweet, Math.round(pSweet) + "%");
     addPin(pHard, Math.round(pHard) + "%");
     if (pBrake !== null) addPin(pBrake, Math.round(pBrake) + "%");
+    pinList.sort(function (a, b) { return a.pct - b.pct; });
+    var rowLast = [null, null];
+    var pins = "";
+    var hasStagger = false;
+    pinList.forEach(function (pin) {
+      var row = 0;
+      if (rowLast[0] !== null && pin.pct - rowLast[0] < 11) row = 1;
+      var drawPct = pin.pct;
+      if (rowLast[row] !== null && drawPct - rowLast[row] < 11) {
+        drawPct = Math.min(96, rowLast[row] + 11);
+      }
+      rowLast[row] = drawPct;
+      if (row === 1) hasStagger = true;
+      pins += '<span class="ruler-pin' + (row === 1 ? " stagger" : "") + '" style="left:' + drawPct.toFixed(1) + '%">' + esc(pin.lbl) + '</span>';
+    });
 
     var warns = [];
     if (pReset !== null && pSweet !== null && pReset >= pSweet) {
@@ -1818,7 +1968,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="preset-chips">' + presetChips + '</div>' +
       '</div>' +
       '<div class="ruler-track">' + segs + '</div>' +
-      '<div class="ruler-pins">' + pins + '</div>' +
+      '<div class="ruler-pins' + (hasStagger ? " staggered" : "") + '">' + pins + '</div>' +
       '<div class="ruler-legend">' +
         '<span class="legend-item"><span class="dot reset"></span>' + esc(t("legendReset")) + ': ' + esc(thresholdLabel(d.resetBelow)) + '</span>' +
         '<span class="legend-item"><span class="dot sweet"></span>' + esc(t("legendSweet")) + ': ' + esc(thresholdLabel(d.sweetSpot)) + '</span>' +
@@ -1829,9 +1979,40 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     );
   }
 
+  function inlineMd(text) {
+    var s = String(text == null ? "" : text);
+    var parts = [];
+    var re = /`([^`]+)`/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(s)) !== null) {
+      parts.push({ code: false, text: s.slice(last, m.index) });
+      parts.push({ code: true, text: m[1] });
+      last = m.index + m[0].length;
+    }
+    parts.push({ code: false, text: s.slice(last) });
+    return parts.map(function (p) {
+      if (p.code) return "<code>" + esc(p.text) + "</code>";
+      return esc(p.text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    }).join("");
+  }
+
+  function tierPreviewEntry(tier, style, lang) {
+    var snap = state.snapshot;
+    if (!snap || !snap.noticePreviewsByTier || typeof snap.noticePreviewsByTier !== "object") return null;
+    var byTier = snap.noticePreviewsByTier[tier];
+    if (!byTier || typeof byTier !== "object") return null;
+    var byStyle = byTier[style];
+    if (!byStyle || typeof byStyle !== "object") return null;
+    var entry = byStyle[lang];
+    return entry && typeof entry === "object" ? entry : null;
+  }
+
   function previewHtml() {
     var style = state.draft.noticeStyle;
-    var zh = previewLang() === "zh";
+    var lang = previewLang();
+    var zh = lang === "zh";
+    var tier = state.previewTier || "sweet_spot";
     var bar = progressBar(SAMPLE_PCT);
     var pctText = Math.round(SAMPLE_PCT) + "%";
     var sweetLbl = thresholdLabel(state.draft.sweetSpot);
@@ -1840,6 +2021,39 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var foot = '<div class="preview-foot"><span>' + esc(t("previewSweetSpot")) + ': <code>' + esc(state.draft.sweetSpot || "off") + '</code> (' + esc(sweetLbl) + ')</span>' +
       '<span>' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") + '</code> (' + esc(hardLbl) + ')</span></div>';
 
+    var entry = tierPreviewEntry(tier, style, lang);
+    if (entry) {
+      var md = typeof entry.markdown === "string" ? entry.markdown : "";
+      if (style === "off" || !md) {
+        return '<div class="callout-off"><strong>' + esc(entry.headline || t("previewOffHeadline")) + '</strong><br>' +
+          esc(entry.body || t("previewOffBody")) + '</div>' + foot;
+      }
+      if (style === "compact") {
+        var pill = md.split("\n")[0].replace(/^>\s?/, "");
+        return '<div class="callout-pill"><span>' + inlineMd(pill) + '</span></div>' + foot;
+      }
+      if (style === "detailed") {
+        var dlines = md.split("\n");
+        var dhead = dlines.shift() || "";
+        var ditems = dlines.map(function (ln) {
+          var clean = ln.replace(/^\s*-\s+/, "").trim();
+          return clean ? '<li>' + inlineMd(clean) + '</li>' : "";
+        }).join("");
+        return '<div class="callout-detail">' + inlineMd(dhead) + '<ul>' + ditems + '</ul></div>' + foot;
+      }
+      var clines = md.split("\n").map(function (ln) { return ln.replace(/^>\s?/, ""); });
+      var headerLine = clines.length > 1 ? clines[1] : "";
+      var bodyLine = clines.length > 2 ? clines.slice(2).join(" ").trim() : "";
+      var closeBold = headerLine.indexOf("**", 2);
+      var sepIdx = headerLine.indexOf(" · ", closeBold >= 0 ? closeBold + 2 : 0);
+      var headPart = sepIdx >= 0 ? headerLine.slice(0, sepIdx) : headerLine;
+      var metaPart = sepIdx >= 0 ? headerLine.slice(sepIdx + 3) : "";
+      return '<div class="callout"><div class="callout-head">' + inlineMd(headPart) + '</div>' +
+        (metaPart ? '<div class="callout-meta">' + inlineMd(metaPart) + '</div>' : '') +
+        '<div>' + inlineMd(bodyLine) + '</div></div>' + foot;
+    }
+
+    // Fallback markup when noticePreviewsByTier is absent (standalone / older host)
     if (style === "off") {
       return '<div class="callout-off"><strong>' + esc(t("previewOffHeadline")) + '</strong><br>' + esc(t("previewOffBody")) + '</div>' + foot;
     }
@@ -1942,7 +2156,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var modelCount = (state.draft.modelRows || []).length;
     var doc = (state.snapshot && state.snapshot.doctor) || {};
     var envCount = ((state.snapshot && state.snapshot.sources && state.snapshot.sources.envOverrides) || []).length;
-    var hasWarn = envCount > 0 || (doc.recentConversations || []).some(function (c) { return (c.compactionCount || 0) >= 4; });
+    var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
+    var mcRaw = mcText === "" ? NaN : Number(mcText);
+    var maxComp = isFinite(mcRaw) ? mcRaw : 4;
+    var hasWarn = envCount > 0 || (doc.recentConversations || []).some(function (c) {
+      return maxComp > 0 && (c.compactionCount || 0) >= maxComp;
+    });
 
     var tabItems = [
       { id: "overview", label: t("tabOverview") },
@@ -1952,6 +2171,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     ].map(function (tab) {
       var sel = state.activeTab === tab.id;
       return '<button type="button" class="tab-btn" role="tab" id="tab-' + tab.id + '" data-action="select-tab" data-tab="' + tab.id + '"' +
+        ' aria-controls="panel-' + tab.id + '"' +
         ' aria-selected="' + (sel ? "true" : "false") + '" tabindex="' + (sel ? "0" : "-1") + '">' +
         '<span>' + esc(tab.label) + '</span>' +
         (tab.count ? '<span class="tab-count">' + tab.count + '</span>' : '') +
@@ -2021,6 +2241,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       return '<option value="' + pair[0] + '"' + (d.language === pair[0] ? " selected" : "") + '>' + esc(pair[1]) + '</option>';
     }).join("");
 
+    var tierChips = PREVIEW_TIER_DEFS.map(function (tier) {
+      var active = (state.previewTier || "sweet_spot") === tier.id;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="pick-preview-tier" data-tier="' + tier.id +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(t(tier.labelKey)) + '</button>';
+    }).join("");
+
     return (
       '<div class="summary-strip">' +
         '<div class="metric-cell"><div class="metric-label">' + esc(t("sumWindow")) + '</div>' +
@@ -2039,7 +2265,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="group-body">' +
           '<div class="style-grid">' + styles + '</div>' +
           '<div class="preview-stage">' +
-            '<div class="preview-bar"><strong>' + esc(t("previewTitle")) + '</strong><span>' + esc(t("previewSample")) + '</span></div>' +
+            '<div class="preview-bar"><strong>' + esc(t("previewTitle")) + '</strong>' +
+              '<div class="preview-tiers" role="group" aria-label="' + esc(t("tierGroupAria")) + '">' + tierChips + '</div>' +
+              '<span>' + esc(t("previewSample")) + '</span></div>' +
             '<div class="preview-canvas" id="previewBody">' + previewHtml() + '</div>' +
           '</div>' +
         '</div>' +
@@ -2083,6 +2311,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function renderThresholdsPanel() {
     var d = state.draft;
+    var swGuard = d.accountSwitchGuard === "advise" || d.accountSwitchGuard === "off" ? d.accountSwitchGuard : "guard";
+    var swHintKey = swGuard === "off" ? "swModeHintOff" : (swGuard === "advise" ? "swModeHintAdvise" : "swModeHintGuard");
+    var swModes = [
+      { id: "guard", labelKey: "swModeGuard" },
+      { id: "advise", labelKey: "swModeAdvise" },
+      { id: "off", labelKey: "swModeOff" }
+    ].map(function (m) {
+      var active = swGuard === m.id;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="set-sw-mode" data-mode="' + m.id +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(t(m.labelKey)) + '</button>';
+    }).join("");
+    var swPresets = ["35%", "40%", "50%"].map(function (val) {
+      var active = String(d.accountSwitchThreshold).trim() === val;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="sw-preset" data-value="' + val +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(val) + '</button>';
+    }).join("");
     return (
       '<section class="panel-group">' +
         '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionRuler")) + '</h2>' +
@@ -2099,6 +2343,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<div class="field-error" id="err-maxCompactionsBeforeHandoff"></div>' +
               '<span class="field-hint">' + esc(t("maxCompactionsDesc")) + '</span>' +
             '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionAccountSwitch")) + '</h2>' +
+          '<p class="group-desc">' + esc(t("sectionAccountSwitchDesc")) + '</p></div></div>' +
+        '<div class="group-body">' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("swModeLabel")) + '</div>' +
+              '<div class="row-desc">' + esc(t(swHintKey)) + '</div></div>' +
+            '<div class="row-right"><div class="preset-chips" role="group" aria-label="' + esc(t("swModeAria")) + '">' + swModes + '</div></div>' +
+          '</div>' +
+          '<div class="sub-block' + (swGuard === "off" ? " dimmed" : "") + '">' +
+            '<div class="preset-chips" role="group" aria-label="' + esc(t("swPresetAria")) + '" style="margin-bottom:8px">' + swPresets + '</div>' +
+            thresholdInput("accountSwitchThreshold", "swThresholdLabel", "swThresholdDesc", "40%") +
+            (swGuard === "off" ? '<div class="field-hint" style="margin-top:6px">' + esc(t("swInactiveNote")) + '</div>' : '') +
           '</div>' +
         '</div>' +
       '</section>' +
@@ -2199,6 +2459,46 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var layers = doc.configSources || {};
     var sibling = !!doc.siblingAutoCompactDetected;
 
+    var swStatus = doc.accountSwitchStatus && typeof doc.accountSwitchStatus === "object" ? doc.accountSwitchStatus : {};
+    var draft = state.draft || {};
+    var swMode = swStatus.guardMode || draft.accountSwitchGuard || "guard";
+    var swThreshRaw = swStatus.threshold != null ? swStatus.threshold : (draft.accountSwitchThreshold != null ? draft.accountSwitchThreshold : "40%");
+    var swModeLabel = swMode === "advise" ? t("swModeAdvise") : (swMode === "off" ? t("swModeOff") : t("swModeGuard"));
+    var swPillHtml;
+    if (swMode === "off") {
+      swPillHtml = '<span class="pill pill-muted">' + esc(t("swModeOffProbe")) + '</span>';
+    } else {
+      var swTok = parseThresholdLocal(swThreshRaw, SAMPLE_CAP);
+      var swPillCls = swMode === "advise" ? "pill-info" : "pill-ok";
+      var swText = swModeLabel + " · " + (swTok === null ? t("disabled") : thresholdLabel(swThreshRaw));
+      swPillHtml = '<span class="pill ' + swPillCls + '">' + esc(swText) + '</span>';
+    }
+    var lastTs = swStatus.lastSwitchTimestamp;
+    var lastAttempt = swStatus.lastSwitchAttempt;
+    var lastSwitchText = t("notDetected");
+    if (lastTs != null && isFinite(Number(lastTs))) {
+      var swDate = new Date(Number(lastTs) * 1000);
+      var pad2 = function (n) { return (n < 10 ? "0" : "") + n; };
+      var tsText = pad2(swDate.getMonth() + 1) + "-" + pad2(swDate.getDate()) + " " +
+        pad2(swDate.getHours()) + ":" + pad2(swDate.getMinutes()) + ":" + pad2(swDate.getSeconds());
+      lastSwitchText = lastAttempt != null && isFinite(Number(lastAttempt))
+        ? t("lastSwitchFmt", { time: tsText, n: Number(lastAttempt) })
+        : tsText;
+    }
+    var probeHtml = '<div class="probe-grid">' +
+      '<div class="probe-cell"><div class="probe-label">' + esc(t("probeLastSwitch")) + '</div>' +
+        '<div class="probe-val">' + esc(lastSwitchText) + '</div></div>' +
+      '<div class="probe-cell"><div class="probe-label">' + esc(t("probeSwitchMode")) + '</div>' +
+        '<div class="probe-val">' + swPillHtml + '</div></div>' +
+    '</div>';
+    var sweetP = pctOf(state.draft.sweetSpot, SAMPLE_CAP);
+    var hardP = pctOf(state.draft.hardCeiling, SAMPLE_CAP);
+    var sweetPct = sweetP === null ? 48 : sweetP;
+    var hardPct = hardP === null ? 62 : hardP;
+    var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
+    var mcRaw = mcText === "" ? NaN : Number(state.draft.maxCompactionsBeforeHandoff);
+    var maxComp = isFinite(mcRaw) ? mcRaw : 4;
+
     var layerDefs = [
       ["layerBundled", layers.bundled || src.bundled],
       ["layerWorkspace", layers.workspace || src.workspace],
@@ -2225,7 +2525,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           var pct = c.pct == null ? null : Number(c.pct);
           var hasPct = pct !== null && isFinite(pct);
           var w = hasPct ? Math.max(0, Math.min(100, pct)) : 0;
-          var cls = w >= 62 ? "danger" : (w >= 48 ? "warn" : "");
+          var cls = w >= hardPct ? "danger" : (w >= sweetPct ? "warn" : "");
           var title = c.title ? String(c.title).trim() : "";
           var cidPrefix = c.conversationIdPrefix || "--";
           var modelName = c.modelName ? String(c.modelName).trim() : "";
@@ -2243,11 +2543,19 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           var tok = c.totalInput == null ? "--" : (c.totalInput / 1000).toFixed(1) + "k / " + (c.ctxCap ? Math.round(c.ctxCap / 1000) + "k" : "512k");
           var cache = c.cacheHitPct == null ? "--" : Number(c.cacheHitPct).toFixed(1) + "%";
           var comp = c.compactionCount == null ? 0 : c.compactionCount;
+          var swAction = c.accountSwitchLastAction ? String(c.accountSwitchLastAction) : "";
+          var swBadge = "";
+          if (swAction === "guard_blocked") swBadge = '<span class="pill pill-warn">' + esc(t("badgeGuardBlocked")) + '</span>';
+          else if (swAction === "advised") swBadge = '<span class="pill pill-info">' + esc(t("badgeAdvised")) + '</span>';
+          else if (swAction === "deduped_by_sibling") swBadge = '<span class="pill pill-muted">' + esc(t("badgeSiblingDeduped")) + '</span>';
+          else if (swAction === "manual_compact") swBadge = '<span class="pill pill-muted">' + esc(t("badgeManualCompact")) + '</span>';
+          var compWarn = maxComp > 0 && comp >= maxComp;
           return '<div class="session-item">' +
             '<div class="session-top">' +
               '<div class="session-head">' + headHtml + '</div>' +
               '<div class="session-badges">' +
-                '<span class="pill ' + (comp >= 4 ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
+                swBadge +
+                '<span class="pill ' + (compWarn ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
                   esc(hasPct ? pct.toFixed(1) + "%" : "--") + '</span>' +
               '</div>' +
             '</div>' +
@@ -2267,7 +2575,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           '<h2 class="group-title">' + esc(t("sectionDiagStatus")) + '</h2>' +
           '<span class="pill ' + (sibling ? "pill-ok" : "pill-muted") + '">' + esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
         '</div>' +
-        '<div class="group-body"><div class="layer-list">' + layerHtml + '</div></div>' +
+        '<div class="group-body">' + probeHtml + '<div class="layer-list">' + layerHtml + '</div></div>' +
       '</section>' +
       '<section class="panel-group">' +
         '<div class="group-head"><h2 class="group-title">' + esc(t("sectionDiagSessions")) + '</h2></div>' +
@@ -2372,7 +2680,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (state.resetTimer) clearTimeout(state.resetTimer);
     var args = state.cwd ? { cwd: state.cwd } : {};
     callServerTool("reset_settings", args).then(function (res) {
-      if (res.structuredContent && res.structuredContent.effectiveConfig) applySnapshot(res.structuredContent);
+      var sc = extractStructuredContent(res);
+      if (sc) applySnapshot(sc);
       showToast(t("resetDone"), "ok");
     }).catch(function (err) {
       showToast((err && err.message) || t("resetFailed"), "err");
@@ -2439,7 +2748,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     updateFooter();
     callServerTool("save_settings", args).then(function (res) {
       state.saving = false;
-      if (res.structuredContent && res.structuredContent.effectiveConfig) applySnapshot(res.structuredContent);
+      var sc = extractStructuredContent(res);
+      if (sc) applySnapshot(sc);
       showToast(t("saved"), "ok");
     }).catch(function (err) {
       state.saving = false;
@@ -2516,6 +2826,34 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         state.draft.noticeStyle = style;
         renderAll();
         focusSelector('[data-action="pick-style"][data-style="' + style + '"]');
+      }
+      return;
+    }
+    if (action === "pick-preview-tier") {
+      var tierId = target.getAttribute("data-tier");
+      var tierOk = PREVIEW_TIER_DEFS.some(function (d) { return d.id === tierId; });
+      if (tierOk) {
+        state.previewTier = tierId;
+        renderAll();
+        focusSelector('[data-action="pick-preview-tier"][data-tier="' + tierId + '"]');
+      }
+      return;
+    }
+    if (action === "set-sw-mode") {
+      var swMode = target.getAttribute("data-mode");
+      if (swMode === "guard" || swMode === "advise" || swMode === "off") {
+        state.draft.accountSwitchGuard = swMode;
+        renderAll();
+        focusSelector('[data-action="set-sw-mode"][data-mode="' + swMode + '"]');
+      }
+      return;
+    }
+    if (action === "sw-preset") {
+      var swVal = target.getAttribute("data-value");
+      if (swVal) {
+        state.draft.accountSwitchThreshold = swVal;
+        renderAll();
+        focusSelector('[data-action="sw-preset"][data-value="' + swVal + '"]');
       }
       return;
     }
@@ -2643,7 +2981,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       protocolVersion: "2026-01-26",
       appInfo: { name: "Compact Guard Settings", version: APP_VERSION },
       appCapabilities: {}
-    }).then(function (result) {
+    }, 2500).then(function (result) {
       applyHostContext((result && result.hostContext) || {});
       sendNotification("ui/notifications/initialized", {});
       if (!state.gotToolResult) loadSettings();

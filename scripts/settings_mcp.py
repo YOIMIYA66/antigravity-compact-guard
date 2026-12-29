@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.4.0).
+"""Compact Guard Settings MCP App server (v1.5.0).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -13,6 +13,7 @@ this server never prints anything except JSON-RPC responses to stdout.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -24,14 +25,22 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-APP_VERSION = "1.4.0"
+VERSION = "1.5.0"
+APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
 APP_MIME = "text/html;profile=mcp-app"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 VALID_LANGUAGES = ("auto", "zh", "en")
-_THRESHOLD_KEYS = ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens")
+_THRESHOLD_KEYS = (
+    "sweetSpot",
+    "hardCeiling",
+    "resetBelow",
+    "hardBrakeAt",
+    "coldMissMinTokens",
+    "accountSwitchThreshold",
+)
 _BOOL_KEYS = (
     "skipSubagents",
     "desktopToast",
@@ -52,7 +61,7 @@ _PREVIEW_PCT = 48.8
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.4.0",
+    "description": "Visual settings panel for Compact Guard v1.5.0",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -62,8 +71,9 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_settings",
         "title": "Compact Guard Settings",
         "description": (
-            "Open the Compact Guard visual settings panel to configure notice styles, "
-            "desktop toasts, thresholds, per-model overrides, and live diagnostics."
+            "Open the Compact Guard v1.5.0 visual settings panel to configure notice styles, "
+            "desktop toasts, thresholds, account-switch cold-read guard, per-model overrides, "
+            "and live diagnostics."
         ),
         "inputSchema": {
             "type": "object",
@@ -158,8 +168,12 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "language": {"type": "string", "enum": ["zh", "en"]},
+                "language": {"type": "string", "enum": ["auto", "zh", "en"]},
                 "locale": {"type": "string"},
+                "cwd": {
+                    "type": "string",
+                    "description": "Optional workspace directory path for reading workspace-level overrides.",
+                },
             },
             "additionalProperties": False,
         },
@@ -176,6 +190,15 @@ class ToolValidationError(ValueError):
 # Validation helpers
 # ---------------------------------------------------------------------------
 
+def _is_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _validate_bool(key: str, value: Any) -> bool:
     if not isinstance(value, bool):
         raise ToolValidationError(f"'{key}' must be a boolean (true or false).")
@@ -191,9 +214,9 @@ def _validate_int(key: str, value: Any, minimum: int = 0) -> int:
 
 
 def _validate_hit_pct(key: str, value: Any) -> Any:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ToolValidationError(f"'{key}' must be a number between 0 and 100.")
-    if value != value or value < 0 or value > 100:
+    if not _is_number(value):
+        raise ToolValidationError(f"'{key}' must be a finite number between 0 and 100.")
+    if value < 0 or value > 100:
         raise ToolValidationError(f"'{key}' must be between 0 and 100.")
     return int(value) if float(value).is_integer() else round(float(value), 2)
 
@@ -204,10 +227,12 @@ def _validate_threshold(key: str, value: Any) -> Any:
     if isinstance(value, bool):
         raise ToolValidationError(f"'{key}' must be a percentage, token count, or 'off'.")
     if isinstance(value, (int, float)):
-        if value != value or value < 0:
+        if not _is_number(value):
+            raise ToolValidationError(f"'{key}' must be a finite number or 'off'.")
+        if value < 0:
             raise ToolValidationError(f"'{key}' must be non-negative.")
         if value == 0:
-            return None
+            return "off"
         if cg.parse_threshold(value, cg.DEFAULT_CTX_CAP) is None:
             raise ToolValidationError(f"Invalid threshold for '{key}': {value!r}")
         return int(value) if float(value).is_integer() else value
@@ -217,7 +242,7 @@ def _validate_threshold(key: str, value: Any) -> Any:
             raise ToolValidationError(f"'{key}' cannot be empty; use 'off' to disable.")
         low = text.lower()
         if low in ("off", "none", "null", "false", "0"):
-            return None
+            return "off"
         match = cg._THRESH_RE.match(text)
         if not match:
             raise ToolValidationError(
@@ -225,7 +250,7 @@ def _validate_threshold(key: str, value: Any) -> Any:
             )
         num = float(match.group(1))
         unit = (match.group(2) or "").lower()
-        if num <= 0:
+        if not math.isfinite(num) or num <= 0:
             raise ToolValidationError(f"'{key}' must be greater than zero (or 'off').")
         if unit == "%" and num > 100:
             raise ToolValidationError(f"'{key}' percentage must be between 0 and 100.")
@@ -236,10 +261,21 @@ def _validate_threshold(key: str, value: Any) -> Any:
 
 
 def _validate_update_value(key: str, value: Any) -> Any:
+    key = cg._LEGACY_KEY_MAP.get(key, key)
     if key == "noticeStyle":
         if not isinstance(value, str) or value.strip().lower() not in cg.VALID_NOTICE_STYLES:
             raise ToolValidationError(
                 f"Invalid noticeStyle {value!r}. Must be one of: {', '.join(cg.VALID_NOTICE_STYLES)}."
+            )
+        return value.strip().lower()
+    if key == "accountSwitchGuard":
+        if (
+            not isinstance(value, str)
+            or value.strip().lower() not in cg.VALID_ACCOUNT_SWITCH_MODES
+        ):
+            raise ToolValidationError(
+                f"Invalid accountSwitchGuard {value!r}. Must be one of: "
+                f"{', '.join(cg.VALID_ACCOUNT_SWITCH_MODES)}."
             )
         return value.strip().lower()
     if key == "language":
@@ -263,19 +299,60 @@ def _validate_update_value(key: str, value: Any) -> Any:
     )
 
 
+def _validate_updates(updates: Any) -> Dict[str, Any]:
+    if updates is None:
+        updates = {}
+    if not isinstance(updates, dict):
+        raise ToolValidationError("'updates' must be an object of config keys.")
+    validated: Dict[str, Any] = {}
+    for raw_key, value in updates.items():
+        if not isinstance(raw_key, str):
+            raise ToolValidationError(f"Unknown config key {raw_key!r}.")
+        key = cg._LEGACY_KEY_MAP.get(raw_key.strip(), raw_key.strip())
+        if key not in cg.DEFAULT_CONFIG:
+            raise ToolValidationError(
+                f"Unknown config key '{raw_key}'. Valid keys: {', '.join(cg.DEFAULT_CONFIG.keys())}."
+            )
+        validated[key] = _validate_update_value(key, value)
+    return validated
+
+
+def _validate_remove_keys(remove_keys: Any) -> List[str]:
+    if remove_keys is None:
+        remove_keys = []
+    if not isinstance(remove_keys, list):
+        raise ToolValidationError("'removeKeys' must be a list of config keys.")
+    cleaned: List[str] = []
+    for key in remove_keys:
+        if not isinstance(key, str):
+            raise ToolValidationError(f"Unknown key in removeKeys: {key!r}")
+        canonical = cg._LEGACY_KEY_MAP.get(key.strip(), key.strip())
+        if canonical not in cg.DEFAULT_CONFIG:
+            raise ToolValidationError(f"Unknown key in removeKeys: {key!r}")
+        if canonical not in cleaned:
+            cleaned.append(canonical)
+    return cleaned
+
+
 def _validate_model_overrides(pattern: str, overrides: Any) -> Dict[str, Any]:
     if not isinstance(pattern, str) or not pattern.strip():
         raise ToolValidationError("Model pattern keys must be non-empty strings.")
     if not isinstance(overrides, dict):
         raise ToolValidationError(f"Overrides for model pattern '{pattern}' must be an object.")
     cleaned: Dict[str, Any] = {}
-    for key, value in overrides.items():
-        if not isinstance(key, str) or key not in cg._MODEL_OVERRIDE_KEYS:
+    for raw_key, value in overrides.items():
+        if not isinstance(raw_key, str):
             raise ToolValidationError(
-                f"Unknown model override key {key!r} for '{pattern}'. "
+                f"Unknown model override key {raw_key!r} for '{pattern}'. "
                 f"Allowed keys: {', '.join(cg._MODEL_OVERRIDE_KEYS)}."
             )
-        if key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens"):
+        key = cg._LEGACY_KEY_MAP.get(raw_key.strip(), raw_key.strip())
+        if key not in cg._MODEL_OVERRIDE_KEYS:
+            raise ToolValidationError(
+                f"Unknown model override key {raw_key!r} for '{pattern}'. "
+                f"Allowed keys: {', '.join(cg._MODEL_OVERRIDE_KEYS)}."
+            )
+        if key in _THRESHOLD_KEYS:
             cleaned[key] = _validate_threshold(key, value)
         elif key == "coldMissMaxHitPct":
             cleaned[key] = _validate_hit_pct(key, value)
@@ -348,7 +425,7 @@ def _collect_env_overrides() -> List[str]:
             continue
         if key in _ENV_EXCLUDE:
             continue
-        if value is not None and str(value).strip() != "":
+        if isinstance(value, str) and value.strip() != "":
             names.append(key)
     return sorted(names)
 
@@ -385,20 +462,71 @@ def _load_ui_html() -> Optional[str]:
 # State snapshot + notice previews
 # ---------------------------------------------------------------------------
 
-def _build_preview_entry(style: str, lang: str, cfg: Dict[str, Any], resolved: Dict[str, Optional[int]]) -> Dict[str, Any]:
+_PREVIEW_TIERS = ("sweet_spot", "hard_ceiling", "cold_miss", "handoff", "account_switch")
+
+
+def _preview_resolved(cfg: Dict[str, Any]) -> Dict[str, Optional[int]]:
+    return {
+        key: cg.parse_threshold(cfg.get(key), cg.DEFAULT_CTX_CAP)
+        for key in cg._PREVIEW_THRESHOLD_KEYS
+    }
+
+
+def _build_resolved_structured(cfg: Dict[str, Any], ctx_cap: int) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for key in cg._PREVIEW_THRESHOLD_KEYS:
+        raw = cfg.get(key)
+        tokens = cg.parse_threshold(raw, ctx_cap)
+        label = cg.format_threshold_label(raw, tokens, ctx_cap)
+        pct = round((tokens / float(ctx_cap)) * 100.0, 1) if tokens is not None else None
+        out[key] = {
+            "raw": raw,
+            "tokens": tokens,
+            "label": label,
+            "pct": pct,
+        }
+    return out
+
+
+def _build_preview_entry(
+    style: str,
+    lang: str,
+    cfg: Dict[str, Any],
+    resolved: Dict[str, Optional[int]],
+    tier: str = "sweet_spot",
+) -> Dict[str, Any]:
     style_cfg = dict(cfg)
     style_cfg["noticeStyle"] = style
     markdown = cg.build_notice_markdown(
-        "sweet_spot", _PREVIEW_METRICS, _PREVIEW_PCT, lang, style_cfg, resolved
+        tier, _PREVIEW_METRICS, _PREVIEW_PCT, lang, style_cfg, resolved
     )
     bar = cg.render_progress_bar(_PREVIEW_PCT, 10)
     pct_i = int(round(_PREVIEW_PCT))
-    sweet_lbl = cg.format_threshold_label(cfg.get("sweetSpot"), resolved["sweetSpot"], cg.DEFAULT_CTX_CAP)
-    hard_lbl = cg.format_threshold_label(cfg.get("hardCeiling"), resolved["hardCeiling"], cg.DEFAULT_CTX_CAP)
+    sweet_lbl = cg.format_threshold_label(
+        cfg.get("sweetSpot"), resolved.get("sweetSpot"), cg.DEFAULT_CTX_CAP
+    )
+    hard_lbl = cg.format_threshold_label(
+        cfg.get("hardCeiling"), resolved.get("hardCeiling"), cg.DEFAULT_CTX_CAP
+    )
+    label_key_by_tier = {
+        "sweet_spot": "sweetSpot",
+        "hard_ceiling": "hardCeiling",
+        "cold_miss": "coldMissMinTokens",
+        "handoff": "hardCeiling",
+        "account_switch": "accountSwitchThreshold",
+    }
+    label_key = label_key_by_tier.get(tier, "sweetSpot")
+    threshold_lbl = (
+        sweet_lbl
+        if tier == "sweet_spot"
+        else cg.format_threshold_label(
+            cfg.get(label_key), resolved.get(label_key), cg.DEFAULT_CTX_CAP
+        )
+    )
     entry: Dict[str, Any] = {
         "style": style,
         "lang": lang,
-        "tier": "sweet_spot",
+        "tier": tier,
         "markdown": markdown,
         "progressBar": bar,
         "pct": _PREVIEW_PCT,
@@ -407,23 +535,44 @@ def _build_preview_entry(style: str, lang: str, cfg: Dict[str, Any], resolved: D
         "ctxCap": _PREVIEW_METRICS["ctxCap"],
         "cacheHitPct": _PREVIEW_METRICS["cacheHitPct"],
         "compactions": _PREVIEW_METRICS["compactionCount"],
-        "thresholdLabel": sweet_lbl,
+        "thresholdLabel": threshold_lbl,
         "hardCeilingLabel": hard_lbl,
     }
     if style == "card":
-        entry["alertType"] = "tip"
-        if lang == "zh":
-            entry["headline"] = "Compact Guard · 甜品区"
-            entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · 命中 88.5% · 已压 2 次"
-            entry["body"] = "建议节点完成后 /compact <下一步>（长停顿或换号前最省额度 · 0 Token 注入）"
-            entry["pillText"] = ""
+        if tier == "sweet_spot":
+            entry["alertType"] = "tip"
+            if lang == "zh":
+                entry["headline"] = "Compact Guard · 甜品区"
+                entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · 命中 88.5% · 已压 2 次"
+                entry["body"] = "建议节点完成后 /compact <下一步>（长停顿或换号前最省额度 · 0 Token 注入）"
+                entry["pillText"] = ""
+            else:
+                entry["headline"] = "Compact Guard · Sweet Spot"
+                entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · hit 88.5% · compactions 2"
+                entry["body"] = (
+                    "Run /compact <next-step> at your next milestone "
+                    "(saves most before pauses/switches · 0 tokens injected)"
+                )
+                entry["pillText"] = ""
         else:
-            entry["headline"] = "Compact Guard · Sweet Spot"
-            entry["metaLine"] = f"{bar}  {pct_i}%  (250.0k / 512k) · hit 88.5% · compactions 2"
-            entry["body"] = (
-                "Run /compact <next-step> at your next milestone "
-                "(saves most before pauses/switches · 0 tokens injected)"
-            )
+            alert_map = {
+                "hard_ceiling": "warning",
+                "cold_miss": "note",
+                "handoff": "important",
+                "account_switch": "warning",
+            }
+            entry["alertType"] = alert_map.get(tier, "tip")
+            lines = markdown.splitlines()
+            plain = [ln[2:] if ln.startswith("> ") else ln for ln in lines]
+            header = plain[1] if len(plain) > 1 else ""
+            body = plain[2] if len(plain) > 2 else ""
+            if " · " in header:
+                head_part, meta_part = header.split(" · ", 1)
+            else:
+                head_part, meta_part = header, ""
+            entry["headline"] = head_part.replace("**", "").strip()
+            entry["metaLine"] = " ".join(meta_part.split())
+            entry["body"] = body.strip()
             entry["pillText"] = ""
     elif style == "compact":
         entry["alertType"] = "compact"
@@ -453,18 +602,27 @@ def _build_preview_entry(style: str, lang: str, cfg: Dict[str, Any], resolved: D
 
 
 def build_notice_previews(cfg: Dict[str, Any]) -> Dict[str, Dict[str, Dict[str, Any]]]:
-    resolved = {
-        "sweetSpot": cg.parse_threshold(cfg.get("sweetSpot"), cg.DEFAULT_CTX_CAP),
-        "hardCeiling": cg.parse_threshold(cfg.get("hardCeiling"), cg.DEFAULT_CTX_CAP),
-        "resetBelow": cg.parse_threshold(cfg.get("resetBelow"), cg.DEFAULT_CTX_CAP),
-        "hardBrakeAt": cg.parse_threshold(cfg.get("hardBrakeAt"), cg.DEFAULT_CTX_CAP),
-        "coldMissMinTokens": cg.parse_threshold(cfg.get("coldMissMinTokens"), cg.DEFAULT_CTX_CAP),
-    }
+    resolved = _preview_resolved(cfg)
     previews: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for style in cg.VALID_NOTICE_STYLES:
         previews[style] = {
             lang: _build_preview_entry(style, lang, cfg, resolved) for lang in ("zh", "en")
         }
+    return previews
+
+
+def build_notice_previews_by_tier(
+    cfg: Dict[str, Any],
+) -> Dict[str, Dict[str, Dict[str, Dict[str, Any]]]]:
+    resolved = _preview_resolved(cfg)
+    previews: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {}
+    for tier in _PREVIEW_TIERS:
+        previews[tier] = {}
+        for style in cg.VALID_NOTICE_STYLES:
+            previews[tier][style] = {
+                lang: _build_preview_entry(style, lang, cfg, resolved, tier=tier)
+                for lang in ("zh", "en")
+            }
     return previews
 
 
@@ -482,6 +640,7 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
         plugin_root=None,
         workspace_dir=workspace_dir,
         user_cfg_file=ufile,
+        _preloaded=(cfg, sources),
     )
     defaults = dict(cg.DEFAULT_CONFIG)
     defaults["thresholdsByModel"] = {}
@@ -493,11 +652,14 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
         "userConfig": _read_user_config(ufile),
         "userConfigPath": str(ufile),
         "sources": sources_out,
-        "resolvedAt512k": cg._resolve_preview_map(cfg, cg.DEFAULT_CTX_CAP),
+        "resolvedAt512k": _build_resolved_structured(cfg, cg.DEFAULT_CTX_CAP),
+        "resolvedAt200k": _build_resolved_structured(cfg, 200_000),
         "validNoticeStyles": list(cg.VALID_NOTICE_STYLES),
+        "validAccountSwitchModes": list(cg.VALID_ACCOUNT_SWITCH_MODES),
         "modelOverrideKeys": list(cg._MODEL_OVERRIDE_KEYS),
         "doctor": doctor,
         "noticePreviews": build_notice_previews(cfg),
+        "noticePreviewsByTier": build_notice_previews_by_tier(cfg),
     }
 
 
@@ -508,13 +670,22 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
 def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
     eff = snapshot["effectiveConfig"]
     res = snapshot["resolvedAt512k"]
+
+    def _label(key: str) -> str:
+        entry = res.get(key)
+        if isinstance(entry, dict):
+            return str(entry.get("label", "off"))
+        return str(entry)
+
     toast_state = "on" if eff.get("desktopToast") else "off"
     return (
         f"{prefix}\n"
         f"Notice style: {eff.get('noticeStyle', 'card')} | Desktop toast: {toast_state} | "
         f"Language: {eff.get('language', 'auto')}\n"
-        f"Sweet spot: {res.get('sweetSpot')} | Hard ceiling: {res.get('hardCeiling')} | "
-        f"Reset below: {res.get('resetBelow')}\n"
+        f"Sweet spot: {_label('sweetSpot')} | Hard ceiling: {_label('hardCeiling')} | "
+        f"Reset below: {_label('resetBelow')}\n"
+        f"Account switch guard: {eff.get('accountSwitchGuard', 'guard')} | "
+        f"Threshold: {_label('accountSwitchThreshold')}\n"
         f"User config: {snapshot['userConfigPath']}"
     )
 
@@ -523,49 +694,32 @@ def _tool_open_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
     text = _snapshot_text(
         snapshot,
-        "Compact Guard Settings v1.4.0 opened. Use the Plugins sidebar or side panel + menu to configure it visually.",
+        "Compact Guard Settings v1.5.0 opened. Use the Plugins sidebar or side panel + menu to configure it visually.",
     )
     return text, snapshot
 
 
 def _tool_get_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
-    return _snapshot_text(snapshot, "Compact Guard settings loaded (v1.4.0)."), snapshot
+    return _snapshot_text(snapshot, "Compact Guard settings loaded (v1.5.0)."), snapshot
 
 
 def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-    updates_in = args.get("updates", {})
-    if updates_in is None:
-        updates_in = {}
-    if not isinstance(updates_in, dict):
-        raise ToolValidationError("'updates' must be an object of config keys.")
-    validated: Dict[str, Any] = {}
-    for key, value in updates_in.items():
-        if not isinstance(key, str) or key not in cg.DEFAULT_CONFIG:
-            raise ToolValidationError(
-                f"Unknown config key '{key}'. Valid keys: {', '.join(cg.DEFAULT_CONFIG.keys())}."
-            )
-        validated[key] = _validate_update_value(key, value)
+    validated = _validate_updates(args.get("updates", {}))
 
     if "thresholdsByModel" in args and args.get("thresholdsByModel") is not None:
         validated["thresholdsByModel"] = _validate_thresholds_by_model(args["thresholdsByModel"])
 
-    remove_keys = args.get("removeKeys", [])
-    if remove_keys is None:
-        remove_keys = []
-    if not isinstance(remove_keys, list):
-        raise ToolValidationError("'removeKeys' must be a list of config keys.")
-    cleaned_remove: List[str] = []
-    for key in remove_keys:
-        if not isinstance(key, str) or key not in cg.DEFAULT_CONFIG:
-            raise ToolValidationError(f"Unknown key in removeKeys: {key!r}")
-        cleaned_remove.append(key)
+    cleaned_remove = _validate_remove_keys(args.get("removeKeys", []))
 
     ufile = cg.user_config_path()
     existing = _read_user_config(ufile, strict=True)
     existing.update(validated)
     for key in cleaned_remove:
         existing.pop(key, None)
+    for legacy_key, canonical_key in cg._LEGACY_KEY_MAP.items():
+        if canonical_key in validated or canonical_key in cleaned_remove:
+            existing.pop(legacy_key, None)
     _atomic_write_json(ufile, existing)
 
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
@@ -604,16 +758,31 @@ def _tool_reset_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 
 
 def _tool_test_toast(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-    cfg = cg.load_config(plugin_root=None)
-    raw_lang = args.get("language") or cfg.get("language", "auto")
-    raw_lang = str(raw_lang).strip().lower()
-    if raw_lang in ("zh", "zh-cn", "cn"):
-        lang = "zh"
-    elif raw_lang in ("en", "en-us"):
-        lang = "en"
+    workspace_dir = _workspace_from_args(args)
+    cfg = cg.load_config(plugin_root=None, workspace_dir=workspace_dir)
+
+    if "language" in args and args.get("language") is not None:
+        raw_arg_lang = args.get("language")
+        if (
+            not isinstance(raw_arg_lang, str)
+            or raw_arg_lang.strip().lower() not in VALID_LANGUAGES
+        ):
+            raise ToolValidationError(
+                f"Invalid language {raw_arg_lang!r}. Must be one of: {', '.join(VALID_LANGUAGES)}."
+            )
+        raw_lang = raw_arg_lang.strip().lower()
     else:
+        raw_lang = str(cfg.get("language", "auto")).strip().lower()
+        if raw_lang not in VALID_LANGUAGES:
+            raw_lang = "auto"
+
+    if raw_lang == "auto":
         locale = str(args.get("locale") or "").strip().lower()
         lang = "zh" if locale.startswith("zh") else "en"
+    elif raw_lang == "zh":
+        lang = "zh"
+    else:
+        lang = "en"
 
     if lang == "zh":
         title = "Compact Guard · 测试通知"
@@ -639,6 +808,9 @@ def _tool_test_toast(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     return text, structured
 
 
+_handle_test_toast = _tool_test_toast
+
+
 _TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Tuple[str, Dict[str, Any]]]] = {
     "open_settings": _tool_open_settings,
     "get_settings": _tool_get_settings,
@@ -661,6 +833,14 @@ def _error(req_id: Any, code: int, message: str) -> Dict[str, Any]:
 
 
 def handle_request(msg: Any) -> Optional[Dict[str, Any]]:
+    req_id = msg.get("id") if isinstance(msg, dict) else None
+    try:
+        return _dispatch_request(msg)
+    except Exception as exc:
+        return _error(req_id, -32603, f"Internal error: {type(exc).__name__}: {exc}")
+
+
+def _dispatch_request(msg: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(msg, dict):
         return _error(None, -32600, "Invalid Request")
     if "id" not in msg or msg.get("id") is None:
