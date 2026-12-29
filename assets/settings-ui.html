@@ -3,283 +3,850 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Compact Guard Settings</title>
 <style>
 :root {
-  --cg-bg: #f6f8fa;
-  --cg-surface: #ffffff;
-  --cg-surface-2: #f1f4f8;
-  --cg-border: #e1e6ee;
-  --cg-text: #17212b;
-  --cg-muted: #5b6979;
-  --cg-accent: #059669;
-  --cg-accent-2: #0d9488;
-  --cg-accent-soft: rgba(5, 150, 105, 0.12);
-  --cg-danger: #dc2626;
-  --cg-warn: #a16207;
-  --cg-warn-bg: #fef9c3;
-  --cg-warn-border: #fde047;
-  --cg-radius: 14px;
-  --cg-radius-sm: 10px;
-  --cg-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --cg-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --cg-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+  color-scheme: light dark;
+  --fb-bg: #f7f8fa;
+  --fb-surface: #ffffff;
+  --fb-surface-2: #eff2f6;
+  --fb-text: #151c24;
+  --fb-muted: #5a6675;
+  --fb-subtle: #7c8796;
+  --fb-border: #dce2ea;
+  --fb-border-soft: #e8edf3;
+
+  --bg: var(--color-background-primary, var(--fb-bg));
+  --surface: var(--color-background-secondary, var(--fb-surface));
+  --surface-2: var(--color-background-tertiary, var(--fb-surface-2));
+  --text: var(--color-text-primary, var(--fb-text));
+  --muted: var(--color-text-secondary, var(--fb-muted));
+  --subtle: var(--color-text-tertiary, var(--fb-subtle));
+  --border: var(--color-border-primary, var(--fb-border));
+  --border-soft: var(--color-border-secondary, var(--fb-border-soft));
+
+  --brand: #059669;
+  --brand-2: #0d9488;
+  --brand-fg: #ffffff;
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, transparent);
+  --brand-border: color-mix(in srgb, var(--brand) 32%, transparent);
+
+  --ok: var(--color-text-success, #059669);
+  --ok-soft: color-mix(in srgb, var(--ok) 13%, transparent);
+  --warn: var(--color-text-warning, #b45309);
+  --warn-soft: color-mix(in srgb, var(--warn) 13%, transparent);
+  --danger: var(--color-text-danger, #dc2626);
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+  --info: var(--color-text-info, #2563eb);
+  --info-soft: color-mix(in srgb, var(--info) 12%, transparent);
+
+  --radius: 10px;
+  --radius-sm: 7px;
+  --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  accent-color: var(--brand);
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+html[data-theme="light"] {
+  color-scheme: light;
 }
 html[data-theme="dark"] {
-  --cg-bg: #0f141a;
-  --cg-surface: #161d26;
-  --cg-surface-2: #1c2531;
-  --cg-border: #2a3645;
-  --cg-text: #e8eef5;
-  --cg-muted: #97a6b8;
-  --cg-accent-soft: rgba(52, 211, 153, 0.14);
-  --cg-warn-bg: #2b250f;
-  --cg-warn-border: #6b5a16;
-  --cg-warn: #facc15;
-  --cg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px rgba(0, 0, 0, 0.25);
+  color-scheme: dark;
+  --fb-bg: #0f1318;
+  --fb-surface: #161b22;
+  --fb-surface-2: #1e252f;
+  --fb-text: #e7edf5;
+  --fb-muted: #98a6b8;
+  --fb-subtle: #6f7e91;
+  --fb-border: #2b3442;
+  --fb-border-soft: #212935;
+  --brand: #34d399;
+  --brand-2: #2dd4bf;
+  --brand-fg: #052e25;
+  --ok: var(--color-text-success, #34d399);
+  --warn: var(--color-text-warning, #fbbf24);
+  --danger: var(--color-text-danger, #f87171);
+  --info: var(--color-text-info, #60a5fa);
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) {
-    --cg-bg: #0f141a;
-    --cg-surface: #161d26;
-    --cg-surface-2: #1c2531;
-    --cg-border: #2a3645;
-    --cg-text: #e8eef5;
-    --cg-muted: #97a6b8;
-    --cg-accent-soft: rgba(52, 211, 153, 0.14);
-    --cg-warn-bg: #2b250f;
-    --cg-warn-border: #6b5a16;
-    --cg-warn: #facc15;
-    --cg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px rgba(0, 0, 0, 0.25);
+    --fb-bg: #0f1318;
+    --fb-surface: #161b22;
+    --fb-surface-2: #1e252f;
+    --fb-text: #e7edf5;
+    --fb-muted: #98a6b8;
+    --fb-subtle: #6f7e91;
+    --fb-border: #2b3442;
+    --fb-border-soft: #212935;
+    --brand: #34d399;
+    --brand-2: #2dd4bf;
+    --brand-fg: #052e25;
+    --ok: var(--color-text-success, #34d399);
+    --warn: var(--color-text-warning, #fbbf24);
+    --danger: var(--color-text-danger, #f87171);
+    --info: var(--color-text-info, #60a5fa);
   }
 }
+
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; min-height: 100%; }
 body {
-  background: var(--color-background-primary, var(--cg-bg));
-  color: var(--color-text-primary, var(--cg-text));
-  font-family: var(--font-sans, var(--cg-font));
-  font-size: 14px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13.5px;
   line-height: 1.5;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-code, .mono { font-family: var(--cg-mono); font-size: 0.92em; }
-.shell { max-width: 1080px; margin: 0 auto; padding: 18px 16px 96px; }
+code, .mono { font-family: var(--mono); font-size: 0.9em; }
+.num { font-variant-numeric: tabular-nums; }
+.hidden { display: none !important; }
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.app-shell {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 14px 88px;
+}
+
+/* Sticky top chrome: compact brand row + single-row underline tabs */
+.chrome {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  margin: 0 -14px 14px;
+  padding: 10px 14px 0;
+}
 .topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  flex-wrap: wrap; margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 9px;
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand .logo { flex: 0 0 auto; display: block; }
-.brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
-.badge {
-  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
-  background: var(--cg-accent-soft); color: var(--cg-accent);
-  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
-.topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.brand-logo { width: 26px; height: 26px; flex: 0 0 auto; display: block; }
+.brand-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+.ver-chip {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid var(--brand-border);
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .seg {
-  display: inline-flex; border: 1px solid var(--color-border-primary, var(--cg-border));
-  border-radius: 999px; overflow: hidden; background: var(--color-background-secondary, var(--cg-surface-2));
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
 }
 .seg button {
-  border: 0; background: transparent; padding: 5px 11px; font-size: 12px; font-weight: 600;
-  color: var(--color-text-secondary, var(--cg-muted));
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.seg button.active { background: var(--cg-accent); color: #fff; }
+.seg button.active {
+  background: var(--brand);
+  color: var(--brand-fg);
+}
+
+/* Accessible single-row tablist */
+.tablist {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  margin: 0 -2px;
+}
+.tablist::-webkit-scrollbar { display: none; }
+.tab-btn {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 11px 9px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  border-radius: 6px 6px 0 0;
+}
+.tab-btn:hover { color: var(--text); background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
+.tab-btn[aria-selected="true"] { color: var(--brand); font-weight: 650; }
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0 8px;
+  border-block-end: 2.5px solid var(--brand);
+  border-radius: 2px 2px 0 0;
+}
+.tab-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 0 5px;
+  min-width: 18px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.tab-btn[aria-selected="true"] .tab-count {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* Tab panels: zero padding/border on the hidden=until-found host */
+.tab-panels { display: grid; grid-template-columns: minmax(0, 1fr); }
+.tab-panel { grid-area: 1 / 1; min-width: 0; }
+.tab-panel-inner { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* Buttons */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  border: 1px solid var(--color-border-primary, var(--cg-border));
-  background: var(--color-background-secondary, var(--cg-surface));
-  padding: 7px 12px; border-radius: var(--cg-radius-sm); font-size: 13px; font-weight: 600;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.05s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
-.btn:hover { border-color: var(--color-ring-primary, var(--cg-accent)); }
-.btn:active { transform: translateY(1px); }
-.btn:disabled { opacity: 0.55; cursor: default; }
-.btn.primary {
-  background: linear-gradient(135deg, var(--cg-accent), var(--cg-accent-2));
-  border-color: transparent; color: #fff;
+.btn:hover:not(:disabled) { border-color: var(--brand); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-sm { padding: 4px 8px; font-size: 12px; }
+.btn-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-fg);
 }
-.btn.danger { color: var(--cg-danger); border-color: rgba(220, 38, 38, 0.35); }
-.btn.danger.armed { background: var(--cg-danger); color: #fff; border-color: transparent; }
-.btn.ghost { background: transparent; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.06); border-color: var(--brand); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: transparent; }
+.btn-danger-ghost { background: transparent; border-color: transparent; color: var(--danger); }
+.btn-danger-ghost:hover:not(:disabled) { background: var(--danger-soft); border-color: transparent; }
+.btn-danger-ghost.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+.btn:focus-visible, .tab-btn:focus-visible, .style-tile:focus-visible,
+.chip:focus-visible, input:focus-visible, select:focus-visible, .switch:focus-visible {
+  outline: 2px solid var(--color-ring-primary, var(--brand));
+  outline-offset: 2px;
+}
+
+/* Banners */
 .banner {
-  border-radius: var(--cg-radius-sm); padding: 10px 13px; margin-bottom: 12px;
-  font-size: 13px; border: 1px solid var(--cg-border); background: var(--cg-surface);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
-.banner.warn { background: var(--cg-warn-bg); border-color: var(--cg-warn-border); color: var(--cg-warn); }
-.banner.info { background: var(--cg-accent-soft); border-color: rgba(5, 150, 105, 0.25); color: var(--cg-accent); }
-.banner strong { display: block; margin-bottom: 2px; }
-.card {
-  background: var(--color-background-secondary, var(--cg-surface));
-  border: 1px solid var(--color-border-primary, var(--cg-border));
-  border-radius: var(--cg-radius); box-shadow: var(--cg-shadow);
-  padding: 16px; margin-bottom: 14px;
+.banner.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); }
+.banner.info { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
+.banner code { background: var(--surface); color: var(--text); padding: 1px 5px; border-radius: 4px; }
+
+/* Native flat grouped sections */
+.panel-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
 }
-.section-head { margin-bottom: 12px; }
-.section-title { font-size: 15px; font-weight: 700; margin: 0 0 3px; }
-.section-desc { font-size: 12.5px; color: var(--color-text-secondary, var(--cg-muted)); margin: 0; }
-.style-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.style-card {
-  text-align: left; border: 1.5px solid var(--color-border-primary, var(--cg-border));
-  background: var(--cg-surface); border-radius: 12px; padding: 12px;
-  display: flex; flex-direction: column; gap: 4px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+.group-head {
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.style-card:hover { border-color: var(--color-ring-primary, var(--cg-accent)); }
-.style-card.selected {
-  border-color: var(--cg-accent);
-  box-shadow: 0 0 0 3px var(--cg-accent-soft);
+.group-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: -0.005em; }
+.group-desc { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.group-body { padding: 12px 14px; }
+
+/* At-a-glance status strip */
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
-.style-card .style-name { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
-.style-card .style-desc { font-size: 12px; color: var(--color-text-secondary, var(--cg-muted)); }
-.style-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--cg-accent); flex: 0 0 auto; }
-.preview-box {
-  border: 1px dashed var(--color-border-primary, var(--cg-border));
-  border-radius: 12px; padding: 12px; background: var(--cg-bg); margin-bottom: 14px;
+.metric-cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  min-width: 0;
 }
-.preview-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-.preview-head .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-secondary, var(--cg-muted)); }
-.preview-hint { font-size: 11.5px; color: var(--color-text-secondary, var(--cg-muted)); }
+.metric-label { font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+.metric-val { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric-sub { font-size: 11px; color: var(--subtle); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Notice style visual tiles */
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.style-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.style-tile:hover { border-color: color-mix(in srgb, var(--brand) 60%, var(--border)); }
+.style-tile.selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.style-wire { width: 100%; height: 28px; display: block; color: var(--muted); }
+.style-tile.selected .style-wire { color: var(--brand); }
+.style-name { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.style-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
+
+/* Live notice preview stage */
+.preview-stage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 11px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.preview-bar strong { color: var(--text); font-weight: 600; }
+.preview-canvas { padding: 12px; }
 .callout {
-  border-left: 4px solid var(--cg-accent); background: var(--cg-surface);
-  border-radius: 8px; padding: 10px 12px; font-size: 13px;
+  border-left: 3.5px solid var(--brand);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 12.5px;
 }
-.callout .callout-title { font-weight: 700; margin-bottom: 3px; }
-.callout .callout-meta { color: var(--color-text-secondary, var(--cg-muted)); font-size: 12.5px; margin-bottom: 4px; }
-.callout.tip { border-left-color: #10b981; }
-.callout.warning { border-left-color: #f59e0b; }
-.callout.important { border-left-color: #8b5cf6; }
-.callout.note { border-left-color: #3b82f6; }
-.pill {
-  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  border-left: 4px solid #10b981; background: var(--cg-surface); border-radius: 999px;
-  padding: 7px 13px; font-size: 12.5px;
+.callout-head { font-weight: 650; margin-bottom: 3px; color: var(--text); }
+.callout-meta { font-size: 12px; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.callout-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  border-left: 3.5px solid var(--brand);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
 }
-.detail-line { background: var(--cg-surface); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
-.detail-line .headline { font-weight: 700; margin-bottom: 4px; }
-.detail-line ul { margin: 4px 0 0; padding-left: 18px; color: var(--color-text-secondary, var(--cg-muted)); }
-.off-box {
-  background: var(--cg-surface); border-radius: 8px; padding: 10px 12px; font-size: 12.5px;
-  color: var(--color-text-secondary, var(--cg-muted)); font-style: italic;
+.callout-detail {
+  background: var(--surface);
+  border-left: 3.5px solid var(--info);
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 12px;
 }
-.preview-labels { margin-top: 8px; font-size: 11.5px; color: var(--color-text-secondary, var(--cg-muted)); }
+.callout-detail ul { margin: 5px 0 0; padding-left: 17px; color: var(--muted); }
+.callout-off {
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.preview-foot {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 512K Window Scale Bar centerpiece */
+.ruler-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.ruler-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ruler-title { font-size: 12.5px; font-weight: 650; }
+.preset-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.chip:hover { border-color: var(--brand); color: var(--text); }
+.chip.active { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.ruler-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+}
+.ruler-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transition: left 0.16s ease, width 0.16s ease;
+}
+.ruler-seg.safe { background: color-mix(in srgb, var(--brand) 26%, transparent); }
+.ruler-seg.sweet { background: color-mix(in srgb, var(--brand) 58%, transparent); }
+.ruler-seg.hard { background: color-mix(in srgb, var(--warn) 65%, transparent); }
+.ruler-seg.brake { background: color-mix(in srgb, var(--danger) 68%, transparent); }
+.ruler-pins {
+  position: relative;
+  height: 18px;
+  margin-top: 2px;
+}
+.ruler-pin {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ruler-pin::before {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 5px;
+  background: currentColor;
+  margin: 0 auto 1px;
+}
+.ruler-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.dot.reset { background: var(--info); }
+.dot.sweet { background: var(--brand); }
+.dot.hard { background: var(--warn); }
+.dot.brake { background: var(--danger); }
+.order-warn {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+/* Rows & forms */
 .row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 9px 0; border-top: 1px solid var(--color-border-primary, var(--cg-border));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-soft);
 }
-.row:first-of-type { border-top: 0; }
-.row-left { min-width: 0; }
-.row-title { font-weight: 600; font-size: 13.5px; }
-.row-desc { font-size: 12px; color: var(--color-text-secondary, var(--cg-muted)); }
+.row:first-child { border-top: 0; padding-top: 2px; }
+.row:last-child { padding-bottom: 2px; }
+.row-text { min-width: 0; flex: 1 1 auto; }
+.row-title { font-size: 13px; font-weight: 600; }
+.row-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.row-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+
+.sub-block {
+  padding: 8px 0 4px 12px;
+  margin: 2px 0 6px;
+  border-left: 2px solid var(--border);
+  transition: opacity 0.15s ease;
+}
+.sub-block.dimmed { opacity: 0.55; }
+
 .field-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 12px;
 }
-.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.field-label { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.field-desc { font-size: 11.5px; color: var(--color-text-secondary, var(--cg-muted)); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.field-label { font-size: 12px; font-weight: 600; color: var(--text); }
+.field-hint { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.token-pill {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  white-space: nowrap;
+}
+.token-pill.off { background: var(--surface-2); color: var(--muted); }
+
 .input, .select {
-  width: 100%; padding: 7px 10px; border-radius: 9px;
-  border: 1px solid var(--color-border-primary, var(--cg-border));
-  background: var(--cg-surface); outline: none;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  transition: border-color 0.12s ease, background 0.12s ease;
 }
-.input:focus, .select:focus { border-color: var(--color-ring-primary, var(--cg-accent)); box-shadow: 0 0 0 3px var(--cg-accent-soft); }
-.input.mono { font-family: var(--cg-mono); }
-.resolved-badge {
-  font-size: 11.5px; font-weight: 600; color: var(--cg-accent);
-  background: var(--cg-accent-soft); border-radius: 999px; padding: 1px 7px; white-space: nowrap;
+.input:focus, .select:focus { border-color: var(--brand); outline: none; }
+.input.mono { font-family: var(--mono); font-size: 12.5px; }
+.input.invalid, .input[aria-invalid="true"], .input:user-invalid {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, var(--bg));
 }
-.switch { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
-.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-.switch-track {
-  width: 40px; height: 23px; border-radius: 999px; background: var(--cg-border);
-  transition: background 0.15s ease; position: relative; display: block;
+.field-error {
+  display: none;
+  font-size: 11.5px;
+  color: var(--danger);
+  line-height: 1.35;
 }
-.switch-track::after {
-  content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 18px; height: 18px;
-  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s ease;
+.field-error.show { display: block; }
+
+/* Accessible toggle switch */
+.switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 0;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
-.switch input:checked + .switch-track { background: var(--cg-accent); }
-.switch input:checked + .switch-track::after { transform: translateX(17px); }
-.switch input:focus-visible + .switch-track { box-shadow: 0 0 0 3px var(--cg-accent-soft); }
-.inline-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
-.feedback { font-size: 12px; color: var(--color-text-secondary, var(--cg-muted)); }
-.feedback.ok { color: var(--cg-accent); }
-.feedback.err { color: var(--cg-danger); }
-.model-list { display: flex; flex-direction: column; gap: 12px; }
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.switch[aria-checked="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+  background: #ffffff;
+  border-color: transparent;
+}
+
+/* Per-model rules */
+.model-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.model-list { display: flex; flex-direction: column; gap: 10px; }
 .model-card {
-  border: 1px solid var(--color-border-primary, var(--cg-border));
-  border-radius: 12px; padding: 12px; background: var(--cg-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 11px;
 }
-.model-head { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.model-head .field { flex: 1 1 180px; }
-.model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-.model-grid .field-label { font-size: 11.5px; }
-.model-grid .input { padding: 6px 8px; font-size: 12.5px; }
-.empty { font-size: 12.5px; color: var(--color-text-secondary, var(--cg-muted)); padding: 6px 0 2px; }
-.layer-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; }
-.layer {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 10px; border-radius: 9px; background: var(--cg-bg); font-size: 12.5px;
-  border: 1px solid var(--color-border-primary, var(--cg-border));
+.model-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
 }
-.layer .layer-path { color: var(--color-text-secondary, var(--cg-muted)); font-size: 11.5px; word-break: break-all; }
-.tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
-.tag.on { background: var(--cg-accent-soft); color: var(--cg-accent); }
-.tag.off { background: var(--cg-surface-2); color: var(--color-text-secondary, var(--cg-muted)); }
-.diag-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.diag-badge {
-  font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
-  background: var(--cg-surface-2); color: var(--color-text-secondary, var(--cg-muted));
+.model-head .field { flex: 1 1 180px; max-width: 280px; }
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
-.diag-badge.on { background: var(--cg-accent-soft); color: var(--cg-accent); }
-.table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid var(--color-border-primary, var(--cg-border)); }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { padding: 7px 9px; text-align: left; white-space: nowrap; }
-th { background: var(--cg-surface-2); color: var(--color-text-secondary, var(--cg-muted)); font-weight: 700; }
-tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border)); }
-.mini-bar { width: 74px; height: 6px; border-radius: 999px; background: var(--cg-border); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
-.mini-bar > span { display: block; height: 100%; background: var(--cg-accent); }
+.model-grid .field-label { font-size: 11px; color: var(--muted); }
+.model-grid .input { padding: 5px 7px; font-size: 12px; }
+
+/* Diagnostics */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.pill-ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
+.pill-warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.pill-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+.pill-muted { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
+
+.layer-list { display: flex; flex-direction: column; gap: 6px; }
+.layer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+}
+.layer-main { min-width: 0; }
+.layer-name { font-size: 12.5px; font-weight: 600; }
+.layer-path { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+
+.session-list { display: flex; flex-direction: column; gap: 8px; }
+.session-item {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+}
+.session-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.session-id { font-family: var(--mono); font-weight: 650; font-size: 12px; }
+.session-model { font-size: 11.5px; color: var(--muted); }
+.session-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+.session-fill { height: 100%; border-radius: 999px; background: var(--brand); }
+.session-fill.warn { background: var(--warn); }
+.session-fill.danger { background: var(--danger); }
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.inline-feedback { font-size: 12px; margin-left: 4px; }
+.inline-feedback.ok { color: var(--ok); }
+.inline-feedback.err { color: var(--danger); }
+.loading { padding: 48px 16px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* Fixed bottom action dock (pairs with hideFloatingComposer: true in aux_pane) */
 .footer {
-  position: sticky; bottom: 0; z-index: 20; margin-top: 8px;
-  background: color-mix(in srgb, var(--cg-surface) 86%, transparent);
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
-  border-top: 1px solid var(--color-border-primary, var(--cg-border));
-  padding: 10px 16px;
+  border-top: 1px solid var(--border);
 }
 .footer-inner {
-  max-width: 1080px; margin: 0 auto; display: flex; align-items: center;
-  justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.footer-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--color-text-secondary, var(--cg-muted)); min-height: 22px; }
-.dirty-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cg-warn); display: inline-block; }
-.footer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.footer-toast { font-size: 12.5px; font-weight: 600; }
-.footer-toast.success { color: var(--cg-accent); }
-.footer-toast.error { color: var(--cg-danger); }
-.footer-toast.info { color: var(--color-text-secondary, var(--cg-muted)); }
-.loading { padding: 40px 16px; text-align: center; color: var(--color-text-secondary, var(--cg-muted)); }
-@media (max-width: 520px) {
-  .shell { padding: 12px 10px 92px; }
-  .card { padding: 13px; }
-  .brand-title { font-size: 15px; }
+.footer-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
+.status-dot.dirty { background: var(--warn); }
+.status-dot.err { background: var(--danger); }
+.footer-msg { font-weight: 600; }
+.footer-msg.ok { color: var(--ok); }
+.footer-msg.err { color: var(--danger); }
+.footer-actions { display: flex; align-items: center; gap: 6px; }
+.kbd-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.75;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+}
+
+/* Container-aware responsive adaptations (340px aux_pane, 620px inline, 1000px global) */
+@container (max-width: 660px) {
+  .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 500px) {
+  .summary-strip { grid-template-columns: minmax(0, 1fr); }
+  .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .kbd-hint { display: none; }
+}
+@container (max-width: 420px) {
+  .row { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .row-right { width: 100%; justify-content: flex-end; }
+  .topbar { gap: 8px; }
+  .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .model-grid { grid-template-columns: minmax(0, 1fr); }
+  .brand-name { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 </style>
 </head>
 <body>
-<div id="app"><div class="loading">Loading Compact Guard settings...</div></div>
+<div id="app" class="app-shell"><div class="loading">Loading Compact Guard settings...</div></div>
+<div id="sr-announcer" class="visually-hidden" aria-live="polite"></div>
 <script>
 (function () {
   "use strict";
 
   var APP_VERSION = "1.4.0";
   var SAMPLE_PCT = 48.8;
-  var SAMPLE_TOKENS = 250000;
   var SAMPLE_CAP = 512000;
+  var SMALL_CAP = 200000;
+  var TABS = ["overview", "thresholds", "models", "diagnostics"];
+
   var DEFAULT_CFG = {
     sweetSpot: "48%",
     hardCeiling: "62%",
@@ -297,6 +864,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     coldMissMaxHitPct: 20,
     thresholdsByModel: {}
   };
+
   var SCALAR_KEYS = [
     "noticeStyle", "desktopToast", "language",
     "sweetSpot", "hardCeiling", "resetBelow", "maxCompactionsBeforeHandoff",
@@ -314,238 +882,288 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" }
   ];
 
+  var PRESETS = [
+    { id: "conservative", labelKey: "presetConservative", sweetSpot: "40%", hardCeiling: "55%", resetBelow: "20%" },
+    { id: "balanced", labelKey: "presetBalanced", sweetSpot: "48%", hardCeiling: "62%", resetBelow: "25%" },
+    { id: "relaxed", labelKey: "presetRelaxed", sweetSpot: "55%", hardCeiling: "70%", resetBelow: "30%" }
+  ];
+
   var I18N = {
     en: {
-      appTitle: "Compact Guard Settings",
+      appTitle: "Compact Guard",
       refresh: "Refresh",
-      resetDefaults: "Reset to Defaults",
-      confirmReset: "Click again to confirm",
+      resetDefaults: "Reset",
+      confirmReset: "Confirm reset",
       loading: "Loading Compact Guard settings...",
       loadFailed: "Failed to load settings: ",
-      standalone: "Standalone preview mode \u2014 open inside Antigravity to load and save real settings.",
-      envTitle: "Environment override active",
-      envBody: "These environment variables currently override saved settings: ",
-      sectionDisplay: "Display & Notifications",
-      sectionDisplayDesc: "Choose how Compact Guard alerts you in chat and on the desktop.",
-      styleCardTitle: "Callout Card + Progress Bar",
-      styleCardDesc: "2-line GitHub alert card with a 10-segment progress bar (default).",
-      styleCompactTitle: "1-Line Pill",
-      styleCompactDesc: "Single-line blockquote pill, ideal for CLI TUI.",
-      styleDetailedTitle: "Detailed Multi-Line",
-      styleDetailedDesc: "Classic multi-line explanation with full metrics.",
-      styleOffTitle: "Silent in Chat",
-      styleOffDesc: "No inline chat card; state and optional desktop toast still update.",
-      previewTitle: "Live Preview",
-      previewHint: "Sample session: 250.0k / 512k (49%), cache hit 88.5%, 2 compactions",
+      standalone: "Preview mode: open inside Antigravity to load and save your real configuration.",
+      envTitle: "Environment overrides active",
+      envBody: "Taking precedence over saved settings:",
+      tabOverview: "Overview",
+      tabThresholds: "Thresholds",
+      tabModels: "Per-Model",
+      tabDiagnostics: "Diagnostics",
+      sumWindow: "Active thresholds (512K)",
+      sumNotice: "Notice delivery",
+      sumHandoff: "Session aging",
+      sumHandoffOff: "Handoff alerts off",
+      sumHandoffVal: "Warn after {n} compactions",
+      sumToastOn: "+ Desktop toast",
+      sumToastOff: "In-chat only",
+      sectionStyle: "Notice style & live preview",
+      sectionStyleDesc: "Pick how reminders appear in chat. Changes never inject tokens or break KV cache.",
+      styleCardTitle: "Callout card",
+      styleCardDesc: "2-line alert with 10-segment bar",
+      styleCompactTitle: "1-line pill",
+      styleCompactDesc: "Minimal blockquote for CLI TUI",
+      styleDetailedTitle: "Detailed",
+      styleDetailedDesc: "Full multi-line metrics breakdown",
+      styleOffTitle: "Silent in chat",
+      styleOffDesc: "Track state & optional toast only",
+      previewTitle: "Live preview",
+      previewSample: "Sample: 250.0k / 512k (49%), cache hit 88.5%, 2 compactions",
       previewSweetSpot: "Sweet spot",
       previewHardCeiling: "Hard ceiling",
       previewOffHeadline: "Inline chat notices are off",
-      previewOffBody: "State still updates and optional desktop toasts still fire.",
-      previewTipHeadline: "Compact Guard \u00b7 Sweet Spot",
-      previewTipBody: "Run /compact <next-step> at your next milestone (saves most before pauses/switches \u00b7 0 tokens injected)",
-      previewCompactText: "Compact Guard \u00b7 consider /compact",
-      previewDetailedHeadline: "Compact Guard entered your /compact sweet spot",
-      previewDetailedBody: "Run /compact <next-step> at your next natural milestone \u2014 or before any 5\u201310+ min pause to avoid cold-cache penalties. (0 tokens injected into model context.)",
-      previewMetaHit: "hit 88.5%",
-      previewMetaCompactions: "compactions 2",
-      desktopToastLabel: "Desktop Toast Notifications",
-      desktopToastDesc: "Send a detached native OS notification when a threshold fires.",
-      testToast: "Send Test Toast",
+      previewOffBody: "State still tracks usage and desktop toasts still fire when enabled.",
+      previewTipHeadline: "Compact Guard · Sweet Spot",
+      previewTipBody: "Run /compact <next-step> at your next milestone (saves most before pauses · 0 tokens injected)",
+      previewCompactText: "consider /compact",
+      previewDetailedHeadline: "[Compact Guard] Entered your /compact sweet spot",
+      previewDetailedBody: "Run /compact <next-step> at your next milestone, or before a 5–10+ min pause to avoid cold-cache penalties. (0 tokens injected.)",
+      sectionNotif: "Notifications & language",
+      desktopToastLabel: "Desktop toast notifications",
+      desktopToastDesc: "Send a non-blocking OS notification when a threshold fires.",
+      testToast: "Test toast",
       testToastSending: "Sending...",
-      toastSent: "Test toast dispatched.",
-      toastUnsent: "Toast could not be sent on this system.",
-      languageLabel: "Alert Language",
-      languageDesc: "Controls the language of inline cards and toast notifications.",
-      langAuto: "Auto (match user input)",
-      langZh: "\u4e2d\u6587",
+      toastSent: "Test toast sent.",
+      toastUnsent: "Desktop toast is unavailable on this system.",
+      languageLabel: "Notice language",
+      languageDesc: "Controls language for inline cards and desktop toasts.",
+      langAuto: "Auto (match conversation)",
+      langZh: "中文",
       langEn: "English",
-      sectionThresholds: "Context Thresholds",
-      sectionThresholdsDesc: "Use percentages of the context window or exact tokens (e.g. 48%, 260K, 0.3M, off).",
-      sweetSpotLabel: "Sweet Spot",
-      sweetSpotDesc: "Early /compact heads-up threshold.",
-      hardCeilingLabel: "Hard Ceiling",
-      hardCeilingDesc: "Urgent /compact warning threshold.",
-      resetBelowLabel: "Reset Below",
-      resetBelowDesc: "Re-arm reminders once context drops below this after compaction.",
-      maxCompactionsLabel: "Max Compactions Before Handoff",
-      maxCompactionsDesc: "0 disables the session-aging handoff notice.",
-      hardBrakeLabel: "Hard Brake (opt-in)",
-      hardBrakeDesc: "Pause one send per cycle at the hard brake threshold to protect quota.",
-      hardBrakeAtLabel: "Hard Brake At",
-      coldMissEnabledLabel: "Cold Cache Miss Detection",
-      coldMissEnabledDesc: "Warn when high context is read with a low cache hit rate.",
-      coldMissMinTokensLabel: "Cold Miss Min Tokens",
-      coldMissMaxHitPctLabel: "Cold Miss Max Hit %",
-      skipSubagentsLabel: "Skip Subagents",
-      skipSubagentsDesc: "Ignore subagent conversations so only main threads get alerts.",
+      sectionRuler: "Context window thresholds",
+      sectionRulerDesc: "Accepts percentages (48%), token counts (260K, 0.3M), or off.",
+      rulerTitle: "512K window scale",
+      presetConservative: "Early 40/55%",
+      presetBalanced: "Balanced 48/62%",
+      presetRelaxed: "Relaxed 55/70%",
+      legendReset: "Reset",
+      legendSweet: "Sweet spot",
+      legendHard: "Ceiling",
+      legendBrake: "Brake",
+      orderWarnReset: "Reset below ({a}) is at or above Sweet spot ({b}); reminders may not re-arm after compaction.",
+      orderWarnCeiling: "Sweet spot ({a}) is at or above Hard ceiling ({b}); consider keeping Sweet spot lower.",
+      sweetSpotLabel: "Sweet spot",
+      sweetSpotDesc: "Early /compact nudge at optimal efficiency.",
+      hardCeilingLabel: "Hard ceiling",
+      hardCeilingDesc: "Urgent warning before quality degrades.",
+      resetBelowLabel: "Reset below",
+      resetBelowDesc: "Re-arms alerts once context drops here after /compact.",
+      maxCompactionsLabel: "Max compactions before handoff",
+      maxCompactionsDesc: "Suggests starting a fresh handoff session (0 disables).",
+      sectionGuards: "Cache & safety options",
+      hardBrakeLabel: "Hard brake (opt-in)",
+      hardBrakeDesc: "Pauses one send per cycle at the brake threshold to protect quota.",
+      hardBrakeAtLabel: "Hard brake threshold",
+      coldMissEnabledLabel: "Cold-cache miss alerts",
+      coldMissEnabledDesc: "Warns when high context is read with a low KV cache hit rate.",
+      coldMissMinTokensLabel: "Min context for cold-miss",
+      coldMissMaxHitPctLabel: "Max cache hit %",
+      skipSubagentsLabel: "Skip subagent threads",
+      skipSubagentsDesc: "Only notify on main user conversations.",
       dedupLabel: "Deduplicate with Auto-Compact",
-      dedupDesc: "Avoid duplicate handoff cards when the Auto-Compact sibling plugin already alerted.",
-      disabled: "disabled",
-      sectionModels: "Per-Model Overrides (thresholdsByModel)",
-      sectionModelsDesc: "Patterns match case-insensitive substrings of the active model name (longest match wins). Leave fields blank to inherit.",
-      modelPattern: "Model pattern",
-      addModel: "Add Model Rule",
+      dedupDesc: "Avoid duplicate handoff cards when sibling Auto-Compact already alerted.",
+      disabled: "off",
+      sectionModels: "Per-model threshold overrides",
+      sectionModelsDesc: "Case-insensitive substring match against active model name (longest match wins). Blank inherits global.",
+      addClaude: "+ Claude",
+      addGemini: "+ Gemini",
+      addModel: "+ Custom rule",
+      modelPattern: "Model substring",
       remove: "Remove",
-      noModels: "No model-specific rules yet.",
-      mSweetSpot: "Sweet Spot",
-      mHardCeiling: "Hard Ceiling",
-      mResetBelow: "Reset Below",
-      mHardBrakeAt: "Hard Brake At",
-      mColdMissMinTokens: "Cold Miss Min",
-      mColdMissMaxHitPct: "Cold Miss Max %",
-      mMaxCompactions: "Max Compactions",
-      sectionDiagnostics: "Live Diagnostics (--doctor)",
-      diagnosticsDesc: "Read-only inspection of config layers, sibling plugin detection, and recent sessions.",
-      siblingDetected: "Sibling Auto-Compact detected",
-      siblingNotDetected: "Sibling Auto-Compact not detected",
-      configLayers: "Active config layers",
-      layerBundled: "Bundled",
-      layerWorkspace: "Workspace",
+      noModels: "No model-specific overrides yet. Add a Claude or Gemini preset above, or create a custom rule.",
+      mSweetSpot: "Sweet spot",
+      mHardCeiling: "Hard ceiling",
+      mResetBelow: "Reset below",
+      mHardBrakeAt: "Hard brake",
+      mColdMissMinTokens: "Cold-miss min",
+      mColdMissMaxHitPct: "Cold-miss max %",
+      mMaxCompactions: "Max compactions",
+      sectionDiagStatus: "Environment & config layers",
+      sectionDiagSessions: "Recent conversations",
+      siblingDetected: "Auto-Compact detected",
+      siblingNotDetected: "Standalone (no Auto-Compact)",
+      layerBundled: "Bundled defaults",
+      layerWorkspace: "Workspace override",
       layerPluginData: "Plugin data",
       layerUser: "User persistent",
-      layerEnv: "Environment overrides",
-      stateLoaded: "loaded",
-      stateExists: "exists, not loaded",
-      stateMissing: "not present",
-      envNone: "none",
-      recentConversations: "Recent conversations",
-      noConversations: "No recent conversation state found.",
-      colConv: "Session",
-      colPct: "Context",
-      colTokens: "Tokens",
-      colCache: "Cache hit",
-      colComp: "Compactions",
-      colModel: "Model",
-      colTier: "Last tier",
-      saved: "Settings saved.",
-      saveFailed: "Could not save settings.",
-      resetDone: "User overrides reset to defaults.",
-      resetFailed: "Could not reset settings.",
-      noChanges: "No changes to save.",
-      unsaved: "Unsaved changes",
+      layerEnv: "Environment variables",
+      stateLoaded: "Loaded",
+      stateExists: "Exists",
+      stateMissing: "Not set",
+      envNone: "None",
+      noConversations: "No recent conversation telemetry recorded yet.",
+      cacheHit: "Cache",
+      compactions: "compactions",
+      lastTier: "Last",
+      saved: "Saved",
+      saveFailed: "Save failed",
+      resetDone: "Reset to defaults",
+      resetFailed: "Reset failed",
+      noChanges: "No changes to save",
+      unsavedOne: "1 unsaved change",
+      unsavedMany: "{n} unsaved changes",
+      invalidBanner: "Fix {n} invalid field(s) before saving",
       allSaved: "All changes saved",
       saving: "Saving...",
       discard: "Discard",
-      save: "Save Settings",
-      standaloneAction: "Open inside Antigravity to apply changes.",
-      invalidNumber: "Please enter a valid number for ",
-      invalidRange: "must be between 0 and 100."
+      save: "Save",
+      standaloneAction: "Open inside Antigravity to persist changes.",
+      errThreshold: "Enter a percentage (e.g. 48%), token count (e.g. 260K), or off.",
+      errInt: "Enter a whole number 0 or higher.",
+      errPct: "Enter a number between 0 and 100.",
+      errDupPattern: "Duplicate model pattern.",
+      errEmptyPattern: "Enter a model substring or remove this rule."
     },
     zh: {
-      appTitle: "Compact Guard 设置",
+      appTitle: "Compact Guard",
       refresh: "刷新",
       resetDefaults: "恢复默认",
-      confirmReset: "再次点击确认重置",
+      confirmReset: "再次点击确认",
       loading: "正在加载 Compact Guard 设置...",
       loadFailed: "加载设置失败：",
-      standalone: "独立预览模式 \u2014 在 Antigravity 中打开即可加载并保存真实配置。",
+      standalone: "本地预览模式：请在 Antigravity 中打开以加载并保存真实配置。",
       envTitle: "环境变量覆盖生效中",
-      envBody: "以下环境变量当前正在覆盖已保存配置：",
-      sectionDisplay: "显示与通知",
-      sectionDisplayDesc: "选择 Compact Guard 在聊天内与系统桌面的提醒方式。",
+      envBody: "以下环境变量优先于已保存配置：",
+      tabOverview: "概览与样式",
+      tabThresholds: "阈值与告警",
+      tabModels: "按模型覆盖",
+      tabDiagnostics: "实时诊断",
+      sumWindow: "生效阈值（512K）",
+      sumNotice: "提醒方式",
+      sumHandoff: "会话老化",
+      sumHandoffOff: "已关闭交接提醒",
+      sumHandoffVal: "压缩满 {n} 次后提醒交接",
+      sumToastOn: "+ 桌面通知",
+      sumToastOff: "仅聊天内",
+      sectionStyle: "提醒样式与实时预览",
+      sectionStyleDesc: "自定义聊天内卡片外观；始终 0 Token 注入、不破坏 KV 缓存。",
       styleCardTitle: "卡片 + 进度条",
-      styleCardDesc: "两行原生提示卡片，带 10 格进度条（默认）。",
-      styleCompactTitle: "极简单行胶囊",
-      styleCompactDesc: "单行引用胶囊，最适合 CLI TUI。",
-      styleDetailedTitle: "完整多行",
-      styleDetailedDesc: "经典多行详细说明与完整指标。",
+      styleCardDesc: "两行提示卡片与 10 格进度条",
+      styleCompactTitle: "单行胶囊",
+      styleCompactDesc: "极简单行引用，适合 CLI",
+      styleDetailedTitle: "详细多行",
+      styleDetailedDesc: "完整指标与操作说明",
       styleOffTitle: "聊天静默",
-      styleOffDesc: "不显示聊天内卡片，仍更新状态并可触发桌面 Toast。",
+      styleOffDesc: "仅记录状态或弹桌面通知",
       previewTitle: "实时预览",
-      previewHint: "示例会话：250.0k / 512k (49%)，缓存命中 88.5%，已压缩 2 次",
+      previewSample: "示例：250.0k / 512k (49%)，缓存命中 88.5%，已压 2 次",
       previewSweetSpot: "甜品区",
       previewHardCeiling: "硬上限",
       previewOffHeadline: "已关闭聊天内提醒",
-      previewOffBody: "仍会更新状态，并可照常触发系统桌面 Toast 通知。",
-      previewTipHeadline: "Compact Guard \u00b7 甜品区",
-      previewTipBody: "建议节点完成后 /compact <下一步>（长停顿或换号前最省额度 \u00b7 0 Token 注入）",
-      previewCompactText: "Compact Guard \u00b7 建议 /compact",
-      previewDetailedHeadline: "Compact Guard 已进入你设定的 /compact 甜品区",
-      previewDetailedBody: "建议在当前小节点完成后执行 /compact <下一步指令>；若即将离开超过 5\u201310 分钟（等待外部审核或换号），现在压缩最省额度。（零 Token 注入，不影响模型缓存）",
-      previewMetaHit: "命中 88.5%",
-      previewMetaCompactions: "已压 2 次",
+      previewOffBody: "状态追踪照常运行，开启桌面通知时仍会弹出系统提醒。",
+      previewTipHeadline: "Compact Guard · 甜品区",
+      previewTipBody: "建议节点完成后执行 /compact <下一步>（长停顿前最省额度 · 0 Token 注入）",
+      previewCompactText: "建议 /compact",
+      previewDetailedHeadline: "[Compact Guard] 已进入设定的 /compact 甜品区",
+      previewDetailedBody: "建议在当前节点完成后执行 /compact <下一步>；若将停顿 5–10 分钟以上，提前压缩可避免冷读惩罚。（零 Token 注入）",
+      sectionNotif: "桌面通知与语言",
       desktopToastLabel: "系统桌面 Toast 通知",
-      desktopToastDesc: "触及阈值时弹出原生系统通知。",
+      desktopToastDesc: "触及阈值时发送非阻塞原生系统通知。",
       testToast: "发送测试通知",
       testToastSending: "发送中...",
       toastSent: "测试通知已发送。",
-      toastUnsent: "当前系统无法发送通知。",
+      toastUnsent: "当前系统不支持或无法发送桌面通知。",
       languageLabel: "提醒语言",
-      languageDesc: "控制聊天内卡片与桌面通知的语言。",
-      langAuto: "自动（跟随输入语言）",
-      langZh: "\u4e2d\u6587",
+      languageDesc: "控制聊天卡片与桌面通知所使用的语言。",
+      langAuto: "自动（跟随对话语言）",
+      langZh: "中文",
       langEn: "English",
-      sectionThresholds: "上下文阈值",
-      sectionThresholdsDesc: "支持上下文百分比或精确 Token 数（例如 48%、260K、0.3M、off）。",
+      sectionRuler: "上下文窗口阈值",
+      sectionRulerDesc: "支持百分比（48%）、精确 Token（260K、0.3M）或填 off 关闭。",
+      rulerTitle: "512K 窗口标尺",
+      presetConservative: "偏早 40/55%",
+      presetBalanced: "均衡 48/62%",
+      presetRelaxed: "宽松 55/70%",
+      legendReset: "重置线",
+      legendSweet: "甜品区",
+      legendHard: "硬上限",
+      legendBrake: "硬刹车",
+      orderWarnReset: "重置线（{a}）不低于甜品区（{b}），压缩后提醒状态可能无法正常重置。",
+      orderWarnCeiling: "甜品区（{a}）不低于硬上限（{b}），建议将甜品区设得更低。",
       sweetSpotLabel: "甜品区阈值",
-      sweetSpotDesc: "提前 /compact 提醒线。",
+      sweetSpotDesc: "最佳性价比区间，温和提醒 /compact。",
       hardCeilingLabel: "硬上限阈值",
-      hardCeilingDesc: "紧急 /compact 警告线。",
+      hardCeilingDesc: "临近上下文退化区间的紧急提醒。",
       resetBelowLabel: "回落重置线",
-      resetBelowDesc: "压缩后上下文低于此值即重置提醒状态。",
+      resetBelowDesc: "压缩后低于该值即重新武装提醒。",
       maxCompactionsLabel: "交接前最大压缩次数",
-      maxCompactionsDesc: "0 表示关闭会话老化交接提醒。",
+      maxCompactionsDesc: "达到后提醒生成交接文档开新对话（0 为关闭）。",
+      sectionGuards: "冷缓存与运行选项",
       hardBrakeLabel: "硬刹车（可选）",
-      hardBrakeDesc: "到达硬刹车阈值时按周期拦截一次发送以保护额度。",
+      hardBrakeDesc: "到达硬刹车线时按周期拦截一次发送以保护额度。",
       hardBrakeAtLabel: "硬刹车阈值",
       coldMissEnabledLabel: "冷缓存未命中检测",
-      coldMissEnabledDesc: "高上下文且缓存命中率偏低时提醒。",
-      coldMissMinTokensLabel: "冷读最小上下文",
+      coldMissEnabledDesc: "高上下文且缓存命中率骤降时发出提醒。",
+      coldMissMinTokensLabel: "冷读检测最小上下文",
       coldMissMaxHitPctLabel: "冷读最大命中率 %",
       skipSubagentsLabel: "跳过子代理会话",
-      skipSubagentsDesc: "忽略子代理会话，仅对主对话提醒。",
+      skipSubagentsDesc: "忽略子代理线程，仅对主对话提醒。",
       dedupLabel: "与 Auto-Compact 去重",
-      dedupDesc: "当姊妹插件 Auto-Compact 已发出交接提醒时避免重复卡片。",
+      dedupDesc: "当姊妹插件 Auto-Compact 已发交接提醒时避免重复。",
       disabled: "已关闭",
-      sectionModels: "按模型覆盖（thresholdsByModel）",
-      sectionModelsDesc: "按当前模型名不区分大小写的最长子串匹配，留空表示继承全局值。",
+      sectionModels: "按模型覆盖阈值",
+      sectionModelsDesc: "按当前模型名不区分大小写最长子串匹配，留空表示继承全局配置。",
+      addClaude: "+ Claude 预设",
+      addGemini: "+ Gemini 预设",
+      addModel: "+ 自定义规则",
       modelPattern: "模型匹配串",
-      addModel: "添加模型规则",
       remove: "移除",
-      noModels: "尚未添加模型专属规则。",
+      noModels: "暂无模型专属覆盖规则。点击上方预设可快速添加 Claude / Gemini 规则。",
       mSweetSpot: "甜品区",
       mHardCeiling: "硬上限",
       mResetBelow: "重置线",
       mHardBrakeAt: "硬刹车",
-      mColdMissMinTokens: "冷读最小上下文",
-      mColdMissMaxHitPct: "冷读最大命中 %",
-      mMaxCompactions: "最大压缩次数",
-      sectionDiagnostics: "实时诊断（--doctor）",
-      diagnosticsDesc: "只读检查配置层级、姊妹插件检测与近期会话状态。",
-      siblingDetected: "检测到姊妹插件 Auto-Compact",
-      siblingNotDetected: "未检测到姊妹插件 Auto-Compact",
-      configLayers: "当前配置层级",
-      layerBundled: "插件内置",
-      layerWorkspace: "项目工作区",
+      mColdMissMinTokens: "冷读最小",
+      mColdMissMaxHitPct: "冷读命中 %",
+      mMaxCompactions: "最大压缩",
+      sectionDiagStatus: "运行状态与配置层级",
+      sectionDiagSessions: "近期会话遥测",
+      siblingDetected: "已检测到 Auto-Compact",
+      siblingNotDetected: "独立运行（未检测到 Auto-Compact）",
+      layerBundled: "插件内置默认",
+      layerWorkspace: "工作区覆盖",
       layerPluginData: "插件数据目录",
       layerUser: "个人持久配置",
       layerEnv: "环境变量覆盖",
-      stateLoaded: "已加载",
-      stateExists: "存在但未加载",
-      stateMissing: "不存在",
+      stateLoaded: "已生效",
+      stateExists: "存在",
+      stateMissing: "未配置",
       envNone: "无",
-      recentConversations: "近期会话",
-      noConversations: "暂无近期会话状态。",
-      colConv: "会话",
-      colPct: "上下文",
-      colTokens: "Token",
-      colCache: "缓存命中",
-      colComp: "压缩次数",
-      colModel: "模型",
-      colTier: "最近档位",
-      saved: "设置已保存。",
-      saveFailed: "保存设置失败。",
-      resetDone: "已恢复默认配置。",
-      resetFailed: "重置设置失败。",
-      noChanges: "没有需要保存的更改。",
-      unsaved: "有未保存更改",
+      noConversations: "暂未记录近期会话状态。",
+      cacheHit: "缓存",
+      compactions: "次压缩",
+      lastTier: "最近档位",
+      saved: "设置已保存",
+      saveFailed: "保存失败",
+      resetDone: "已恢复默认配置",
+      resetFailed: "重置失败",
+      noChanges: "没有需要保存的更改",
+      unsavedOne: "1 项未保存更改",
+      unsavedMany: "{n} 项未保存更改",
+      invalidBanner: "请先修正 {n} 处无效输入",
       allSaved: "所有更改已保存",
       saving: "保存中...",
       discard: "放弃更改",
       save: "保存设置",
-      standaloneAction: "请在 Antigravity 中打开以应用更改。",
-      invalidNumber: "请输入有效数字：",
-      invalidRange: "必须在 0 到 100 之间。"
+      standaloneAction: "请在 Antigravity 中打开以持久化保存。",
+      errThreshold: "请输入百分比（如 48%）、Token 数（如 260K）或 off。",
+      errInt: "请输入大于等于 0 的整数。",
+      errPct: "请输入 0 到 100 之间的数字。",
+      errDupPattern: "存在重复的模型匹配串。",
+      errEmptyPattern: "请输入模型匹配串，或移除此规则。"
     }
   };
 
@@ -553,6 +1171,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     snapshot: null,
     draft: null,
     baseline: null,
+    activeTab: "overview",
     uiLang: "en",
     uiLangUserSet: false,
     hostLocale: "",
@@ -569,12 +1188,20 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     saving: false,
     toastTestPending: false,
     toastTestFeedback: "",
-    toastTestKind: "info"
+    toastTestKind: "info",
+    touched: {},
+    submitAttempted: false
   };
 
-  function t(key) {
+  function t(key, vars) {
     var lang = state.uiLang === "zh" ? "zh" : "en";
-    return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    var str = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    if (vars) {
+      Object.keys(vars).forEach(function (k) {
+        str = str.replace("{" + k + "}", String(vars[k]));
+      });
+    }
+    return str;
   }
 
   function esc(value) {
@@ -586,13 +1213,18 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       .replace(/'/g, "&#39;");
   }
 
-  function clone(obj) {
-    return JSON.parse(JSON.stringify(obj));
+  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+  function announce(text) {
+    var el = document.getElementById("sr-announcer");
+    if (!el) return;
+    el.textContent = "";
+    setTimeout(function () { el.textContent = text; }, 30);
   }
 
   function logoMarkup() {
     return (
-      '<svg class="logo" viewBox="0 0 128 128" width="28" height="28" aria-hidden="true">' +
+      '<svg class="brand-logo" viewBox="0 0 128 128" width="26" height="26" aria-hidden="true">' +
       '<defs>' +
       '<linearGradient id="cgUiLeft" x1="22" y1="20" x2="58" y2="112" gradientUnits="userSpaceOnUse">' +
       '<stop offset="0%" stop-color="#059669"/><stop offset="100%" stop-color="#0D9488"/></linearGradient>' +
@@ -611,48 +1243,64 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     );
   }
 
+  function styleWireSvg(id) {
+    if (id === "card") {
+      return '<svg class="style-wire" viewBox="0 0 120 28" aria-hidden="true">' +
+        '<rect x="1" y="2" width="3.5" height="24" rx="1.75" fill="currentColor"/>' +
+        '<rect x="10" y="4" width="54" height="5" rx="2.5" fill="currentColor" opacity="0.85"/>' +
+        '<rect x="10" y="13" width="38" height="4" rx="2" fill="currentColor" opacity="0.45"/>' +
+        '<rect x="52" y="13" width="26" height="4" rx="2" fill="currentColor" opacity="0.2"/>' +
+        '<rect x="10" y="21" width="92" height="3.5" rx="1.75" fill="currentColor" opacity="0.3"/></svg>';
+    }
+    if (id === "compact") {
+      return '<svg class="style-wire" viewBox="0 0 120 28" aria-hidden="true">' +
+        '<rect x="1" y="7" width="110" height="14" rx="7" fill="currentColor" opacity="0.14"/>' +
+        '<circle cx="11" cy="14" r="3.5" fill="currentColor"/>' +
+        '<rect x="19" y="12" width="36" height="4" rx="2" fill="currentColor" opacity="0.8"/>' +
+        '<rect x="60" y="12" width="40" height="4" rx="2" fill="currentColor" opacity="0.35"/></svg>';
+    }
+    if (id === "detailed") {
+      return '<svg class="style-wire" viewBox="0 0 120 28" aria-hidden="true">' +
+        '<rect x="1" y="3" width="76" height="4.5" rx="2" fill="currentColor" opacity="0.85"/>' +
+        '<circle cx="5" cy="14" r="2" fill="currentColor" opacity="0.55"/>' +
+        '<rect x="11" y="12.2" width="88" height="3.5" rx="1.75" fill="currentColor" opacity="0.38"/>' +
+        '<circle cx="5" cy="22" r="2" fill="currentColor" opacity="0.55"/>' +
+        '<rect x="11" y="20.2" width="70" height="3.5" rx="1.75" fill="currentColor" opacity="0.38"/></svg>';
+    }
+    return '<svg class="style-wire" viewBox="0 0 120 28" aria-hidden="true">' +
+      '<rect x="1" y="12" width="104" height="4" rx="2" fill="currentColor" opacity="0.22"/>' +
+      '<line x1="8" y1="24" x2="34" y2="4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.7"/></svg>';
+  }
+
   // ------------------------------------------------------------------
   // SEP-1865 postMessage host bridge
   // ------------------------------------------------------------------
 
   function isStandalone() {
-    try {
-      return !window.parent || window.parent === window;
-    } catch (err) {
-      return true;
-    }
+    try { return !window.parent || window.parent === window; } catch (err) { return true; }
   }
-
   function postToHost(payload) {
     if (state.standalone) return;
-    try {
-      window.parent.postMessage(payload, "*");
-    } catch (err) { /* host unavailable */ }
+    try { window.parent.postMessage(payload, "*"); } catch (err) {}
   }
-
   function sendNotification(method, params) {
     postToHost({ jsonrpc: "2.0", method: method, params: params || {} });
   }
-
   function sendRequest(method, params, timeoutMs) {
     return new Promise(function (resolve, reject) {
-      if (state.standalone) {
-        reject(new Error("standalone"));
-        return;
-      }
+      if (state.standalone) { reject(new Error("standalone")); return; }
       var id = "cg-" + (state.nextId++);
       var timer = setTimeout(function () {
         state.pending.delete(id);
         reject(new Error("Timed out waiting for " + method));
       }, timeoutMs || 20000);
       state.pending.set(id, {
-        resolve: function (value) { clearTimeout(timer); resolve(value); },
-        reject: function (err) { clearTimeout(timer); reject(err); }
+        resolve: function (v) { clearTimeout(timer); resolve(v); },
+        reject: function (e) { clearTimeout(timer); reject(e); }
       });
       postToHost({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
     });
   }
-
   function callServerTool(name, args) {
     return sendRequest("tools/call", { name: name, arguments: args || {} }).then(function (res) {
       if (!res) throw new Error("Empty response from " + name);
@@ -667,7 +1315,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
 
   function applyHostContext(hostContext) {
     if (!hostContext || typeof hostContext !== "object") return;
-    if (typeof hostContext.theme === "string" && hostContext.theme) {
+    if (hostContext.theme === "dark" || hostContext.theme === "light") {
       document.documentElement.setAttribute("data-theme", hostContext.theme);
     }
     var styles = hostContext.styles || {};
@@ -697,8 +1345,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     var sc = params.structuredContent ||
       (params.result && params.result.structuredContent) ||
       (params.content && params.content.structuredContent);
-    if (!sc || typeof sc !== "object") return;
-    if (sc.effectiveConfig) {
+    if (sc && typeof sc === "object" && sc.effectiveConfig) {
       state.gotToolResult = true;
       applySnapshot(sc);
     }
@@ -707,6 +1354,9 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   window.addEventListener("message", function (event) {
     if (window.parent && window.parent !== window && event.source !== window.parent) return;
     var msg = event.data;
+    if (typeof msg === "string") {
+      try { msg = JSON.parse(msg); } catch (e) { return; }
+    }
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
     if (msg.id !== undefined && msg.id !== null && !msg.method && (("result" in msg) || ("error" in msg))) {
       var pending = state.pending.get(msg.id);
@@ -718,25 +1368,18 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       return;
     }
     if (msg.method === "ping") {
-      if (msg.id !== undefined && msg.id !== null) {
-        postToHost({ jsonrpc: "2.0", id: msg.id, result: {} });
-      }
+      if (msg.id !== undefined && msg.id !== null) postToHost({ jsonrpc: "2.0", id: msg.id, result: {} });
       return;
     }
     if (msg.method === "ui/notifications/host-context-changed") {
-      var hostParams = msg.params || {};
-      applyHostContext(hostParams.hostContext ? hostParams.hostContext : hostParams);
+      var hp = msg.params || {};
+      applyHostContext(hp.hostContext ? hp.hostContext : hp);
       return;
     }
     if (msg.method === "ui/notifications/tool-result") {
       handleToolResultPayload(msg.params || {});
-      return;
     }
   });
-
-  // ------------------------------------------------------------------
-  // Height reporting
-  // ------------------------------------------------------------------
 
   var sizeTimer = null;
   function reportSize() {
@@ -745,10 +1388,10 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     sizeTimer = setTimeout(function () {
       sizeTimer = null;
       var doc = document.documentElement;
-      var height = Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0);
-      var width = Math.max(doc.scrollWidth, document.body ? document.body.scrollWidth : 0);
+      var height = Math.ceil(Math.max(doc.scrollHeight || 0, document.body ? document.body.scrollHeight : 0));
+      var width = Math.ceil(doc.clientWidth || window.innerWidth || 420);
       sendNotification("ui/notifications/size-changed", { width: width, height: height });
-    }, 80);
+    }, 60);
   }
   if (typeof ResizeObserver === "function") {
     var ro = new ResizeObserver(function () { reportSize(); });
@@ -758,54 +1401,70 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   window.addEventListener("resize", reportSize);
 
   // ------------------------------------------------------------------
-  // Threshold + draft helpers
+  // Threshold math & validation
   // ------------------------------------------------------------------
 
-  function parseThresholdLocal(raw, cap) {
-    if (raw === null || raw === undefined || raw === false) return null;
-    if (typeof raw === "number") {
-      if (!(raw > 0)) return null;
-      if (raw <= 100) return Math.max(1, Math.round(cap * (raw / 100)));
-      return Math.round(raw);
-    }
+  function isOffToken(raw) {
+    if (raw === null || raw === undefined || raw === false) return true;
+    var low = String(raw).trim().toLowerCase();
+    return low === "off" || low === "none" || low === "null" || low === "false";
+  }
+
+  function validateThreshold(raw) {
+    if (isOffToken(raw)) return null;
     var text = String(raw).trim();
-    if (!text) return null;
-    var low = text.toLowerCase();
-    if (low === "off" || low === "none" || low === "null" || low === "false" || low === "0") return null;
-    var m = text.match(/^\s*([0-9]+(?:\.[0-9]+)?)\s*(%|k|m)?\s*$/i);
+    if (!text) return t("errThreshold");
+    var m = text.match(/^([0-9]+(?:\.[0-9]+)?)\s*(%|k|m)?$/i);
+    if (!m) return t("errThreshold");
+    var num = parseFloat(m[1]);
+    var unit = (m[2] || "").toLowerCase();
+    if (!isFinite(num) || num <= 0) return t("errThreshold");
+    if (unit === "%" && num > 100) return t("errThreshold");
+    return null;
+  }
+
+  function parseThresholdLocal(raw, cap) {
+    if (isOffToken(raw)) return null;
+    var text = String(raw).trim();
+    var m = text.match(/^([0-9]+(?:\.[0-9]+)?)\s*(%|k|m)?$/i);
     if (!m) return null;
     var num = parseFloat(m[1]);
     var unit = (m[2] || "").toLowerCase();
-    if (!(num > 0)) return null;
-    if (unit === "%") return Math.max(1, Math.round(cap * (Math.min(num, 100) / 100)));
+    if (!isFinite(num) || num <= 0) return null;
+    if (unit === "%") return num > 100 ? null : Math.max(1, Math.round(cap * (num / 100)));
     if (unit === "k") return Math.round(num * 1000);
     if (unit === "m") return Math.round(num * 1000000);
     if (num <= 100) return Math.max(1, Math.round(cap * (num / 100)));
     return Math.round(num);
   }
 
-  function thresholdLabel(raw) {
-    var tokens = parseThresholdLocal(raw, SAMPLE_CAP);
-    if (tokens === null) return "off";
-    var pct = Math.round((tokens / SAMPLE_CAP) * 100);
-    var tokK = (tokens / 1000).toFixed(0) + "k";
-    if (typeof raw === "string" && /[km]\s*$/i.test(raw.trim())) return tokK + " (" + pct + "%)";
+  function pctOf(raw, cap) {
+    var tok = parseThresholdLocal(raw, cap);
+    if (tok === null) return null;
+    return Math.max(0, Math.min(100, (tok / cap) * 100));
+  }
+
+  function thresholdLabel(raw, cap) {
+    cap = cap || SAMPLE_CAP;
+    var tokens = parseThresholdLocal(raw, cap);
+    if (tokens === null) return t("disabled");
+    var pct = Math.round((tokens / cap) * 100);
+    var tokK = Math.round(tokens / 1000) + "k";
     return pct + "% (~" + tokK + ")";
   }
 
   function tokenBadge(raw) {
-    var tokens = parseThresholdLocal(raw, SAMPLE_CAP);
-    if (tokens === null) return t("disabled");
-    return "\u2248 " + Math.round(tokens / 1000) + "K / 512K";
+    if (validateThreshold(raw)) return "!";
+    var t512 = parseThresholdLocal(raw, SAMPLE_CAP);
+    if (t512 === null) return t("disabled");
+    var t200 = parseThresholdLocal(raw, SMALL_CAP);
+    return Math.round(t512 / 1000) + "K / 512K · " + Math.round(t200 / 1000) + "K / 200K";
   }
 
   function progressBar(pct) {
-    var width = 10;
-    var val = Number(pct);
-    if (!isFinite(val)) val = 0;
-    var clamped = Math.max(0, Math.min(100, val));
-    var filled = Math.max(0, Math.min(width, Math.round((clamped / 100) * width)));
-    return "\u25b0".repeat(filled) + "\u25b1".repeat(width - filled);
+    var val = Math.max(0, Math.min(100, Number(pct) || 0));
+    var filled = Math.max(0, Math.min(10, Math.round((val / 100) * 10)));
+    return "\u25b0".repeat(filled) + "\u25b1".repeat(10 - filled);
   }
 
   function stringifyThreshold(value) {
@@ -841,26 +1500,56 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       deduplicateWithAutoCompact: !!c.deduplicateWithAutoCompact,
       modelRows: rowsFromMap(c.thresholdsByModel)
     };
-    THRESHOLD_FIELDS.forEach(function (key) {
-      draft[key] = stringifyThreshold(c[key]);
-    });
+    THRESHOLD_FIELDS.forEach(function (key) { draft[key] = stringifyThreshold(c[key]); });
     return draft;
   }
 
-  function coerceScalarForSave(key, value) {
-    if (key === "maxCompactionsBeforeHandoff") {
-      var num = Number(value);
-      if (value === "" || !isFinite(num) || Math.floor(num) !== num || num < 0) {
-        throw new Error(t("invalidNumber") + key);
+  function collectErrors() {
+    var errs = {};
+    if (!state.draft) return errs;
+    THRESHOLD_FIELDS.forEach(function (key) {
+      var msg = validateThreshold(state.draft[key]);
+      if (msg) errs[key] = msg;
+    });
+    var mc = Number(state.draft.maxCompactionsBeforeHandoff);
+    if (String(state.draft.maxCompactionsBeforeHandoff).trim() === "" || !isFinite(mc) || Math.floor(mc) !== mc || mc < 0) {
+      errs.maxCompactionsBeforeHandoff = t("errInt");
+    }
+    var cm = Number(state.draft.coldMissMaxHitPct);
+    if (String(state.draft.coldMissMaxHitPct).trim() === "" || !isFinite(cm) || cm < 0 || cm > 100) {
+      errs.coldMissMaxHitPct = t("errPct");
+    }
+    var seen = {};
+    (state.draft.modelRows || []).forEach(function (row, idx) {
+      var pat = String(row.pattern || "").trim();
+      var hasVal = MODEL_FIELDS.some(function (d) { return String(row[d.key] || "").trim() !== ""; });
+      if (!pat && hasVal) {
+        errs["m-" + idx + "-pattern"] = t("errEmptyPattern");
+      } else if (pat) {
+        var low = pat.toLowerCase();
+        if (seen[low]) errs["m-" + idx + "-pattern"] = t("errDupPattern");
+        seen[low] = true;
       }
-      return num;
-    }
-    if (key === "coldMissMaxHitPct") {
-      var pct = Number(value);
-      if (value === "" || !isFinite(pct)) throw new Error(t("invalidNumber") + key);
-      if (pct < 0 || pct > 100) throw new Error("coldMissMaxHitPct " + t("invalidRange"));
-      return pct;
-    }
+      MODEL_FIELDS.forEach(function (def) {
+        var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
+        if (!raw) return;
+        if (def.type === "number") {
+          var n = Number(raw);
+          if (!isFinite(n) || n < 0) errs["m-" + idx + "-" + def.key] = t("errInt");
+          else if (def.key === "coldMissMaxHitPct" && n > 100) errs["m-" + idx + "-" + def.key] = t("errPct");
+          else if (def.key === "maxCompactionsBeforeHandoff" && Math.floor(n) !== n) errs["m-" + idx + "-" + def.key] = t("errInt");
+        } else {
+          var tm = validateThreshold(raw);
+          if (tm) errs["m-" + idx + "-" + def.key] = tm;
+        }
+      });
+    });
+    return errs;
+  }
+
+  function coerceScalarForSave(key, value) {
+    if (key === "maxCompactionsBeforeHandoff") return parseInt(String(value), 10);
+    if (key === "coldMissMaxHitPct") return Number(value);
     return value;
   }
 
@@ -872,20 +1561,8 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       var ov = {};
       MODEL_FIELDS.forEach(function (def) {
         var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
-        if (raw === "") return;
-        if (def.type === "number") {
-          var num = Number(raw);
-          if (!isFinite(num)) throw new Error(t("invalidNumber") + pattern + "." + def.key);
-          if (def.key === "coldMissMaxHitPct" && (num < 0 || num > 100)) {
-            throw new Error(pattern + ".coldMissMaxHitPct " + t("invalidRange"));
-          }
-          if (def.key === "maxCompactionsBeforeHandoff" && (num < 0 || Math.floor(num) !== num)) {
-            throw new Error(t("invalidNumber") + pattern + "." + def.key);
-          }
-          ov[def.key] = num;
-        } else {
-          ov[def.key] = raw;
-        }
+        if (!raw) return;
+        ov[def.key] = def.type === "number" ? Number(raw) : raw;
       });
       if (Object.keys(ov).length > 0) out[pattern] = ov;
     });
@@ -893,34 +1570,23 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   }
 
   function mapsEqual(a, b) {
-    var ak = Object.keys(a).sort();
-    var bk = Object.keys(b).sort();
-    if (ak.length !== bk.length) return false;
-    for (var i = 0; i < ak.length; i++) {
-      if (ak[i] !== bk[i]) return false;
-      var ao = a[ak[i]];
-      var bo = b[bk[i]];
-      var aok = Object.keys(ao).sort();
-      var bok = Object.keys(bo).sort();
-      if (aok.length !== bok.length) return false;
-      for (var j = 0; j < aok.length; j++) {
-        if (aok[j] !== bok[j] || ao[aok[j]] !== bo[bok[j]]) return false;
-      }
-    }
-    return true;
+    return JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
+  }
+  function sortKeys(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+    var res = {};
+    Object.keys(obj).sort().forEach(function (k) { res[k] = sortKeys(obj[k]); });
+    return res;
   }
 
-  function isDirty() {
-    if (!state.draft || !state.baseline) return false;
-    for (var i = 0; i < SCALAR_KEYS.length; i++) {
-      var k = SCALAR_KEYS[i];
-      if (String(state.draft[k]) !== String(state.baseline[k])) return true;
-    }
-    try {
-      return !mapsEqual(rowsToMap(state.draft.modelRows), rowsToMap(state.baseline.modelRows));
-    } catch (err) {
-      return true;
-    }
+  function countDirtyChanges() {
+    if (!state.draft || !state.baseline) return 0;
+    var count = 0;
+    SCALAR_KEYS.forEach(function (k) {
+      if (String(state.draft[k]) !== String(state.baseline[k])) count += 1;
+    });
+    if (!mapsEqual(rowsToMap(state.draft.modelRows), rowsToMap(state.baseline.modelRows))) count += 1;
+    return count;
   }
 
   function previewLang() {
@@ -939,12 +1605,19 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       effectiveConfig: clone(DEFAULT_CFG),
       defaults: clone(DEFAULT_CFG),
       userConfig: {},
-      userConfigPath: "",
-      sources: { bundled: { loaded: true, exists: true, path: "config.json" }, workspace: { loaded: false, exists: false, path: "" }, pluginData: { loaded: false, exists: false, path: "" }, user: { loaded: false, exists: false, path: "" }, env: [], envOverrides: [] },
+      userConfigPath: "~/.gemini/config/compact-guard.json",
+      sources: {
+        bundled: { loaded: true, exists: true, path: "config.json" },
+        workspace: { loaded: false, exists: false, path: "" },
+        pluginData: { loaded: false, exists: false, path: "" },
+        user: { loaded: false, exists: false, path: "~/.gemini/config/compact-guard.json" },
+        env: [],
+        envOverrides: []
+      },
       resolvedAt512k: {},
       validNoticeStyles: ["card", "compact", "detailed", "off"],
-      modelOverrideKeys: ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "coldMissMaxHitPct", "maxCompactionsBeforeHandoff"],
-      doctor: { siblingAutoCompactDetected: false, configSources: {}, recentConversations: [] },
+      modelOverrideKeys: MODEL_FIELDS.map(function (d) { return d.key; }),
+      doctor: { siblingAutoCompactDetected: true, configSources: {}, recentConversations: [] },
       noticePreviews: {}
     };
   }
@@ -954,11 +1627,13 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     state.snapshot = snapshot;
     state.draft = draftFromConfig(snapshot.effectiveConfig || DEFAULT_CFG);
     state.baseline = clone(state.draft);
+    state.touched = {};
+    state.submitAttempted = false;
     if (!state.uiLangUserSet) {
       var cfgLang = (snapshot.effectiveConfig || {}).language || "auto";
       if (cfgLang === "zh") state.uiLang = "zh";
       else if (cfgLang === "en") state.uiLang = "en";
-      else state.uiLang = /^zh/i.test(state.hostLocale || "") ? "zh" : "en";
+      else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
     }
     state.saving = false;
     renderAll();
@@ -973,9 +1648,8 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
         applySnapshot(res.structuredContent);
       }
     }).catch(function (err) {
-      if (state.standalone) return;
-      if (state.snapshot) return;
-      showToast(t("loadFailed") + (err && err.message ? err.message : ""), "error");
+      if (state.standalone || state.snapshot) return;
+      showToast(t("loadFailed") + (err && err.message ? err.message : ""), "err");
       state.snapshot = buildMockSnapshot();
       state.draft = draftFromConfig(DEFAULT_CFG);
       state.baseline = clone(state.draft);
@@ -984,7 +1658,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   }
 
   // ------------------------------------------------------------------
-  // Rendering helpers
+  // Live targeted updates (preserve focus while typing!)
   // ------------------------------------------------------------------
 
   function showToast(message, kind) {
@@ -994,386 +1668,519 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     state.toastTimer = setTimeout(function () {
       state.toastTimer = null;
       state.toastMsg = "";
-      updateFooterStatus();
-    }, 4000);
-    updateFooterStatus();
+      updateFooter();
+    }, 3800);
+    updateFooter();
+    if (message) announce(message);
   }
 
-  function updateFooterStatus() {
-    var el = document.getElementById("footerStatus");
-    if (!el) return;
-    var dirty = isDirty();
-    var parts = [];
-    if (state.toastMsg) {
-      parts.push('<span class="footer-toast ' + esc(state.toastKind) + '">' + esc(state.toastMsg) + '</span>');
-    } else if (dirty) {
-      parts.push('<span class="dirty-dot"></span><span>' + esc(t("unsaved")) + '</span>');
-    } else {
-      parts.push('<span>' + esc(t("allSaved")) + '</span>');
+  function renderRulerMarkup() {
+    var d = state.draft;
+    var pReset = pctOf(d.resetBelow, SAMPLE_CAP);
+    var pSweet = pctOf(d.sweetSpot, SAMPLE_CAP);
+    var pHard = pctOf(d.hardCeiling, SAMPLE_CAP);
+    var pBrake = d.hardBrake ? pctOf(d.hardBrakeAt, SAMPLE_CAP) : null;
+
+    var segs = "";
+    var cur = 0;
+    if (pSweet !== null) {
+      segs += '<span class="ruler-seg safe" style="left:0%;width:' + pSweet.toFixed(1) + '%"></span>';
+      cur = pSweet;
     }
-    el.innerHTML = parts.join("");
-    var saveBtn = document.getElementById("saveBtn");
-    if (saveBtn) {
-      saveBtn.disabled = state.saving || !dirty;
-      saveBtn.textContent = state.saving ? t("saving") : t("save");
+    if (pHard !== null && pHard > cur) {
+      segs += '<span class="ruler-seg sweet" style="left:' + cur.toFixed(1) + '%;width:' + (pHard - cur).toFixed(1) + '%"></span>';
+      cur = pHard;
     }
-    var discardBtn = document.getElementById("discardBtn");
-    if (discardBtn) discardBtn.disabled = state.saving || !dirty;
-  }
+    if (pBrake !== null && pBrake > cur) {
+      segs += '<span class="ruler-seg hard" style="left:' + cur.toFixed(1) + '%;width:' + (pBrake - cur).toFixed(1) + '%"></span>';
+      segs += '<span class="ruler-seg brake" style="left:' + pBrake.toFixed(1) + '%;width:' + (100 - pBrake).toFixed(1) + '%"></span>';
+    } else if (cur < 100 && (pSweet !== null || pHard !== null)) {
+      segs += '<span class="ruler-seg hard" style="left:' + cur.toFixed(1) + '%;width:' + (100 - cur).toFixed(1) + '%"></span>';
+    }
 
-  function updateResetButton() {
-    var btn = document.getElementById("resetBtn");
-    if (!btn) return;
-    btn.classList.toggle("armed", state.resetArmed);
-    btn.textContent = state.resetArmed ? t("confirmReset") : t("resetDefaults");
-  }
+    var pins = "";
+    var addPin = function (pct, lbl) {
+      if (pct === null) return;
+      var clamped = Math.max(4, Math.min(96, pct));
+      pins += '<span class="ruler-pin" style="left:' + clamped.toFixed(1) + '%">' + esc(lbl) + '</span>';
+    };
+    addPin(pReset, Math.round(pReset) + "%");
+    addPin(pSweet, Math.round(pSweet) + "%");
+    addPin(pHard, Math.round(pHard) + "%");
+    if (pBrake !== null) addPin(pBrake, Math.round(pBrake) + "%");
 
-  function updateResolvedBadges() {
-    THRESHOLD_FIELDS.forEach(function (key) {
-      var badge = document.querySelector('[data-badge="' + key + '"]');
-      if (badge) badge.textContent = tokenBadge(state.draft[key]);
-    });
+    var warns = [];
+    if (pReset !== null && pSweet !== null && pReset >= pSweet) {
+      warns.push(t("orderWarnReset", { a: thresholdLabel(d.resetBelow), b: thresholdLabel(d.sweetSpot) }));
+    }
+    if (pSweet !== null && pHard !== null && pSweet >= pHard) {
+      warns.push(t("orderWarnCeiling", { a: thresholdLabel(d.sweetSpot), b: thresholdLabel(d.hardCeiling) }));
+    }
+
+    var presetChips = PRESETS.map(function (p) {
+      var active = String(d.sweetSpot).toLowerCase() === p.sweetSpot.toLowerCase() &&
+        String(d.hardCeiling).toLowerCase() === p.hardCeiling.toLowerCase() &&
+        String(d.resetBelow).toLowerCase() === p.resetBelow.toLowerCase();
+      return '<button type="button" class="chip' + (active ? " active" : "") +
+        '" data-action="apply-preset" data-preset="' + p.id + '">' + esc(t(p.labelKey)) + '</button>';
+    }).join("");
+
+    return (
+      '<div class="ruler-top">' +
+        '<span class="ruler-title">' + esc(t("rulerTitle")) + '</span>' +
+        '<div class="preset-chips">' + presetChips + '</div>' +
+      '</div>' +
+      '<div class="ruler-track">' + segs + '</div>' +
+      '<div class="ruler-pins">' + pins + '</div>' +
+      '<div class="ruler-legend">' +
+        '<span class="legend-item"><span class="dot reset"></span>' + esc(t("legendReset")) + ': ' + esc(thresholdLabel(d.resetBelow)) + '</span>' +
+        '<span class="legend-item"><span class="dot sweet"></span>' + esc(t("legendSweet")) + ': ' + esc(thresholdLabel(d.sweetSpot)) + '</span>' +
+        '<span class="legend-item"><span class="dot hard"></span>' + esc(t("legendHard")) + ': ' + esc(thresholdLabel(d.hardCeiling)) + '</span>' +
+        (d.hardBrake ? '<span class="legend-item"><span class="dot brake"></span>' + esc(t("legendBrake")) + ': ' + esc(thresholdLabel(d.hardBrakeAt)) + '</span>' : '') +
+      '</div>' +
+      (warns.length ? '<div class="order-warn">' + esc(warns[0]) + '</div>' : '')
+    );
   }
 
   function previewHtml() {
     var style = state.draft.noticeStyle;
-    var lang = previewLang();
-    var zh = lang === "zh";
+    var zh = previewLang() === "zh";
     var bar = progressBar(SAMPLE_PCT);
     var pctText = Math.round(SAMPLE_PCT) + "%";
     var sweetLbl = thresholdLabel(state.draft.sweetSpot);
     var hardLbl = thresholdLabel(state.draft.hardCeiling);
-    var metaStats = zh
-      ? "命中 88.5% \u00b7 已压 2 次"
-      : "hit 88.5% \u00b7 compactions 2";
-    var labels = '<div class="preview-labels">' + esc(t("previewSweetSpot")) + ': <code>' +
-      esc(state.draft.sweetSpot || "off") + '</code> = ' + esc(sweetLbl) +
-      ' \u00b7 ' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") +
-      '</code> = ' + esc(hardLbl) + '</div>';
+    var metaStats = zh ? "命中 88.5% · 已压 2 次" : "hit 88.5% · 2 compactions";
+    var foot = '<div class="preview-foot"><span>' + esc(t("previewSweetSpot")) + ': <code>' + esc(state.draft.sweetSpot || "off") + '</code> (' + esc(sweetLbl) + ')</span>' +
+      '<span>' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") + '</code> (' + esc(hardLbl) + ')</span></div>';
+
     if (style === "off") {
-      return '<div class="off-box"><strong>' + esc(t("previewOffHeadline")) + '</strong><br>' +
-        esc(t("previewOffBody")) + '</div>' + labels;
+      return '<div class="callout-off"><strong>' + esc(t("previewOffHeadline")) + '</strong><br>' + esc(t("previewOffBody")) + '</div>' + foot;
     }
     if (style === "compact") {
-      return '<div class="pill"><span class="style-dot"></span><span><strong>Compact Guard</strong> \u00b7 <span class="mono">' +
-        esc(bar) + '</span> <strong>' + esc(pctText) + '</strong> <span class="mono">(250.0k/512k)</span> \u00b7 ' +
-        esc(t("previewCompactText").replace("Compact Guard \u00b7 ", "")) +
-        ' \u00b7 <span class="mono">' + esc(metaStats) + '</span></span></div>' + labels;
+      return '<div class="callout-pill"><span><strong>Compact Guard</strong> · <span class="mono">' + esc(bar) + '</span> <strong>' + esc(pctText) +
+        '</strong> <span class="mono">(250.0k/512k)</span> · ' + esc(t("previewCompactText")) + ' · <span class="mono">' + esc(metaStats) + '</span></span></div>' + foot;
     }
     if (style === "detailed") {
-      var headline = zh
-        ? "[Compact Guard] \u5df2\u8fdb\u5165\u4f60\u8bbe\u5b9a\u7684 /compact \u751c\u54c1\u533a\uff08" + sweetLbl + "\uff09"
-        : "[Compact Guard] Context entered your /compact sweet spot (" + sweetLbl + ")";
       var lineMeta = zh
-        ? "\u5f53\u524d\u4e0a\u4e0b\u6587\uff1a250.0k / 512k\uff0849%\uff09\u00b7 \u7f13\u5b58\u547d\u4e2d 88.5% \u00b7 \u5df2\u538b\u7f29 2 \u6b21"
-        : "Current context: 250.0k / 512k (49%) \u00b7 cache hit 88.5% \u00b7 compactions 2";
-      return '<div class="detail-line"><div class="headline">' + esc(headline) + '</div><ul><li>' +
-        esc(lineMeta) + '</li><li>' + esc(t("previewDetailedBody")) + '</li></ul></div>' + labels;
+        ? "当前上下文：250.0k / 512k（49%）· 缓存命中 88.5% · 已压缩 2 次"
+        : "Current context: 250.0k / 512k (49%) · cache hit 88.5% · 2 compactions";
+      return '<div class="callout-detail"><strong>' + esc(t("previewDetailedHeadline")) + ' (' + esc(sweetLbl) + ')</strong><ul><li>' +
+        esc(lineMeta) + '</li><li>' + esc(t("previewDetailedBody")) + '</li></ul></div>' + foot;
     }
-    var cardHead = zh
-      ? "Compact Guard \u00b7 \u751c\u54c1\u533a"
-      : "Compact Guard \u00b7 Sweet Spot";
-    var cardBody = zh
-      ? "\u5efa\u8bae\u8282\u70b9\u5b8c\u6210\u540e /compact <\u4e0b\u4e00\u6b65>\uff08\u957f\u505c\u987f\u6216\u6362\u53f7\u524d\u6700\u7701\u989d\u5ea6 \u00b7 0 Token \u6ce8\u5165\uff09"
-      : "Run /compact <next-step> at your next milestone (saves most before pauses/switches \u00b7 0 tokens injected)";
-    return '<div class="callout tip"><div class="callout-title">' + esc(cardHead) + '</div>' +
+    return '<div class="callout"><div class="callout-head">' + esc(t("previewTipHeadline")) + '</div>' +
       '<div class="callout-meta"><span class="mono">' + esc(bar) + '</span> <strong>' + esc(pctText) +
-      '</strong> (250.0k / 512k) \u00b7 ' + esc(metaStats) + '</div><div>' + esc(cardBody) + '</div></div>' + labels;
+      '</strong> (250.0k / 512k) · ' + esc(metaStats) + '</div><div>' + esc(t("previewTipBody")) + '</div></div>' + foot;
   }
 
-  function renderHeader() {
-    var langBtn = function (code, label) {
-      return '<button type="button" data-action="ui-lang" data-lang="' + code + '" class="' +
-        (state.uiLang === code ? "active" : "") + '">' + label + '</button>';
-    };
+  function syncValidationDom() {
+    var errs = collectErrors();
+    var allInputs = document.querySelectorAll("[data-err-key]");
+    for (var i = 0; i < allInputs.length; i++) {
+      var input = allInputs[i];
+      var key = input.getAttribute("data-err-key");
+      var show = !!(errs[key] && (state.touched[key] || state.submitAttempted));
+      input.classList.toggle("invalid", show);
+      input.setAttribute("aria-invalid", show ? "true" : "false");
+      var errEl = document.getElementById("err-" + key);
+      if (errEl) {
+        errEl.textContent = show ? errs[key] : "";
+        errEl.classList.toggle("show", show);
+      }
+      if (show && errEl) input.setAttribute("aria-describedby", "err-" + key);
+      else input.removeAttribute("aria-describedby");
+    }
+    return errs;
+  }
+
+  function updateFooter() {
+    var errs = syncValidationDom();
+    var errCount = Object.keys(errs).length;
+    var dirtyCount = countDirtyChanges();
+    var statusEl = document.getElementById("footerStatus");
+    if (statusEl) {
+      if (state.toastMsg) {
+        statusEl.innerHTML = '<span class="status-dot' + (state.toastKind === "err" ? " err" : "") + '"></span>' +
+          '<span class="footer-msg ' + esc(state.toastKind) + '">' + esc(state.toastMsg) + '</span>';
+      } else if (errCount > 0 && (state.submitAttempted || Object.keys(state.touched).length > 0)) {
+        statusEl.innerHTML = '<span class="status-dot err"></span><span class="footer-msg err">' +
+          esc(t("invalidBanner", { n: errCount })) + '</span>';
+      } else if (dirtyCount > 0) {
+        statusEl.innerHTML = '<span class="status-dot dirty"></span><span>' +
+          esc(dirtyCount === 1 ? t("unsavedOne") : t("unsavedMany", { n: dirtyCount })) + '</span>';
+      } else {
+        statusEl.innerHTML = '<span class="status-dot"></span><span>' + esc(t("allSaved")) + '</span>';
+      }
+    }
+    var saveBtn = document.getElementById("saveBtn");
+    if (saveBtn) {
+      saveBtn.disabled = state.saving || dirtyCount === 0 || errCount > 0;
+      saveBtn.innerHTML = esc(state.saving ? t("saving") : t("save")) + ' <span class="kbd-hint">Ctrl+S</span>';
+    }
+    var discardBtn = document.getElementById("discardBtn");
+    if (discardBtn) discardBtn.disabled = state.saving || dirtyCount === 0;
+  }
+
+  function refreshLiveWidgets() {
+    THRESHOLD_FIELDS.forEach(function (key) {
+      var badge = document.querySelector('[data-badge="' + key + '"]');
+      if (badge) {
+        badge.textContent = tokenBadge(state.draft[key]);
+        badge.classList.toggle("off", parseThresholdLocal(state.draft[key], SAMPLE_CAP) === null);
+      }
+    });
+    var ruler = document.getElementById("rulerBox");
+    if (ruler) ruler.innerHTML = renderRulerMarkup();
+    var preview = document.getElementById("previewBody");
+    if (preview) preview.innerHTML = previewHtml();
+    var sumWin = document.getElementById("sumWinVal");
+    if (sumWin) sumWin.textContent = (state.draft.sweetSpot || "off") + " / " + (state.draft.hardCeiling || "off");
+    var sumWinSub = document.getElementById("sumWinSub");
+    if (sumWinSub) sumWinSub.textContent = thresholdLabel(state.draft.sweetSpot) + " · " + thresholdLabel(state.draft.hardCeiling);
+    updateFooter();
+    reportSize();
+  }
+
+  // ------------------------------------------------------------------
+  // Section renderers
+  // ------------------------------------------------------------------
+
+  function switchControl(field, label) {
+    var checked = !!state.draft[field];
+    return '<button type="button" class="switch" role="switch" aria-checked="' + (checked ? "true" : "false") +
+      '" aria-label="' + esc(label) + '" data-action="toggle-bool" data-field="' + esc(field) + '"></button>';
+  }
+
+  function renderChrome() {
+    var modelCount = (state.draft.modelRows || []).length;
+    var doc = (state.snapshot && state.snapshot.doctor) || {};
+    var envCount = ((state.snapshot && state.snapshot.sources && state.snapshot.sources.envOverrides) || []).length;
+    var hasWarn = envCount > 0 || (doc.recentConversations || []).some(function (c) { return (c.compactionCount || 0) >= 4; });
+
+    var tabItems = [
+      { id: "overview", label: t("tabOverview") },
+      { id: "thresholds", label: t("tabThresholds") },
+      { id: "models", label: t("tabModels"), count: modelCount },
+      { id: "diagnostics", label: t("tabDiagnostics"), dot: hasWarn }
+    ].map(function (tab) {
+      var sel = state.activeTab === tab.id;
+      return '<button type="button" class="tab-btn" role="tab" id="tab-' + tab.id + '" data-action="select-tab" data-tab="' + tab.id + '"' +
+        ' aria-selected="' + (sel ? "true" : "false") + '" tabindex="' + (sel ? "0" : "-1") + '">' +
+        '<span>' + esc(tab.label) + '</span>' +
+        (tab.count ? '<span class="tab-count">' + tab.count + '</span>' : '') +
+        (tab.dot ? '<span class="tab-dot" aria-hidden="true"></span>' : '') +
+      '</button>';
+    }).join("");
+
     return (
-      '<div class="topbar">' +
-        '<div class="brand">' + logoMarkup() +
-          '<div><div class="brand-title">' + esc(t("appTitle")) + '</div></div>' +
-          '<span class="badge">v' + esc(APP_VERSION) + '</span>' +
+      '<header class="chrome">' +
+        '<div class="topbar">' +
+          '<div class="brand">' + logoMarkup() +
+            '<h1 class="brand-name">' + esc(t("appTitle")) + '</h1>' +
+            '<span class="ver-chip">v' + esc(APP_VERSION) + '</span>' +
+          '</div>' +
+          '<div class="topbar-actions">' +
+            '<div class="seg" role="group" aria-label="Language">' +
+              '<button type="button" data-action="ui-lang" data-lang="zh" class="' + (state.uiLang === "zh" ? "active" : "") + '">中</button>' +
+              '<button type="button" data-action="ui-lang" data-lang="en" class="' + (state.uiLang === "en" ? "active" : "") + '">EN</button>' +
+            '</div>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="refresh">' + esc(t("refresh")) + '</button>' +
+            '<button type="button" class="btn btn-danger-ghost btn-sm' + (state.resetArmed ? " armed" : "") +
+              '" id="resetBtn" data-action="reset">' + esc(state.resetArmed ? t("confirmReset") : t("resetDefaults")) + '</button>' +
+          '</div>' +
         '</div>' +
-        '<div class="topbar-actions">' +
-          '<div class="seg" role="group" aria-label="UI language">' + langBtn("zh", "\u4e2d") + langBtn("en", "EN") + '</div>' +
-          '<button type="button" class="btn ghost" data-action="refresh">' + esc(t("refresh")) + '</button>' +
-          '<button type="button" class="btn danger' + (state.resetArmed ? " armed" : "") + '" id="resetBtn" data-action="reset">' +
-            esc(state.resetArmed ? t("confirmReset") : t("resetDefaults")) + '</button>' +
-        '</div>' +
-      '</div>'
+        '<div class="tablist" role="tablist" aria-label="Settings sections">' + tabItems + '</div>' +
+      '</header>'
     );
   }
 
   function renderBanners() {
     var html = "";
-    if (state.standalone) {
-      html += '<div class="banner info">' + esc(t("standalone")) + '</div>';
-    }
+    if (state.standalone) html += '<div class="banner info">' + esc(t("standalone")) + '</div>';
     var envOverrides = (state.snapshot && state.snapshot.sources && state.snapshot.sources.envOverrides) || [];
     if (envOverrides.length > 0) {
-      html += '<div class="banner warn"><strong>' + esc(t("envTitle")) + '</strong>' +
-        esc(t("envBody")) + '<code>' + esc(envOverrides.join(", ")) + '</code></div>';
+      html += '<div class="banner warn"><strong>' + esc(t("envTitle")) + '</strong><span>' + esc(t("envBody")) + '</span>' +
+        envOverrides.map(function (e) { return '<code>' + esc(e) + '</code>'; }).join(" ") + '</div>';
     }
     return html;
   }
 
-  function renderStyleSection() {
+  function renderOverviewPanel() {
+    var d = state.draft;
+    var styleMap = { card: t("styleCardTitle"), compact: t("styleCompactTitle"), detailed: t("styleDetailedTitle"), off: t("styleOffTitle") };
+    var handoffText = Number(d.maxCompactionsBeforeHandoff) > 0
+      ? t("sumHandoffVal", { n: d.maxCompactionsBeforeHandoff })
+      : t("sumHandoffOff");
+
     var styles = [
-      { id: "card", titleKey: "styleCardTitle", descKey: "styleCardDesc", color: "#10b981" },
-      { id: "compact", titleKey: "styleCompactTitle", descKey: "styleCompactDesc", color: "#3b82f6" },
-      { id: "detailed", titleKey: "styleDetailedTitle", descKey: "styleDetailedDesc", color: "#8b5cf6" },
-      { id: "off", titleKey: "styleOffTitle", descKey: "styleOffDesc", color: "#94a3b8" }
-    ];
-    var cards = styles.map(function (s) {
-      var selected = state.draft.noticeStyle === s.id;
-      return '<button type="button" class="style-card' + (selected ? " selected" : "") +
-        '" data-action="pick-style" data-style="' + s.id + '" aria-pressed="' + (selected ? "true" : "false") + '">' +
-        '<span class="style-name"><span class="style-dot" style="background:' + s.color + '"></span>' +
-        esc(t(s.titleKey)) + '</span><span class="style-desc">' + esc(t(s.descKey)) + '</span></button>';
+      { id: "card", titleKey: "styleCardTitle", descKey: "styleCardDesc" },
+      { id: "compact", titleKey: "styleCompactTitle", descKey: "styleCompactDesc" },
+      { id: "detailed", titleKey: "styleDetailedTitle", descKey: "styleDetailedDesc" },
+      { id: "off", titleKey: "styleOffTitle", descKey: "styleOffDesc" }
+    ].map(function (s) {
+      var sel = d.noticeStyle === s.id;
+      return '<button type="button" class="style-tile' + (sel ? " selected" : "") + '" data-action="pick-style" data-style="' + s.id +
+        '" aria-pressed="' + (sel ? "true" : "false") + '">' +
+        styleWireSvg(s.id) +
+        '<span class="style-name">' + esc(t(s.titleKey)) + '</span>' +
+        '<span class="style-desc">' + esc(t(s.descKey)) + '</span></button>';
     }).join("");
 
-    var toastFeedback = "";
-    if (state.toastTestPending) {
-      toastFeedback = '<span class="feedback">' + esc(t("testToastSending")) + '</span>';
-    } else if (state.toastTestFeedback) {
-      toastFeedback = '<span class="feedback ' + (state.toastTestKind === "success" ? "ok" : "err") + '">' +
-        esc(state.toastTestFeedback) + '</span>';
-    }
+    var toastFb = state.toastTestFeedback
+      ? '<span class="inline-feedback ' + (state.toastTestKind === "success" ? "ok" : "err") + '">' + esc(state.toastTestFeedback) + '</span>'
+      : "";
 
-    var langOptions = [
-      ["auto", t("langAuto")],
-      ["zh", t("langZh")],
-      ["en", t("langEn")]
-    ].map(function (pair) {
-      return '<option value="' + pair[0] + '"' + (state.draft.language === pair[0] ? " selected" : "") + '>' +
-        esc(pair[1]) + '</option>';
+    var langOptions = [["auto", t("langAuto")], ["zh", t("langZh")], ["en", t("langEn")]].map(function (pair) {
+      return '<option value="' + pair[0] + '"' + (d.language === pair[0] ? " selected" : "") + '>' + esc(pair[1]) + '</option>';
     }).join("");
 
     return (
-      '<section class="card">' +
-        '<div class="section-head"><h2 class="section-title">' + esc(t("sectionDisplay")) + '</h2>' +
-        '<p class="section-desc">' + esc(t("sectionDisplayDesc")) + '</p></div>' +
-        '<div class="style-grid">' + cards + '</div>' +
-        '<div class="preview-box">' +
-          '<div class="preview-head"><span class="label">' + esc(t("previewTitle")) + '</span>' +
-          '<span class="preview-hint">' + esc(t("previewHint")) + '</span></div>' +
-          '<div id="previewBody">' + previewHtml() + '</div>' +
+      '<div class="summary-strip">' +
+        '<div class="metric-cell"><div class="metric-label">' + esc(t("sumWindow")) + '</div>' +
+          '<div class="metric-val" id="sumWinVal">' + esc((d.sweetSpot || "off") + " / " + (d.hardCeiling || "off")) + '</div>' +
+          '<div class="metric-sub" id="sumWinSub">' + esc(thresholdLabel(d.sweetSpot) + " · " + thresholdLabel(d.hardCeiling)) + '</div></div>' +
+        '<div class="metric-cell"><div class="metric-label">' + esc(t("sumNotice")) + '</div>' +
+          '<div class="metric-val">' + esc(styleMap[d.noticeStyle] || d.noticeStyle) + '</div>' +
+          '<div class="metric-sub">' + esc(d.desktopToast ? t("sumToastOn") : t("sumToastOff")) + '</div></div>' +
+        '<div class="metric-cell"><div class="metric-label">' + esc(t("sumHandoff")) + '</div>' +
+          '<div class="metric-val">' + esc(handoffText) + '</div>' +
+          '<div class="metric-sub">' + esc(d.coldMissEnabled ? t("coldMissEnabledLabel") : t("disabled")) + '</div></div>' +
+      '</div>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionStyle")) + '</h2>' +
+          '<p class="group-desc">' + esc(t("sectionStyleDesc")) + '</p></div></div>' +
+        '<div class="group-body">' +
+          '<div class="style-grid">' + styles + '</div>' +
+          '<div class="preview-stage">' +
+            '<div class="preview-bar"><strong>' + esc(t("previewTitle")) + '</strong><span>' + esc(t("previewSample")) + '</span></div>' +
+            '<div class="preview-canvas" id="previewBody">' + previewHtml() + '</div>' +
+          '</div>' +
         '</div>' +
-        '<div class="row">' +
-          '<div class="row-left"><div class="row-title">' + esc(t("desktopToastLabel")) + '</div>' +
-          '<div class="row-desc">' + esc(t("desktopToastDesc")) + '</div></div>' +
-          '<label class="switch"><input type="checkbox" data-field="desktopToast"' +
-            (state.draft.desktopToast ? " checked" : "") + ' aria-label="' + esc(t("desktopToastLabel")) + '">' +
-            '<span class="switch-track"></span></label>' +
-        '</div>' +
-        '<div class="inline-actions">' +
-          '<button type="button" class="btn" data-action="test-toast"' + (state.toastTestPending ? " disabled" : "") + '>' +
-            esc(state.toastTestPending ? t("testToastSending") : t("testToast")) + '</button>' +
-          toastFeedback +
-        '</div>' +
-        '<div class="row" style="margin-top:6px">' +
-          '<div class="row-left"><div class="row-title">' + esc(t("languageLabel")) + '</div>' +
-          '<div class="row-desc">' + esc(t("languageDesc")) + '</div></div>' +
-          '<select class="select" style="max-width:220px" data-field="language" aria-label="' + esc(t("languageLabel")) + '">' +
-            langOptions + '</select>' +
+      '</section>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><h2 class="group-title">' + esc(t("sectionNotif")) + '</h2></div>' +
+        '<div class="group-body">' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("desktopToastLabel")) + '</div>' +
+              '<div class="row-desc">' + esc(t("desktopToastDesc")) + toastFb + '</div></div>' +
+            '<div class="row-right">' +
+              '<button type="button" class="btn btn-sm" data-action="test-toast"' + (state.toastTestPending ? " disabled" : "") + '>' +
+                esc(state.toastTestPending ? t("testToastSending") : t("testToast")) + '</button>' +
+              switchControl("desktopToast", t("desktopToastLabel")) +
+            '</div>' +
+          '</div>' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("languageLabel")) + '</div>' +
+              '<div class="row-desc">' + esc(t("languageDesc")) + '</div></div>' +
+            '<div class="row-right"><select class="select" style="width:auto;min-width:150px;max-width:100%" data-field="language" aria-label="' + esc(t("languageLabel")) + '">' + langOptions + '</select></div>' +
+          '</div>' +
         '</div>' +
       '</section>'
     );
   }
 
-  function thresholdField(key, labelKey, descKey, placeholder) {
+  function thresholdInput(key, labelKey, descKey, placeholder) {
+    var val = state.draft[key];
+    var isOff = parseThresholdLocal(val, SAMPLE_CAP) === null;
     return (
       '<div class="field">' +
-        '<label class="field-label" for="f-' + key + '"><span>' + esc(t(labelKey)) + '</span>' +
-        '<span class="resolved-badge" data-badge="' + key + '">' + esc(tokenBadge(state.draft[key])) + '</span></label>' +
-        '<input class="input mono" id="f-' + key + '" type="text" data-field="' + key +
-          '" value="' + esc(state.draft[key]) + '" placeholder="' + esc(placeholder) + '" spellcheck="false">' +
-        (descKey ? '<span class="field-desc">' + esc(t(descKey)) + '</span>' : "") +
+        '<div class="field-head"><label class="field-label" for="f-' + key + '">' + esc(t(labelKey)) + '</label>' +
+          '<span class="token-pill' + (isOff ? " off" : "") + '" data-badge="' + key + '">' + esc(tokenBadge(val)) + '</span></div>' +
+        '<input class="input mono" id="f-' + key + '" type="text" data-field="' + key + '" data-err-key="' + key + '" value="' + esc(val) +
+          '" placeholder="' + esc(placeholder) + '" spellcheck="false">' +
+        '<div class="field-error" id="err-' + key + '"></div>' +
+        (descKey ? '<span class="field-hint">' + esc(t(descKey)) + '</span>' : '') +
       '</div>'
     );
   }
 
-  function toggleRow(titleKey, descKey, field) {
+  function renderThresholdsPanel() {
+    var d = state.draft;
     return (
-      '<div class="row">' +
-        '<div class="row-left"><div class="row-title">' + esc(t(titleKey)) + '</div>' +
-        '<div class="row-desc">' + esc(t(descKey)) + '</div></div>' +
-        '<label class="switch"><input type="checkbox" data-field="' + field + '"' +
-          (state.draft[field] ? " checked" : "") + ' aria-label="' + esc(t(titleKey)) + '">' +
-          '<span class="switch-track"></span></label>' +
-      '</div>'
-    );
-  }
-
-  function renderThresholdSection() {
-    return (
-      '<section class="card">' +
-        '<div class="section-head"><h2 class="section-title">' + esc(t("sectionThresholds")) + '</h2>' +
-        '<p class="section-desc">' + esc(t("sectionThresholdsDesc")) + '</p></div>' +
-        '<div class="field-grid" style="margin-bottom:12px">' +
-          thresholdField("sweetSpot", "sweetSpotLabel", "sweetSpotDesc", "48%") +
-          thresholdField("hardCeiling", "hardCeilingLabel", "hardCeilingDesc", "62%") +
-          thresholdField("resetBelow", "resetBelowLabel", "resetBelowDesc", "25%") +
-          '<div class="field">' +
-            '<label class="field-label" for="f-maxCompactions"><span>' + esc(t("maxCompactionsLabel")) + '</span></label>' +
-            '<input class="input" id="f-maxCompactions" type="number" min="0" step="1" data-field="maxCompactionsBeforeHandoff" value="' +
-              esc(state.draft.maxCompactionsBeforeHandoff) + '">' +
-            '<span class="field-desc">' + esc(t("maxCompactionsDesc")) + '</span>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionRuler")) + '</h2>' +
+          '<p class="group-desc">' + esc(t("sectionRulerDesc")) + '</p></div></div>' +
+        '<div class="group-body">' +
+          '<div class="ruler-box" id="rulerBox">' + renderRulerMarkup() + '</div>' +
+          '<div class="field-grid">' +
+            thresholdInput("sweetSpot", "sweetSpotLabel", "sweetSpotDesc", "48%") +
+            thresholdInput("hardCeiling", "hardCeilingLabel", "hardCeilingDesc", "62%") +
+            thresholdInput("resetBelow", "resetBelowLabel", "resetBelowDesc", "25%") +
+            '<div class="field">' +
+              '<div class="field-head"><label class="field-label" for="f-maxCompactions">' + esc(t("maxCompactionsLabel")) + '</label></div>' +
+              '<input class="input num" id="f-maxCompactions" type="number" min="0" step="1" data-field="maxCompactionsBeforeHandoff" data-err-key="maxCompactionsBeforeHandoff" value="' + esc(d.maxCompactionsBeforeHandoff) + '">' +
+              '<div class="field-error" id="err-maxCompactionsBeforeHandoff"></div>' +
+              '<span class="field-hint">' + esc(t("maxCompactionsDesc")) + '</span>' +
+            '</div>' +
           '</div>' +
         '</div>' +
-        toggleRow("hardBrakeLabel", "hardBrakeDesc", "hardBrake") +
-        '<div style="padding:10px 0 6px">' +
-          thresholdField("hardBrakeAt", "hardBrakeAtLabel", "", "70%") +
-        '</div>' +
-        toggleRow("coldMissEnabledLabel", "coldMissEnabledDesc", "coldMissEnabled") +
-        '<div class="field-grid" style="padding:10px 0 6px">' +
-          thresholdField("coldMissMinTokens", "coldMissMinTokensLabel", "", "180K") +
-          '<div class="field">' +
-            '<label class="field-label" for="f-coldMissMaxHitPct"><span>' + esc(t("coldMissMaxHitPctLabel")) + '</span></label>' +
-            '<input class="input" id="f-coldMissMaxHitPct" type="number" min="0" max="100" step="1" data-field="coldMissMaxHitPct" value="' +
-              esc(state.draft.coldMissMaxHitPct) + '">' +
-            '<span class="field-desc">0\u2013100%</span>' +
+      '</section>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><h2 class="group-title">' + esc(t("sectionGuards")) + '</h2></div>' +
+        '<div class="group-body">' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("hardBrakeLabel")) + '</div><div class="row-desc">' + esc(t("hardBrakeDesc")) + '</div></div>' +
+            '<div class="row-right">' + switchControl("hardBrake", t("hardBrakeLabel")) + '</div>' +
+          '</div>' +
+          '<div class="sub-block' + (d.hardBrake ? "" : " dimmed") + '">' +
+            thresholdInput("hardBrakeAt", "hardBrakeAtLabel", "", "70%") +
+          '</div>' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("coldMissEnabledLabel")) + '</div><div class="row-desc">' + esc(t("coldMissEnabledDesc")) + '</div></div>' +
+            '<div class="row-right">' + switchControl("coldMissEnabled", t("coldMissEnabledLabel")) + '</div>' +
+          '</div>' +
+          '<div class="sub-block' + (d.coldMissEnabled ? "" : " dimmed") + '">' +
+            '<div class="field-grid">' +
+              thresholdInput("coldMissMinTokens", "coldMissMinTokensLabel", "", "180K") +
+              '<div class="field">' +
+                '<div class="field-head"><label class="field-label" for="f-coldMissMaxHitPct">' + esc(t("coldMissMaxHitPctLabel")) + '</label></div>' +
+                '<input class="input num" id="f-coldMissMaxHitPct" type="number" min="0" max="100" step="1" data-field="coldMissMaxHitPct" data-err-key="coldMissMaxHitPct" value="' + esc(d.coldMissMaxHitPct) + '">' +
+                '<div class="field-error" id="err-coldMissMaxHitPct"></div>' +
+                '<span class="field-hint">0–100%</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("skipSubagentsLabel")) + '</div><div class="row-desc">' + esc(t("skipSubagentsDesc")) + '</div></div>' +
+            '<div class="row-right">' + switchControl("skipSubagents", t("skipSubagentsLabel")) + '</div>' +
+          '</div>' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("dedupLabel")) + '</div><div class="row-desc">' + esc(t("dedupDesc")) + '</div></div>' +
+            '<div class="row-right">' + switchControl("deduplicateWithAutoCompact", t("dedupLabel")) + '</div>' +
           '</div>' +
         '</div>' +
-        toggleRow("skipSubagentsLabel", "skipSubagentsDesc", "skipSubagents") +
-        toggleRow("dedupLabel", "dedupDesc", "deduplicateWithAutoCompact") +
       '</section>'
     );
   }
 
-  function renderModelsSection() {
+  function renderModelsPanel() {
     var rows = state.draft.modelRows || [];
-    var rowsHtml = rows.length === 0
-      ? '<div class="empty">' + esc(t("noModels")) + '</div>'
-      : rows.map(function (row, index) {
+    var body = rows.length === 0
+      ? '<div class="empty-state">' + esc(t("noModels")) + '</div>'
+      : '<div class="model-list">' + rows.map(function (row, idx) {
+          var patErrKey = "m-" + idx + "-pattern";
           var fields = MODEL_FIELDS.map(function (def) {
+            var ek = "m-" + idx + "-" + def.key;
             return '<div class="field">' +
               '<label class="field-label">' + esc(t(def.labelKey)) + '</label>' +
               '<input class="input mono" type="' + (def.type === "number" ? "number" : "text") + '"' +
-                (def.type === "number" ? ' min="0"' + (def.key === "coldMissMaxHitPct" ? ' max="100"' : '') : "") +
-                ' data-model-index="' + index + '" data-model-field="' + def.key + '" value="' +
-                esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder) + '" spellcheck="false">' +
+                (def.type === "number" ? ' min="0"' + (def.key === "coldMissMaxHitPct" ? ' max="100"' : '') : '') +
+                ' data-model-index="' + idx + '" data-model-field="' + def.key + '" data-err-key="' + ek + '"' +
+                ' value="' + esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder) + '" spellcheck="false">' +
+              '<div class="field-error" id="err-' + ek + '"></div>' +
             '</div>';
           }).join("");
           return '<div class="model-card">' +
             '<div class="model-head">' +
               '<div class="field"><label class="field-label">' + esc(t("modelPattern")) + '</label>' +
-                '<input class="input mono" type="text" data-model-index="' + index +
-                '" data-model-field="pattern" value="' + esc(row.pattern || "") +
-                '" placeholder="claude" spellcheck="false"></div>' +
-              '<button type="button" class="btn danger" data-action="remove-model" data-index="' + index + '">' +
-                esc(t("remove")) + '</button>' +
+                '<input class="input mono" type="text" data-model-index="' + idx + '" data-model-field="pattern" data-err-key="' + patErrKey + '"' +
+                ' value="' + esc(row.pattern || "") + '" placeholder="claude" spellcheck="false">' +
+                '<div class="field-error" id="err-' + patErrKey + '"></div></div>' +
+              '<button type="button" class="btn btn-danger-ghost btn-sm" data-action="remove-model" data-index="' + idx + '">' + esc(t("remove")) + '</button>' +
             '</div>' +
             '<div class="model-grid">' + fields + '</div>' +
           '</div>';
-        }).join("");
+        }).join("") + '</div>';
+
     return (
-      '<section class="card">' +
-        '<div class="section-head"><h2 class="section-title">' + esc(t("sectionModels")) + '</h2>' +
-        '<p class="section-desc">' + esc(t("sectionModelsDesc")) + '</p></div>' +
-        '<div class="model-list" id="modelList">' + rowsHtml + '</div>' +
-        '<div class="inline-actions"><button type="button" class="btn" data-action="add-model">+ ' +
-          esc(t("addModel")) + '</button></div>' +
+      '<section class="panel-group">' +
+        '<div class="group-head">' +
+          '<div><h2 class="group-title">' + esc(t("sectionModels")) + '</h2><p class="group-desc">' + esc(t("sectionModelsDesc")) + '</p></div>' +
+          '<div class="model-toolbar">' +
+            '<button type="button" class="btn btn-sm" data-action="add-model-preset" data-preset="claude">' + esc(t("addClaude")) + '</button>' +
+            '<button type="button" class="btn btn-sm" data-action="add-model-preset" data-preset="gemini">' + esc(t("addGemini")) + '</button>' +
+            '<button type="button" class="btn btn-sm" data-action="add-model">' + esc(t("addModel")) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="group-body">' + body + '</div>' +
       '</section>'
     );
   }
 
-  function layerRow(labelKey, info) {
-    var infoObj = info && typeof info === "object" ? info : { loaded: false, exists: false, path: "" };
-    var stateText = infoObj.loaded ? t("stateLoaded") : (infoObj.exists ? t("stateExists") : t("stateMissing"));
-    var path = infoObj.path ? '<div class="layer-path">' + esc(infoObj.path) + '</div>' : "";
-    return '<div class="layer"><div>' + esc(t(labelKey)) + path + '</div>' +
-      '<span class="tag ' + (infoObj.loaded ? "on" : "off") + '">' + esc(stateText) + '</span></div>';
-  }
+  function renderDiagnosticsPanel() {
+    var snap = state.snapshot || {};
+    var doc = snap.doctor || {};
+    var src = snap.sources || {};
+    var layers = doc.configSources || {};
+    var sibling = !!doc.siblingAutoCompactDetected;
 
-  function renderDiagnosticsSection() {
-    var snapshot = state.snapshot || {};
-    var doctor = snapshot.doctor || {};
-    var sources = snapshot.sources || {};
-    var layers = doctor.configSources || {};
-    var envOverrides = sources.envOverrides || [];
-    var envApplied = sources.env || [];
-    var envLabel = envOverrides.length ? envOverrides.join(", ") : (envApplied.length ? envApplied.join(", ") : t("envNone"));
+    var layerDefs = [
+      ["layerBundled", layers.bundled || src.bundled],
+      ["layerWorkspace", layers.workspace || src.workspace],
+      ["layerPluginData", layers.pluginData || src.pluginData],
+      ["layerUser", layers.user || src.user]
+    ];
+    var layerHtml = layerDefs.map(function (pair) {
+      var info = pair[1] && typeof pair[1] === "object" ? pair[1] : { loaded: false, exists: false, path: "" };
+      var lbl = info.loaded ? t("stateLoaded") : (info.exists ? t("stateExists") : t("stateMissing"));
+      return '<div class="layer-item"><div class="layer-main"><div class="layer-name">' + esc(t(pair[0])) + '</div>' +
+        (info.path ? '<div class="layer-path">' + esc(info.path) + '</div>' : '') + '</div>' +
+        '<span class="pill ' + (info.loaded ? "pill-ok" : "pill-muted") + '">' + esc(lbl) + '</span></div>';
+    }).join("");
 
-    var sibling = !!doctor.siblingAutoCompactDetected;
-    var diagBadges = '<div class="diag-badges">' +
-      '<span class="diag-badge ' + (sibling ? "on" : "") + '">' +
-        esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
-      '</div>';
+    var envList = (src.envOverrides && src.envOverrides.length) ? src.envOverrides : (src.env || []);
+    layerHtml += '<div class="layer-item"><div class="layer-main"><div class="layer-name">' + esc(t("layerEnv")) + '</div>' +
+      '<div class="layer-path">' + esc(envList.length ? envList.join(", ") : t("envNone")) + '</div></div>' +
+      '<span class="pill ' + (envList.length ? "pill-warn" : "pill-muted") + '">' + esc(envList.length ? String(envList.length) : t("envNone")) + '</span></div>';
 
-    var layerHtml = '';
-    var bundled = layers.bundled || sources.bundled;
-    var workspace = layers.workspace || sources.workspace;
-    var pluginData = layers.pluginData || sources.pluginData;
-    var user = layers.user || sources.user;
-    if (bundled) layerHtml += layerRow("layerBundled", bundled);
-    if (workspace) layerHtml += layerRow("layerWorkspace", workspace);
-    if (pluginData) layerHtml += layerRow("layerPluginData", pluginData);
-    if (user) layerHtml += layerRow("layerUser", user);
-    layerHtml += '<div class="layer"><div>' + esc(t("layerEnv")) + '<div class="layer-path">' + esc(envLabel) + '</div></div>' +
-      '<span class="tag ' + (envOverrides.length || envApplied.length ? "on" : "off") + '">' +
-      esc(envOverrides.length || envApplied.length ? String(envOverrides.length || envApplied.length) : t("envNone")) + '</span></div>';
-
-    var conversations = doctor.recentConversations || [];
-    var tableHtml;
-    if (!conversations.length) {
-      tableHtml = '<div class="empty">' + esc(t("noConversations")) + '</div>';
-    } else {
-      var bodyRows = conversations.map(function (c) {
-        var pctVal = c.pct === null || c.pct === undefined ? null : Number(c.pct);
-        var pctText = pctVal === null || !isFinite(pctVal) ? "--" : pctVal.toFixed(1) + "%";
-        var barWidth = pctVal === null || !isFinite(pctVal) ? 0 : Math.max(0, Math.min(100, pctVal));
-        var tokens = (c.totalInput === null || c.totalInput === undefined) ? "--" :
-          (c.totalInput / 1000).toFixed(1) + "k / " + (c.ctxCap ? (c.ctxCap / 1000).toFixed(0) + "k" : "").trim();
-        var cache = (c.cacheHitPct === null || c.cacheHitPct === undefined) ? "--" : Number(c.cacheHitPct).toFixed(1) + "%";
-        return '<tr>' +
-          '<td class="mono">' + esc(c.conversationIdPrefix || "") + '</td>' +
-          '<td><span class="mini-bar"><span style="width:' + barWidth.toFixed(1) + '%"></span></span>' + esc(pctText) + '</td>' +
-          '<td class="mono">' + esc(tokens) + '</td>' +
-          '<td>' + esc(cache) + '</td>' +
-          '<td>' + esc(c.compactionCount == null ? 0 : c.compactionCount) + '</td>' +
-          '<td>' + esc(c.modelName || "--") + '</td>' +
-          '<td>' + esc(c.lastNotifiedTier || "--") + '</td>' +
-        '</tr>';
-      }).join("");
-      tableHtml = '<div class="table-wrap"><table><thead><tr>' +
-        '<th>' + esc(t("colConv")) + '</th><th>' + esc(t("colPct")) + '</th>' +
-        '<th>' + esc(t("colTokens")) + '</th><th>' + esc(t("colCache")) + '</th>' +
-        '<th>' + esc(t("colComp")) + '</th><th>' + esc(t("colModel")) + '</th>' +
-        '<th>' + esc(t("colTier")) + '</th></tr></thead><tbody>' + bodyRows + '</tbody></table></div>';
-    }
+    var convs = doc.recentConversations || [];
+    var sessHtml = !convs.length
+      ? '<div class="empty-state">' + esc(t("noConversations")) + '</div>'
+      : '<div class="session-list">' + convs.map(function (c) {
+          var pct = c.pct == null ? null : Number(c.pct);
+          var hasPct = pct !== null && isFinite(pct);
+          var w = hasPct ? Math.max(0, Math.min(100, pct)) : 0;
+          var cls = w >= 62 ? "danger" : (w >= 48 ? "warn" : "");
+          var tok = c.totalInput == null ? "--" : (c.totalInput / 1000).toFixed(1) + "k / " + (c.ctxCap ? Math.round(c.ctxCap / 1000) + "k" : "512k");
+          var cache = c.cacheHitPct == null ? "--" : Number(c.cacheHitPct).toFixed(1) + "%";
+          var comp = c.compactionCount == null ? 0 : c.compactionCount;
+          return '<div class="session-item">' +
+            '<div class="session-top">' +
+              '<div><span class="session-id">' + esc(c.conversationIdPrefix || "--") + '</span>' +
+              (c.modelName ? ' <span class="session-model">' + esc(c.modelName) + '</span>' : '') + '</div>' +
+              '<span class="pill ' + (comp >= 4 ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
+                esc(hasPct ? pct.toFixed(1) + "%" : "--") + '</span>' +
+            '</div>' +
+            '<div class="session-bar"><div class="session-fill ' + cls + '" style="width:' + w.toFixed(1) + '%"></div></div>' +
+            '<div class="session-meta">' +
+              '<span>' + esc(tok) + '</span>' +
+              '<span>' + esc(t("cacheHit")) + ' ' + esc(cache) + '</span>' +
+              '<span>' + esc(comp) + ' ' + esc(t("compactions")) + '</span>' +
+              (c.lastNotifiedTier ? '<span>' + esc(t("lastTier")) + ': ' + esc(c.lastNotifiedTier) + '</span>' : '') +
+            '</div>' +
+          '</div>';
+        }).join("") + '</div>';
 
     return (
-      '<section class="card">' +
-        '<div class="section-head"><h2 class="section-title">' + esc(t("sectionDiagnostics")) + '</h2>' +
-        '<p class="section-desc">' + esc(t("diagnosticsDesc")) + '</p></div>' +
-        diagBadges +
-        '<div class="row-title" style="margin-bottom:2px">' + esc(t("configLayers")) + '</div>' +
-        '<div class="layer-list">' + layerHtml + '</div>' +
-        '<div class="row-title" style="margin-bottom:6px">' + esc(t("recentConversations")) + '</div>' +
-        tableHtml +
+      '<section class="panel-group">' +
+        '<div class="group-head">' +
+          '<h2 class="group-title">' + esc(t("sectionDiagStatus")) + '</h2>' +
+          '<span class="pill ' + (sibling ? "pill-ok" : "pill-muted") + '">' + esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
+        '</div>' +
+        '<div class="group-body"><div class="layer-list">' + layerHtml + '</div></div>' +
+      '</section>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><h2 class="group-title">' + esc(t("sectionDiagSessions")) + '</h2></div>' +
+        '<div class="group-body">' + sessHtml + '</div>' +
       '</section>'
     );
   }
 
   function renderFooter() {
-    var dirty = isDirty();
     return (
-      '<div class="footer"><div class="footer-inner">' +
-        '<div class="footer-status" id="footerStatus">' +
-          (state.toastMsg
-            ? '<span class="footer-toast ' + esc(state.toastKind) + '">' + esc(state.toastMsg) + '</span>'
-            : (dirty
-              ? '<span class="dirty-dot"></span><span>' + esc(t("unsaved")) + '</span>'
-              : '<span>' + esc(t("allSaved")) + '</span>')) +
-        '</div>' +
+      '<footer class="footer"><div class="footer-inner">' +
+        '<div class="footer-status" id="footerStatus"></div>' +
         '<div class="footer-actions">' +
-          '<button type="button" class="btn ghost" id="discardBtn" data-action="discard"' + (dirty ? "" : " disabled") + '>' +
-            esc(t("discard")) + '</button>' +
-          '<button type="button" class="btn primary" id="saveBtn" data-action="save"' +
-            (state.saving || !dirty ? " disabled" : "") + '>' +
-            esc(state.saving ? t("saving") : t("save")) + '</button>' +
+          '<button type="button" class="btn btn-ghost" id="discardBtn" data-action="discard">' + esc(t("discard")) + '</button>' +
+          '<button type="button" class="btn btn-primary" id="saveBtn" data-action="save">' + esc(t("save")) + '</button>' +
         '</div>' +
-      '</div></div>'
+      '</div></footer>'
     );
+  }
+
+  function panelWrap(id, inner) {
+    var active = state.activeTab === id;
+    return '<div class="tab-panel" role="tabpanel" id="panel-' + id + '" aria-labelledby="tab-' + id + '"' +
+      (active ? '' : ' hidden="until-found"') + '><div class="tab-panel-inner">' + inner + '</div></div>';
   }
 
   function renderAll() {
@@ -1383,26 +2190,44 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       app.innerHTML = '<div class="loading">' + esc(t("loading")) + '</div>';
       return;
     }
+    document.title = t("appTitle");
+    document.documentElement.setAttribute("lang", state.uiLang === "zh" ? "zh-CN" : "en");
     var scrollY = window.scrollY || 0;
     app.innerHTML =
-      '<div class="shell">' +
-        renderHeader() +
-        renderBanners() +
-        renderStyleSection() +
-        renderThresholdSection() +
-        renderModelsSection() +
-        renderDiagnosticsSection() +
-      '</div>' +
+      renderChrome() +
+      renderBanners() +
+      '<main class="tab-panels">' +
+        panelWrap("overview", renderOverviewPanel()) +
+        panelWrap("thresholds", renderThresholdsPanel()) +
+        panelWrap("models", renderModelsPanel()) +
+        panelWrap("diagnostics", renderDiagnosticsPanel()) +
+      '</main>' +
       renderFooter();
+    updateFooter();
     window.scrollTo(0, scrollY);
     reportSize();
   }
 
-  function refreshPreviewAndBadges() {
-    var preview = document.getElementById("previewBody");
-    if (preview) preview.innerHTML = previewHtml();
-    updateResolvedBadges();
-    updateFooterStatus();
+  function selectTab(tabId, shouldFocus) {
+    if (TABS.indexOf(tabId) === -1 || state.activeTab === tabId) return;
+    state.activeTab = tabId;
+    TABS.forEach(function (id) {
+      var btn = document.getElementById("tab-" + id);
+      var panel = document.getElementById("panel-" + id);
+      var sel = id === tabId;
+      if (btn) {
+        btn.setAttribute("aria-selected", sel ? "true" : "false");
+        btn.setAttribute("tabindex", sel ? "0" : "-1");
+        if (sel) {
+          try { btn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+          if (shouldFocus && btn.focus) btn.focus();
+        }
+      }
+      if (panel) {
+        if (sel) panel.removeAttribute("hidden");
+        else panel.setAttribute("hidden", "until-found");
+      }
+    });
     reportSize();
   }
 
@@ -1410,64 +2235,48 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   // Actions
   // ------------------------------------------------------------------
 
-  function handleRefresh() {
-    if (state.standalone) {
-      renderAll();
-      return;
-    }
-    loadSettings();
-  }
-
   function handleReset() {
-    if (state.standalone) {
-      showToast(t("standaloneAction"), "info");
-      return;
-    }
+    if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
     if (!state.resetArmed) {
       state.resetArmed = true;
       if (state.resetTimer) clearTimeout(state.resetTimer);
       state.resetTimer = setTimeout(function () {
         state.resetTimer = null;
         state.resetArmed = false;
-        updateResetButton();
+        var b = document.getElementById("resetBtn");
+        if (b) { b.classList.remove("armed"); b.textContent = t("resetDefaults"); }
       }, 3500);
-      updateResetButton();
+      var btn = document.getElementById("resetBtn");
+      if (btn) { btn.classList.add("armed"); btn.textContent = t("confirmReset"); }
       return;
     }
     state.resetArmed = false;
     if (state.resetTimer) clearTimeout(state.resetTimer);
-    updateResetButton();
-    var args = {};
-    if (state.cwd) args.cwd = state.cwd;
+    var args = state.cwd ? { cwd: state.cwd } : {};
     callServerTool("reset_settings", args).then(function (res) {
-      var sc = res.structuredContent;
-      if (sc && sc.effectiveConfig) applySnapshot(sc);
-      showToast(t("resetDone"), "success");
+      if (res.structuredContent && res.structuredContent.effectiveConfig) applySnapshot(res.structuredContent);
+      showToast(t("resetDone"), "ok");
     }).catch(function (err) {
-      showToast((err && err.message) || t("resetFailed"), "error");
+      showToast((err && err.message) || t("resetFailed"), "err");
     });
   }
 
   function handleTestToast() {
-    if (state.standalone) {
-      showToast(t("standaloneAction"), "info");
-      return;
-    }
+    if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
     if (state.toastTestPending) return;
     state.toastTestPending = true;
     state.toastTestFeedback = "";
     renderAll();
-    var lang = previewLang();
     callServerTool("test_toast", {
-      language: lang,
+      language: previewLang(),
       locale: state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")
     }).then(function (res) {
       state.toastTestPending = false;
-      var sc = res.structuredContent || {};
-      var ok = !!sc.sent;
+      var ok = !!(res.structuredContent && res.structuredContent.sent);
       state.toastTestKind = ok ? "success" : "error";
       state.toastTestFeedback = ok ? t("toastSent") : t("toastUnsent");
       renderAll();
+      announce(state.toastTestFeedback);
     }).catch(function (err) {
       state.toastTestPending = false;
       state.toastTestKind = "error";
@@ -1477,141 +2286,186 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   }
 
   function handleSave() {
-    if (state.standalone) {
-      showToast(t("standaloneAction"), "info");
+    if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
+    if (state.saving) return;
+    state.submitAttempted = true;
+    var errs = syncValidationDom();
+    if (Object.keys(errs).length > 0) {
+      updateFooter();
+      var firstErr = document.querySelector("[aria-invalid='true']");
+      if (firstErr) {
+        var parentPanel = firstErr.closest(".tab-panel");
+        if (parentPanel && parentPanel.id) selectTab(parentPanel.id.replace("panel-", ""), false);
+        if (firstErr.focus) firstErr.focus();
+      }
       return;
     }
-    if (state.saving) return;
     var updates = {};
     var count = 0;
-    try {
-      SCALAR_KEYS.forEach(function (key) {
-        var current = state.draft[key];
-        var base = state.baseline[key];
-        if (current !== base) {
-          updates[key] = coerceScalarForSave(key, current);
-          count += 1;
-        }
-      });
-      var draftMap = rowsToMap(state.draft.modelRows);
-      var baseMap = rowsToMap(state.baseline.modelRows);
-      var args = {};
-      if (count > 0) args.updates = updates;
-      if (!mapsEqual(draftMap, baseMap)) args.thresholdsByModel = draftMap;
-      if (count === 0 && args.thresholdsByModel === undefined) {
-        showToast(t("noChanges"), "info");
-        return;
+    SCALAR_KEYS.forEach(function (key) {
+      if (String(state.draft[key]) !== String(state.baseline[key])) {
+        updates[key] = coerceScalarForSave(key, state.draft[key]);
+        count += 1;
       }
-      if (state.cwd) args.cwd = state.cwd;
-      state.saving = true;
-      updateFooterStatus();
-      callServerTool("save_settings", args).then(function (res) {
-        state.saving = false;
-        var sc = res.structuredContent;
-        if (sc && sc.effectiveConfig) applySnapshot(sc);
-        showToast(t("saved"), "success");
-      }).catch(function (err) {
-        state.saving = false;
-        updateFooterStatus();
-        showToast((err && err.message) || t("saveFailed"), "error");
-      });
-    } catch (err) {
+    });
+    var draftMap = rowsToMap(state.draft.modelRows);
+    var baseMap = rowsToMap(state.baseline.modelRows);
+    var args = {};
+    if (count > 0) args.updates = updates;
+    if (!mapsEqual(draftMap, baseMap)) args.thresholdsByModel = draftMap;
+    if (count === 0 && args.thresholdsByModel === undefined) { showToast(t("noChanges"), "info"); return; }
+    if (state.cwd) args.cwd = state.cwd;
+    state.saving = true;
+    updateFooter();
+    callServerTool("save_settings", args).then(function (res) {
       state.saving = false;
-      updateFooterStatus();
-      showToast((err && err.message) || t("saveFailed"), "error");
+      if (res.structuredContent && res.structuredContent.effectiveConfig) applySnapshot(res.structuredContent);
+      showToast(t("saved"), "ok");
+    }).catch(function (err) {
+      state.saving = false;
+      updateFooter();
+      showToast((err && err.message) || t("saveFailed"), "err");
+    });
+  }
+
+  function addModelPreset(kind) {
+    var rows = state.draft.modelRows;
+    var row = { pattern: "" };
+    MODEL_FIELDS.forEach(function (d) { row[d.key] = ""; });
+    if (kind === "claude") {
+      row.pattern = "claude";
+      row.sweetSpot = "45%";
+      row.hardCeiling = "60%";
+      row.resetBelow = "20%";
+    } else if (kind === "gemini") {
+      row.pattern = "gemini";
+      row.sweetSpot = "50%";
+      row.hardCeiling = "65%";
+      row.resetBelow = "25%";
     }
-  }
-
-  function handleDiscard() {
-    if (!state.baseline) return;
-    state.draft = clone(state.baseline);
+    var exists = row.pattern && rows.some(function (r) { return String(r.pattern || "").trim().toLowerCase() === row.pattern; });
+    if (exists) row.pattern = row.pattern + "-2";
+    rows.push(row);
     renderAll();
+    var inputs = document.querySelectorAll('[data-model-field="pattern"]');
+    if (inputs.length && inputs[inputs.length - 1].focus) inputs[inputs.length - 1].focus();
   }
 
-  function onAppClick(event) {
+  var appEl = document.getElementById("app");
+
+  appEl.addEventListener("click", function (event) {
     var target = event.target && event.target.closest ? event.target.closest("[data-action]") : null;
     if (!target) return;
     var action = target.getAttribute("data-action");
+    if (action === "select-tab") { selectTab(target.getAttribute("data-tab"), false); return; }
     if (action === "ui-lang") {
       var lang = target.getAttribute("data-lang");
-      if (lang === "zh" || lang === "en") {
-        state.uiLang = lang;
-        state.uiLangUserSet = true;
-        renderAll();
-      }
+      if (lang === "zh" || lang === "en") { state.uiLang = lang; state.uiLangUserSet = true; renderAll(); }
       return;
     }
-    if (action === "refresh") { handleRefresh(); return; }
+    if (action === "refresh") { if (state.standalone) renderAll(); else loadSettings(); return; }
     if (action === "reset") { handleReset(); return; }
     if (action === "pick-style") {
       var style = target.getAttribute("data-style");
-      if (style) {
-        state.draft.noticeStyle = style;
+      if (style) { state.draft.noticeStyle = style; renderAll(); }
+      return;
+    }
+    if (action === "toggle-bool") {
+      var field = target.getAttribute("data-field");
+      if (field) {
+        state.draft[field] = !state.draft[field];
+        renderAll();
+        var nextBtn = document.querySelector('[data-action="toggle-bool"][data-field="' + field + '"]');
+        if (nextBtn && nextBtn.focus) nextBtn.focus();
+      }
+      return;
+    }
+    if (action === "apply-preset") {
+      var pid = target.getAttribute("data-preset");
+      var found = PRESETS.filter(function (p) { return p.id === pid; })[0];
+      if (found) {
+        state.draft.sweetSpot = found.sweetSpot;
+        state.draft.hardCeiling = found.hardCeiling;
+        state.draft.resetBelow = found.resetBelow;
         renderAll();
       }
       return;
     }
     if (action === "test-toast") { handleTestToast(); return; }
-    if (action === "add-model") {
-      var row = { pattern: "" };
-      MODEL_FIELDS.forEach(function (def) { row[def.key] = ""; });
-      state.draft.modelRows.push(row);
-      renderAll();
-      return;
-    }
+    if (action === "add-model") { addModelPreset("custom"); return; }
+    if (action === "add-model-preset") { addModelPreset(target.getAttribute("data-preset")); return; }
     if (action === "remove-model") {
       var idx = Number(target.getAttribute("data-index"));
-      if (isFinite(idx)) {
-        state.draft.modelRows.splice(idx, 1);
-        renderAll();
-      }
+      if (isFinite(idx)) { state.draft.modelRows.splice(idx, 1); renderAll(); }
       return;
     }
-    if (action === "discard") { handleDiscard(); return; }
+    if (action === "discard") {
+      if (state.baseline) { state.draft = clone(state.baseline); state.touched = {}; state.submitAttempted = false; renderAll(); }
+      return;
+    }
     if (action === "save") { handleSave(); return; }
-  }
+  });
 
-  function onAppInput(event) {
-    var target = event.target;
-    if (!target || !target.dataset) return;
-    if (target.dataset.modelIndex !== undefined && target.dataset.modelField) {
-      var idx = Number(target.dataset.modelIndex);
-      var mfield = target.dataset.modelField;
-      var mrow = state.draft.modelRows[idx];
-      if (mrow) {
-        mrow[mfield] = target.value;
-        updateFooterStatus();
+  appEl.addEventListener("input", function (event) {
+    var el = event.target;
+    if (!el || !el.dataset || !state.draft) return;
+    if (el.dataset.modelIndex !== undefined && el.dataset.modelField) {
+      var idx = Number(el.dataset.modelIndex);
+      var row = state.draft.modelRows[idx];
+      if (row) {
+        row[el.dataset.modelField] = el.value;
+        updateFooter();
       }
       return;
     }
-    var field = target.dataset.field;
+    var field = el.dataset.field;
     if (!field) return;
-    if (target.type === "checkbox") return;
-    state.draft[field] = target.value;
-    refreshPreviewAndBadges();
-  }
+    state.draft[field] = el.value;
+    refreshLiveWidgets();
+  });
 
-  function onAppChange(event) {
-    var target = event.target;
-    if (!target || !target.dataset) return;
-    if (target.dataset.modelIndex !== undefined) return;
-    var field = target.dataset.field;
-    if (!field) return;
-    if (target.type === "checkbox") {
-      state.draft[field] = !!target.checked;
-      renderAll();
-      return;
-    }
-    if (field === "language") {
-      state.draft.language = target.value;
-      renderAll();
-    }
-  }
+  appEl.addEventListener("blur", function (event) {
+    var el = event.target;
+    if (!el || !el.getAttribute) return;
+    var ek = el.getAttribute("data-err-key");
+    if (ek) { state.touched[ek] = true; updateFooter(); }
+  }, true);
 
-  var appEl = document.getElementById("app");
-  appEl.addEventListener("click", onAppClick);
-  appEl.addEventListener("input", onAppInput);
-  appEl.addEventListener("change", onAppChange);
+  appEl.addEventListener("change", function (event) {
+    var el = event.target;
+    if (!el || !el.dataset || !state.draft) return;
+    if (el.dataset.field === "language") { state.draft.language = el.value; refreshLiveWidgets(); }
+  });
+
+  appEl.addEventListener("keydown", function (event) {
+    var tab = event.target && event.target.closest ? event.target.closest('[role="tab"]') : null;
+    if (!tab) return;
+    var idx = TABS.indexOf(tab.getAttribute("data-tab"));
+    if (idx === -1) return;
+    var next = null;
+    if (event.key === "ArrowRight") next = (idx + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    if (next !== null) { event.preventDefault(); selectTab(TABS[next], true); }
+  });
+
+  appEl.addEventListener("beforematch", function (event) {
+    var panel = event.target && event.target.closest ? event.target.closest(".tab-panel") : null;
+    if (panel && panel.id) selectTab(panel.id.replace("panel-", ""), false);
+  }, true);
+
+  document.addEventListener("keydown", function (event) {
+    if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "s") {
+      event.preventDefault();
+      handleSave();
+    } else if (event.key === "Escape" && state.resetArmed) {
+      state.resetArmed = false;
+      if (state.resetTimer) clearTimeout(state.resetTimer);
+      var b = document.getElementById("resetBtn");
+      if (b) { b.classList.remove("armed"); b.textContent = t("resetDefaults"); }
+    }
+  });
 
   // ------------------------------------------------------------------
   // Boot
@@ -1620,10 +2474,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
   function boot() {
     state.standalone = isStandalone();
     if (state.standalone) {
-      state.snapshot = buildMockSnapshot();
-      state.draft = draftFromConfig(state.snapshot.effectiveConfig);
-      state.baseline = clone(state.draft);
-      renderAll();
+      applySnapshot(buildMockSnapshot());
       return;
     }
     renderAll();
@@ -1632,8 +2483,7 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
       appInfo: { name: "Compact Guard Settings", version: APP_VERSION },
       appCapabilities: {}
     }).then(function (result) {
-      var hostContext = (result && result.hostContext) || {};
-      applyHostContext(hostContext);
+      applyHostContext((result && result.hostContext) || {});
       sendNotification("ui/notifications/initialized", {});
       if (!state.gotToolResult) loadSettings();
     }).catch(function () {
@@ -1641,11 +2491,8 @@ tr + tr td { border-top: 1px solid var(--color-border-primary, var(--cg-border))
     });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
-  } else {
-    boot();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 })();
 </script>
 </body>

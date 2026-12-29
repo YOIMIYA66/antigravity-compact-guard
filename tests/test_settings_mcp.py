@@ -88,6 +88,7 @@ class SettingsMcpTests(unittest.TestCase):
         aux = next(entry for entry in entrypoints if entry["type"] == "aux_pane")
         self.assertEqual(aux["title"], "Compact Guard Settings")
         self.assertEqual(aux["tabKey"], "resourceUri")
+        self.assertTrue(aux["hideFloatingComposer"])
 
         for name in ("get_settings", "save_settings", "reset_settings", "test_toast"):
             self.assertEqual(by_name[name]["_meta"], {"ui": {"visibility": ["app"]}})

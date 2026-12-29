@@ -83,6 +83,7 @@ TOOLS: List[Dict[str, Any]] = [
                         "type": "aux_pane",
                         "title": "Compact Guard Settings",
                         "tabKey": "resourceUri",
+                        "hideFloatingComposer": True,
                     },
                     {"type": "global", "title": "Compact Guard Settings"},
                 ]
