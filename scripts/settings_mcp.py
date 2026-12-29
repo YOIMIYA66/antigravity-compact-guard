@@ -31,6 +31,7 @@ SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
 APP_MIME = "text/html;profile=mcp-app"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25")
 
 VALID_LANGUAGES = ("auto", "zh", "en")
 _THRESHOLD_KEYS = (
@@ -108,7 +109,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_settings",
         "title": "Compact Guard Settings",
         "description": (
-            "Open the Compact Guard v1.5.0 visual settings panel to configure notice styles, "
+            f"Open the Compact Guard v{VERSION} visual settings panel to configure notice styles, "
             "desktop toasts, thresholds, account-switch cold-read guard, per-model overrides, "
             "and live diagnostics."
         ),
@@ -246,12 +247,25 @@ def _validate_bool(key: str, value: Any) -> bool:
     return value
 
 
+def _coerce_integer(value: Any) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        return int(value)
+    return None
+
+
 def _validate_int(key: str, value: Any, minimum: int = 0) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
+    coerced = _coerce_integer(value)
+    if coerced is None:
         raise ToolValidationError(f"'{key}' must be an integer.")
-    if value < minimum:
+    if coerced < minimum:
         raise ToolValidationError(f"'{key}' must be >= {minimum}.")
-    return value
+    return coerced
 
 
 def _validate_idle_minutes(key: str, value: Any) -> int:
@@ -260,11 +274,12 @@ def _validate_idle_minutes(key: str, value: Any) -> int:
         if low in ("off", "none", "null", "false"):
             return 0
         raise ToolValidationError(f"'{key}' must be an integer between 0 and 1440 (or 'off').")
-    if isinstance(value, bool) or not isinstance(value, int):
+    coerced = _coerce_integer(value)
+    if coerced is None:
         raise ToolValidationError(f"'{key}' must be an integer between 0 and 1440 (or 'off').")
-    if value < 0 or value > 1440:
+    if coerced < 0 or coerced > 1440:
         raise ToolValidationError(f"'{key}' must be between 0 and 1440.")
-    return value
+    return coerced
 
 
 def _validate_idle_mode(key: str, value: Any) -> str:
@@ -425,6 +440,8 @@ def _validate_model_overrides(pattern: str, overrides: Any) -> Optional[Dict[str
             cleaned[key] = _validate_threshold(key, value)
         elif key == "idleColdReadMinutes":
             cleaned[key] = _validate_idle_minutes(key, value)
+        elif key == "idleColdReadMode":
+            cleaned[key] = _validate_idle_mode(key, value)
         elif key == "coldMissMaxHitPct":
             cleaned[key] = _validate_hit_pct(key, value)
         elif key == "maxCompactionsBeforeHandoff":
@@ -559,9 +576,15 @@ def _build_preview_entry(
     cfg: Dict[str, Any],
     resolved: Dict[str, Optional[int]],
     tier: str = "sweet_spot",
+    mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     style_cfg = dict(cfg)
     style_cfg["noticeStyle"] = style
+    if mode in ("guard", "advise"):
+        if tier == "account_switch":
+            style_cfg["accountSwitchGuard"] = mode
+        elif tier == "idle_cold_read":
+            style_cfg["idleColdReadMode"] = mode
     metrics, pct = _preview_metrics_for_tier(tier)
     if tier == "idle_cold_read":
         idle_minutes = metrics.get("idleMinutes", 25)
@@ -573,6 +596,7 @@ def _build_preview_entry(
             style_cfg,
             resolved,
             idle_minutes=idle_minutes,
+            mode=mode if mode in ("guard", "advise") else None,
         )
     else:
         markdown = cg.build_notice_markdown(
@@ -720,6 +744,25 @@ def build_notice_previews_by_tier(
     return previews
 
 
+def build_notice_previews_by_mode(
+    cfg: Dict[str, Any],
+) -> Dict[str, Dict[str, Dict[str, Dict[str, Dict[str, Any]]]]]:
+    resolved = _preview_resolved(cfg)
+    previews: Dict[str, Dict[str, Dict[str, Dict[str, Dict[str, Any]]]]] = {}
+    for tier in ("account_switch", "idle_cold_read"):
+        previews[tier] = {}
+        for mode in ("guard", "advise"):
+            previews[tier][mode] = {}
+            for style in cg.VALID_NOTICE_STYLES:
+                previews[tier][mode][style] = {
+                    lang: _build_preview_entry(
+                        style, lang, cfg, resolved, tier=tier, mode=mode
+                    )
+                    for lang in ("zh", "en")
+                }
+    return previews
+
+
 def _idle_cold_read_status(cfg: Dict[str, Any]) -> Dict[str, Any]:
     threshold = cfg.get("idleColdReadThreshold", "35%")
     return {
@@ -785,6 +828,7 @@ def build_state_snapshot(
     doctor.setdefault("healthWarnings", cg.compute_health_warnings(cfg))
     defaults = dict(cg.DEFAULT_CONFIG)
     defaults["thresholdsByModel"] = {}
+    lower_layer_model_keys = cg.collect_lower_layer_model_keys(cwd=workspace_dir)
     return {
         "version": APP_VERSION,
         "cwd": str(workspace_dir) if workspace_dir is not None else None,
@@ -795,9 +839,12 @@ def build_state_snapshot(
         "sources": sources_out,
         "resolvedAt512k": _build_resolved_structured(cfg, cg.DEFAULT_CTX_CAP),
         "resolvedAt200k": _build_resolved_structured(cfg, 200_000),
+        "resolvedAt1M": _build_resolved_structured(cfg, 1_000_000),
         "validNoticeStyles": list(cg.VALID_NOTICE_STYLES),
         "validAccountSwitchModes": list(cg.VALID_ACCOUNT_SWITCH_MODES),
+        "validIdleColdReadModes": list(cg.VALID_IDLE_COLD_READ_MODES),
         "modelOverrideKeys": list(cg._MODEL_OVERRIDE_KEYS),
+        "lowerLayerModelKeys": lower_layer_model_keys,
         "doctor": doctor,
         "idleColdReadStatus": doctor.get("idleColdReadStatus"),
         "recentHistory": doctor.get("recentHistory", []),
@@ -805,6 +852,7 @@ def build_state_snapshot(
         "healthWarnings": doctor.get("healthWarnings", []),
         "noticePreviews": build_notice_previews(cfg),
         "noticePreviewsByTier": build_notice_previews_by_tier(cfg),
+        "noticePreviewsByMode": build_notice_previews_by_mode(cfg),
     }
 
 
@@ -823,6 +871,9 @@ def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
         return str(entry)
 
     toast_state = "on" if eff.get("desktopToast") else "off"
+    idle_status = snapshot.get("idleColdReadStatus") or {}
+    idle_mode = idle_status.get("mode", eff.get("idleColdReadMode", "advise"))
+    idle_minutes = idle_status.get("minutes", eff.get("idleColdReadMinutes", 0))
     return (
         f"{prefix}\n"
         f"Notice style: {eff.get('noticeStyle', 'card')} | Desktop toast: {toast_state} | "
@@ -831,6 +882,8 @@ def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
         f"Reset below: {_label('resetBelow')}\n"
         f"Account switch guard: {eff.get('accountSwitchGuard', 'guard')} | "
         f"Threshold: {_label('accountSwitchThreshold')}\n"
+        f"Idle cold-read: {idle_mode} | Minutes: {idle_minutes} | "
+        f"Threshold: {_label('idleColdReadThreshold')}\n"
         f"User config: {snapshot['userConfigPath']}"
     )
 
@@ -839,14 +892,14 @@ def _tool_open_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
     text = _snapshot_text(
         snapshot,
-        "Compact Guard Settings v1.5.0 opened. Use the Plugins sidebar or side panel + menu to configure it visually.",
+        f"Compact Guard Settings v{VERSION} opened. Use the Plugins sidebar or side panel + menu to configure it visually.",
     )
     return text, snapshot
 
 
 def _tool_get_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
-    return _snapshot_text(snapshot, "Compact Guard settings loaded (v1.5.0)."), snapshot
+    return _snapshot_text(snapshot, f"Compact Guard settings loaded (v{VERSION})."), snapshot
 
 
 def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
@@ -864,9 +917,9 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 
     ufile = cg.user_config_path()
     existing = _read_user_config(ufile, strict=True)
-    existing.update(validated)
     for key in cleaned_remove:
         existing.pop(key, None)
+    existing.update(validated)
     for legacy_key, canonical_key in cg._LEGACY_KEY_MAP.items():
         if canonical_key in validated or canonical_key in cleaned_remove:
             existing.pop(legacy_key, None)
@@ -928,6 +981,12 @@ def _tool_test_toast(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 
     if raw_lang == "auto":
         locale = str(args.get("locale") or "").strip().lower()
+        if not locale:
+            for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+                env_val = str(os.environ.get(env_key) or "").strip().lower()
+                if env_val:
+                    locale = env_val
+                    break
         lang = "zh" if locale.startswith("zh") else "en"
     elif raw_lang == "zh":
         lang = "zh"
@@ -956,9 +1015,6 @@ def _tool_test_toast(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         "language": lang,
     }
     return text, structured
-
-
-_handle_test_toast = _tool_test_toast
 
 
 _TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Tuple[str, Dict[str, Any]]]] = {
@@ -1010,11 +1066,18 @@ def _dispatch_request(msg: Any) -> Optional[Dict[str, Any]]:
     if method == "initialize":
         pv = params.get("protocolVersion")
         if not isinstance(pv, str) or not pv.strip():
-            pv = DEFAULT_PROTOCOL_VERSION
+            negotiated = DEFAULT_PROTOCOL_VERSION
+        else:
+            requested = pv.strip()
+            negotiated = (
+                requested
+                if requested in SUPPORTED_PROTOCOL_VERSIONS
+                else SUPPORTED_PROTOCOL_VERSIONS[-1]
+            )
         return _success(
             req_id,
             {
-                "protocolVersion": pv,
+                "protocolVersion": negotiated,
                 "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": APP_VERSION},
             },

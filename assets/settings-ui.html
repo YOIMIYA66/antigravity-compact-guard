@@ -48,7 +48,7 @@
   --radius: 10px;
   --radius-sm: 7px;
   --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif);
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace);
 
   accent-color: var(--brand);
   scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
@@ -266,6 +266,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 .tab-dot.sm { width: 5px; height: 5px; }
 .tab-dot.tab-dot-dirty { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 22%, transparent); }
+.tab-dot.tab-dot-warn { background: var(--danger); }
 .tablist.has-overflow {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
@@ -305,7 +306,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: transparent; }
 .btn-danger-ghost { background: transparent; border-color: transparent; color: var(--danger); }
 .btn-danger-ghost:hover:not(:disabled) { background: var(--danger-soft); border-color: transparent; }
-.btn-danger-ghost.armed { background: #dc2626; color: #ffffff; border-color: #dc2626; }
+.btn-danger-ghost.armed { background: var(--danger); color: #ffffff; border-color: var(--danger); }
 
 .btn:focus-visible, .tab-btn:focus-visible, .style-tile:focus-visible,
 .chip:focus-visible, input:focus-visible, select:focus-visible, .switch:focus-visible {
@@ -646,6 +647,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   color: var(--muted);
 }
 .idle-mode-note { margin-top: 6px; }
+.copy-fallback { margin-bottom: 10px; }
+.copy-fallback-hint { font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+.copy-fallback-text { font-family: var(--mono); font-size: 11.5px; resize: vertical; }
 
 .field-grid {
   display: grid;
@@ -1055,7 +1059,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.5.0";
+  var APP_VERSION = "1.6.0";
   var SAMPLE_PCT = 48.8;
   var SAMPLE_CAP = 512000;
   var SMALL_CAP = 200000;
@@ -1125,7 +1129,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" },
     { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" },
     { key: "idleColdReadThreshold", labelKey: "mIdleColdReadThreshold", type: "text", placeholder: "35%" },
-    { key: "idleColdReadMinutes", labelKey: "mIdleColdReadMinutes", placeholder: "0", type: "number" }
+    { key: "idleColdReadMinutes", labelKey: "mIdleColdReadMinutes", placeholder: "0", type: "number" },
+    { key: "idleColdReadMode", labelKey: "mIdleColdReadMode", type: "text", placeholder: "advise" }
   ];
 
   var PRESETS = [
@@ -1239,6 +1244,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMaxHitPct: "Cold-miss max %",
       mMaxCompactions: "Max compactions",
       mAccountSwitch: "Switch Guard",
+      mIdleColdReadThreshold: "Idle ctx",
+      mIdleColdReadMinutes: "Idle min",
+      mIdleColdReadMode: "Idle mode",
+      errIdleMinutes: "Enter a whole number between 0 and 1440.",
+      errIdleMode: "Use advise, guard, or off.",
+      badgeIdleGuardBlocked: "Idle Guard Blocked",
+      badgeIdleAdvised: "Idle Advised",
+      badgeIdleMinutes: "{n}m idle",
       sectionDiagStatus: "Environment & config layers",
       sectionDiagSessions: "Recent conversations",
       siblingDetected: "Auto-Compact detected",
@@ -1307,9 +1320,6 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       idleThresholdDesc: "Context level required for idle cold-read alerts (default 35%).",
       idleThresholdPresetAria: "Quick idle context threshold presets",
       idleZeroNote: "Idle threshold is 0 minutes — set a positive value to activate this guard.",
-      mIdleColdReadThreshold: "Idle ctx",
-      mIdleColdReadMinutes: "Idle min",
-      errIdleMinutes: "Enter a whole number between 0 and 1440.",
       swFlowAria: "Account-switch guard steps",
       swStep1K: "Step 1",
       swStep1T: "< Threshold",
@@ -1358,9 +1368,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       copyDiagnostics: "Copy Diagnostics",
       copiedDiagnostics: "Diagnostics copied to clipboard.",
       copyFailed: "Could not copy diagnostics.",
+      copyFallbackHint: "Clipboard access is blocked here. Press Ctrl/Cmd+C to copy the selected diagnostics below.",
       openConfig: "Open",
       openConfigFailed: "Host does not support opening this file.",
+      openConfigOpened: "Opened config file in host tab.",
       unsavedTabNote: "Unsaved changes in this section",
+      diagWarnNote: "Configuration warnings",
       ariaLang: "Display language",
       ariaSections: "Settings sections"
     },
@@ -1468,6 +1481,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMaxHitPct: "冷读命中 %",
       mMaxCompactions: "最大压缩",
       mAccountSwitch: "切号阈值",
+      mIdleColdReadThreshold: "闲置阈值",
+      mIdleColdReadMinutes: "闲置分钟",
+      mIdleColdReadMode: "闲置模式",
+      errIdleMinutes: "请输入 0 到 1440 之间的整数。",
+      errIdleMode: "请填写 advise、guard 或 off。",
+      badgeIdleGuardBlocked: "闲置冷读拦截",
+      badgeIdleAdvised: "闲置冷读提示",
+      badgeIdleMinutes: "闲置 {n} 分钟",
       sectionDiagStatus: "运行状态与配置层级",
       sectionDiagSessions: "近期会话遥测",
       siblingDetected: "已检测到 Auto-Compact",
@@ -1536,9 +1557,6 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       idleThresholdDesc: "触发闲置冷读提醒所需的最低上下文占比（默认 35%）。",
       idleThresholdPresetAria: "快捷闲置上下文阈值预设",
       idleZeroNote: "闲置时间阈值为 0 分钟 —— 设置正数后此保护才会生效。",
-      mIdleColdReadThreshold: "闲置阈值",
-      mIdleColdReadMinutes: "闲置分钟",
-      errIdleMinutes: "请输入 0 到 1440 之间的整数。",
       swFlowAria: "切号保护分档流程",
       swStep1K: "第 1 档",
       swStep1T: "< 阈值",
@@ -1587,9 +1605,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       copyDiagnostics: "复制诊断信息",
       copiedDiagnostics: "诊断信息已复制到剪贴板。",
       copyFailed: "复制诊断信息失败。",
+      copyFallbackHint: "当前环境限制剪贴板访问，请按 Ctrl/Cmd+C 复制下方已选中的诊断信息。",
       openConfig: "打开",
       openConfigFailed: "当前宿主不支持打开此文件。",
+      openConfigOpened: "已在宿主标签页打开配置文件。",
       unsavedTabNote: "此分类有未保存更改",
+      diagWarnNote: "配置健康告警",
       ariaLang: "界面语言",
       ariaSections: "设置分类"
     }
@@ -1629,6 +1650,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     toastTestPending: false,
     toastTestFeedback: "",
     toastTestKind: "info",
+    copyFallbackText: "",
     touched: {},
     submitAttempted: false
   };
@@ -1762,6 +1784,36 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     });
   }
 
+  function parseColorLuminance(value) {
+    if (typeof value !== "string") return null;
+    var s = value.trim().toLowerCase();
+    if (!s) return null;
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);
+    if (hex) {
+      var h = hex[1];
+      if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+      var r = parseInt(h.slice(0, 2), 16);
+      var g = parseInt(h.slice(2, 4), 16);
+      var b = parseInt(h.slice(4, 6), 16);
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    }
+    var rgb = /^rgba?\(\s*([0-9.]+%?)\s*[\s,/]+\s*([0-9.]+%?)\s*[\s,/]+\s*([0-9.]+%?)/.exec(s);
+    if (rgb) {
+      var parseComp = function (tok) {
+        var isPct = tok.charAt(tok.length - 1) === "%";
+        var n = Number(isPct ? tok.slice(0, -1) : tok);
+        if (!isFinite(n)) return NaN;
+        return isPct ? (n / 100) * 255 : n;
+      };
+      var rr = parseComp(rgb[1]);
+      var gg = parseComp(rgb[2]);
+      var bb = parseComp(rgb[3]);
+      if (!isFinite(rr) || !isFinite(gg) || !isFinite(bb)) return null;
+      return (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255;
+    }
+    return null;
+  }
+
   function applyHostContext(hostContext) {
     if (!hostContext || typeof hostContext !== "object") return;
     if (hostContext.theme === "dark" || hostContext.theme === "light") {
@@ -1786,6 +1838,27 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       if (!nextKeys[key]) document.documentElement.style.removeProperty(key);
     });
     state.hostVarKeys = Object.keys(nextKeys);
+    if (hostContext.theme !== "dark" && hostContext.theme !== "light") {
+      var bgVar = vars["--color-background-primary"];
+      if (typeof bgVar !== "string" || !bgVar.trim()) {
+        try {
+          bgVar = window.getComputedStyle(document.documentElement).getPropertyValue("--color-background-primary");
+        } catch (err) {}
+      }
+      var lum = parseColorLuminance(bgVar);
+      var inferred;
+      if (lum !== null) {
+        inferred = lum >= 0.5 ? "light" : "dark";
+      } else {
+        var prefersDark = false;
+        try {
+          prefersDark = typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+        } catch (err) {}
+        inferred = prefersDark ? "dark" : "light";
+      }
+      document.documentElement.setAttribute("data-theme", inferred);
+    }
     if (typeof hostContext.locale === "string" && hostContext.locale) {
       state.hostLocale = hostContext.locale;
       if (state.snapshot && !state.uiLangUserSet) {
@@ -1896,7 +1969,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var tablist = document.getElementById("tablist") || document.querySelector(".tablist");
     if (!tablist) return;
     var overflow = tablist.scrollWidth > tablist.clientWidth + 1;
-    tablist.classList.toggle("has-overflow", overflow);
+    var atEnd = tablist.scrollLeft + tablist.clientWidth >= tablist.scrollWidth - 1;
+    tablist.classList.toggle("has-overflow", overflow && !atEnd);
   }
 
   var sizeTimer = null;
@@ -2086,8 +2160,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           else if (def.key === "maxCompactionsBeforeHandoff" && Math.floor(n) !== n) errs["m-" + idx + "-" + def.key] = t("errInt");
           else if (def.key === "idleColdReadMinutes" && (Math.floor(n) !== n || n > 1440)) errs["m-" + idx + "-" + def.key] = t("errIdleMinutes");
         } else {
-          var tm = validateThreshold(raw);
-          if (tm) errs["m-" + idx + "-" + def.key] = tm;
+          if (def.key === "idleColdReadMode") {
+            if (["advise", "guard", "off"].indexOf(raw.toLowerCase()) === -1) {
+              errs["m-" + idx + "-" + def.key] = t("errIdleMode");
+            }
+          } else {
+            var tm = validateThreshold(raw);
+            if (tm) errs["m-" + idx + "-" + def.key] = tm;
+          }
         }
       });
     });
@@ -2128,6 +2208,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
         if (!raw) return;
         if (def.type === "number") ov[def.key] = Number(raw);
+        else if (def.key === "idleColdReadMode") ov[def.key] = raw.toLowerCase();
         else ov[def.key] = isOffToken(raw) ? "off" : raw;
       });
       if (Object.keys(ov).length > 0) out[pattern] = ov;
@@ -2179,6 +2260,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     Object.keys(eff).forEach(function (k) {
       if (!userLower[k.toLowerCase()]) out[k.toLowerCase()] = k;
     });
+    var lowerLayer = (snapshot && Array.isArray(snapshot.lowerLayerModelKeys)) ? snapshot.lowerLayerModelKeys : [];
+    lowerLayer.forEach(function (rawKey) {
+      if (typeof rawKey !== "string") return;
+      var name = rawKey.trim();
+      if (!name) return;
+      var low = name.toLowerCase();
+      if (!out[low]) out[low] = name;
+    });
     return out;
   }
 
@@ -2208,6 +2297,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         envOverrides: []
       },
       resolvedAt512k: {},
+      resolvedAt1M: {},
+      lowerLayerModelKeys: [],
       validNoticeStyles: ["card", "compact", "detailed", "off"],
       modelOverrideKeys: MODEL_FIELDS.map(function (d) { return d.key; }),
       doctor: {
@@ -2232,10 +2323,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (typeof snapshot.cwd === "string" && snapshot.cwd.trim()) {
       state.cwd = snapshot.cwd.trim();
     }
+    state.inheritedPatterns = computeInheritedPatterns(snapshot);
     if (!opts.preserveDraft || !state.draft || !state.baseline) {
       state.draft = draftFromConfig(snapshot.effectiveConfig || DEFAULT_CFG);
       state.baseline = clone(state.draft);
-      state.inheritedPatterns = computeInheritedPatterns(snapshot);
       state.touched = {};
       state.submitAttempted = false;
       if (!state.uiLangUserSet) {
@@ -2425,9 +2516,15 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }).join("");
   }
 
-  function tierPreviewEntry(tier, style, lang) {
+  function tierPreviewEntry(tier, style, lang, mode) {
     var snap = state.snapshot;
-    if (!snap || !snap.noticePreviewsByTier || typeof snap.noticePreviewsByTier !== "object") return null;
+    if (!snap) return null;
+    if (mode && snap.noticePreviewsByMode && typeof snap.noticePreviewsByMode === "object") {
+      var modeTier = snap.noticePreviewsByMode[tier];
+      var modeEntry = modeTier && modeTier[mode] && modeTier[mode][style] && modeTier[mode][style][lang];
+      if (modeEntry && typeof modeEntry === "object") return modeEntry;
+    }
+    if (!snap.noticePreviewsByTier || typeof snap.noticePreviewsByTier !== "object") return null;
     var byTier = snap.noticePreviewsByTier[tier];
     if (!byTier || typeof byTier !== "object") return null;
     var byStyle = byTier[style];
@@ -2455,7 +2552,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   function draftPreviewEntry(tier, style, lang) {
-    var entry = tierPreviewEntry(tier, style, lang);
+    var mode = null;
+    if (tier === "account_switch") {
+      mode = state.draft && state.draft.accountSwitchGuard === "guard" ? "guard" : "advise";
+    } else if (tier === "idle_cold_read") {
+      mode = state.draft && state.draft.idleColdReadMode === "guard" ? "guard" : "advise";
+    }
+    var entry = tierPreviewEntry(tier, style, lang, mode);
     if (!entry) return null;
     var derived = {};
     Object.keys(entry).forEach(function (k) { derived[k] = entry[k]; });
@@ -2535,11 +2638,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var pctText = Math.round(m.pct) + "%";
     var hit = Number(m.cacheHitPct).toFixed(1) + "%";
     if (zh) {
-      return "示例：" + usedK + " / " + capK + " (" + pctText + "%)，缓存命中 " + hit + "，已压 " + m.compactions + " 次" +
+      return "示例：" + usedK + " / " + capK + " (" + pctText + ")，缓存命中 " + hit + "，已压 " + m.compactions + " 次" +
         (tier === "idle_cold_read" ? "，闲置 " + Math.round(Number(m.idleMinutes)) + " 分钟" : "");
     }
     var compText = m.compactions + " compaction" + (Number(m.compactions) === 1 ? "" : "s");
-    return "Sample: " + usedK + " / " + capK + " (" + pctText + "%), cache hit " + hit + ", " + compText +
+    return "Sample: " + usedK + " / " + capK + " (" + pctText + "), cache hit " + hit + ", " + compText +
       (tier === "idle_cold_read" ? ", idle " + Math.round(Number(m.idleMinutes)) + "m" : "");
   }
 
@@ -2727,6 +2830,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swChips[i].classList.toggle("active", swActive);
       swChips[i].setAttribute("aria-pressed", swActive ? "true" : "false");
     }
+    var idleMinRaw = String(state.draft.idleColdReadMinutes == null ? "" : state.draft.idleColdReadMinutes).trim();
+    var idleMinNum = Number(idleMinRaw);
+    var idleMinsZero = idleMinRaw !== "" && isFinite(idleMinNum) && idleMinNum === 0;
+    var idleMinBadge = document.querySelector('[data-badge="idleColdReadMinutes"]');
+    if (idleMinBadge) {
+      idleMinBadge.textContent = idleMinsZero ? t("disabled") : (idleMinRaw + " " + t("idleMinutesUnit"));
+      idleMinBadge.classList.toggle("off", idleMinsZero);
+    }
+    var idleNotes = document.querySelectorAll(".idle-mode-note");
+    for (var n = 0; n < idleNotes.length; n++) {
+      idleNotes[n].classList.toggle("hidden", !idleMinsZero);
+    }
     var idleMinKey = numericFilterKey(state.draft.idleColdReadMinutes);
     var idleMinChips = document.querySelectorAll('[data-action="idle-minutes-preset"]');
     for (var j = 0; j < idleMinChips.length; j++) {
@@ -2774,9 +2889,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var diagWarn = diagnosticsHasWarn();
     TABS.forEach(function (id) {
       var dot = document.querySelector('[data-tab-dot="' + id + '"]');
-      if (!dot) return;
-      var show = !!dirtyMap[id] || (id === "diagnostics" && diagWarn);
-      dot.classList.toggle("hidden", !show);
+      if (dot) dot.classList.toggle("hidden", !dirtyMap[id]);
+      if (id === "diagnostics") {
+        var warnDot = document.querySelector('[data-tab-warn="diagnostics"]');
+        if (warnDot) warnDot.classList.toggle("hidden", !diagWarn);
+      }
     });
   }
 
@@ -2784,6 +2901,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var modelCount = (state.draft.modelRows || []).length;
     var dirtyMap = tabDirtyMap();
     var diagWarn = diagnosticsHasWarn();
+    var ver = (state.snapshot && state.snapshot.version) || APP_VERSION;
 
     var tabItems = [
       { id: "overview", label: t("tabOverview") },
@@ -2792,14 +2910,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       { id: "diagnostics", label: t("tabDiagnostics") }
     ].map(function (tab) {
       var sel = state.activeTab === tab.id;
-      var dotShow = !!dirtyMap[tab.id] || (tab.id === "diagnostics" && diagWarn);
+      var dirtyShow = !!dirtyMap[tab.id];
+      var warnDot = tab.id === "diagnostics"
+        ? '<span class="tab-dot tab-dot-warn' + (diagWarn ? "" : " hidden") + '" data-tab-warn="diagnostics" title="' +
+          esc(t("diagWarnNote")) + '" aria-hidden="true"></span>'
+        : "";
       return '<button type="button" class="tab-btn" role="tab" id="tab-' + tab.id + '" data-action="select-tab" data-tab="' + tab.id + '"' +
         ' aria-controls="panel-' + tab.id + '"' +
         ' aria-selected="' + (sel ? "true" : "false") + '" tabindex="' + (sel ? "0" : "-1") + '">' +
         '<span>' + esc(tab.label) + '</span>' +
         (tab.count ? '<span class="tab-count">' + tab.count + '</span>' : '') +
-        '<span class="tab-dot tab-dot-dirty' + (dotShow ? "" : " hidden") + '" data-tab-dot="' + tab.id + '" title="' +
-          esc(t("unsavedTabNote")) + '" aria-hidden="true"></span>' +
+        '<span class="tab-dot tab-dot-dirty' + (dirtyShow ? "" : " hidden") + '" data-tab-dot="' + tab.id + '" title="' +
+          esc(t("unsavedTabNote")) + '" aria-hidden="true"></span>' + warnDot +
       '</button>';
     }).join("");
 
@@ -2808,7 +2930,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="topbar">' +
           '<div class="brand">' + logoMarkup() +
             '<h1 class="brand-name">' + esc(t("appTitle")) + '</h1>' +
-            '<span class="ver-chip">v' + esc(APP_VERSION) + '</span>' +
+            '<span class="ver-chip">v' + esc(ver) + '</span>' +
           '</div>' +
           '<div class="topbar-actions">' +
             '<div class="seg" role="group" aria-label="' + esc(t("ariaLang")) + '">' +
@@ -3023,7 +3145,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
             '<div class="field-grid">' +
               '<div class="field">' +
                 '<div class="field-head"><label class="field-label" for="f-idleColdReadMinutes">' + esc(t("idleMinutesLabel")) + '</label>' +
-                  '<span class="token-pill' + (minsZero ? " off" : "") + '">' + esc(minsZero ? t("disabled") : (d.idleColdReadMinutes + " " + t("idleMinutesUnit"))) + '</span></div>' +
+                  '<span class="token-pill' + (minsZero ? " off" : "") + '" data-badge="idleColdReadMinutes">' + esc(minsZero ? t("disabled") : (d.idleColdReadMinutes + " " + t("idleMinutesUnit"))) + '</span></div>' +
                 '<input class="input num" id="f-idleColdReadMinutes" type="number" min="0" max="1440" step="1" data-field="idleColdReadMinutes" data-err-key="idleColdReadMinutes" value="' + esc(d.idleColdReadMinutes) + '">' +
                 '<div class="field-error" id="err-idleColdReadMinutes"></div>' +
                 '<span class="field-hint">' + esc(t("idleMinutesDesc")) + '</span>' +
@@ -3038,7 +3160,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
                 '<div class="preset-chips" role="group" aria-label="' + esc(t("idleThresholdPresetAria")) + '" style="margin-top:6px">' + thresholdPresets + '</div>' +
               '</div>' +
             '</div>' +
-            (minsZero ? '<div class="field-hint idle-mode-note">' + esc(t("idleZeroNote")) + '</div>' : '') +
+            '<div class="field-hint idle-mode-note' + (minsZero ? "" : " hidden") + '">' + esc(t("idleZeroNote")) + '</div>' +
           '</div>' +
         '</div>' +
       '</section>'
@@ -3150,10 +3272,17 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           var fields = MODEL_FIELDS.map(function (def) {
             var ek = "m-" + idx + "-" + def.key;
             var fid = "f-" + ek;
+            var numAttrs = "";
+            if (def.type === "number") {
+              numAttrs += ' min="0"';
+              if (def.key === "coldMissMaxHitPct") numAttrs += ' max="100"';
+              if (def.key === "idleColdReadMinutes") numAttrs += ' max="1440"';
+              if (def.key === "maxCompactionsBeforeHandoff" || def.key === "idleColdReadMinutes") numAttrs += ' step="1"';
+            }
             return '<div class="field">' +
               '<label class="field-label" for="' + fid + '">' + esc(t(def.labelKey)) + '</label>' +
               '<input class="input mono" id="' + fid + '" type="' + (def.type === "number" ? "number" : "text") + '"' +
-                (def.type === "number" ? ' min="0"' + (def.key === "coldMissMaxHitPct" ? ' max="100"' : '') : '') +
+                numAttrs +
                 ' data-model-index="' + idx + '" data-model-field="' + def.key + '" data-err-key="' + ek + '"' +
                 ' value="' + esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder) + '" spellcheck="false">' +
               '<div class="field-error" id="err-' + ek + '"></div>' +
@@ -3268,10 +3397,6 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         b: Number(histSummary.coldReadsGuarded || 0),
         c: Number(histSummary.handoffs || 0)
       })) + '</strong></div>' + historyListHtml;
-    var sweetP = pctOf(state.draft.sweetSpot, SAMPLE_CAP);
-    var hardP = pctOf(state.draft.hardCeiling, SAMPLE_CAP);
-    var sweetPct = sweetP === null ? 48 : sweetP;
-    var hardPct = hardP === null ? 62 : hardP;
     var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
     var mcRaw = mcText === "" ? NaN : Number(state.draft.maxCompactionsBeforeHandoff);
     var maxComp = isFinite(mcRaw) ? mcRaw : 4;
@@ -3303,6 +3428,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var sessHtml = !convs.length
       ? '<div class="empty-state">' + esc(t("noConversations")) + '</div>'
       : '<div class="session-list">' + convs.map(function (c) {
+          var sessionCap = Number(c.ctxCap) || SAMPLE_CAP;
+          var sweetP = pctOf(state.draft.sweetSpot, sessionCap);
+          var hardP = pctOf(state.draft.hardCeiling, sessionCap);
+          var sweetPct = sweetP === null ? 48 : sweetP;
+          var hardPct = hardP === null ? 62 : hardP;
           var pct = c.pct == null ? null : Number(c.pct);
           var hasPct = pct !== null && isFinite(pct);
           var w = hasPct ? Math.max(0, Math.min(100, pct)) : 0;
@@ -3341,12 +3471,23 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           else if (swAction === "advised") swBadge = '<span class="pill pill-info">' + esc(t("badgeAdvised")) + '</span>';
           else if (swAction === "deduped_by_sibling") swBadge = '<span class="pill pill-muted">' + esc(t("badgeSiblingDeduped")) + '</span>';
           else if (swAction === "manual_compact") swBadge = '<span class="pill pill-muted">' + esc(t("badgeManualCompact")) + '</span>';
+          var idleAction = c.idleColdReadLastAction ? String(c.idleColdReadLastAction) : "";
+          var idleBadge = "";
+          if (idleAction === "guard_blocked") idleBadge = '<span class="pill pill-warn">' + esc(t("badgeIdleGuardBlocked")) + '</span>';
+          else if (idleAction === "advised") idleBadge = '<span class="pill pill-info">' + esc(t("badgeIdleAdvised")) + '</span>';
+          else if (idleAction === "deduped_by_sibling") idleBadge = '<span class="pill pill-muted">' + esc(t("badgeSiblingDeduped")) + '</span>';
+          else if (idleAction === "manual_compact") idleBadge = '<span class="pill pill-muted">' + esc(t("badgeManualCompact")) + '</span>';
+          var idleMinsRaw = c.idleColdReadLastMinutes;
+          if (idleMinsRaw != null && isFinite(Number(idleMinsRaw))) {
+            idleBadge += '<span class="pill pill-muted">' + esc(t("badgeIdleMinutes", { n: Number(idleMinsRaw) })) + '</span>';
+          }
           var compWarn = maxComp > 0 && comp >= maxComp;
           return '<div class="session-item">' +
             '<div class="session-top">' +
               '<div class="session-head">' + headHtml + '</div>' +
               '<div class="session-badges">' +
                 swBadge +
+                idleBadge +
                 cacheBadge +
                 tierBadge +
                 '<span class="pill ' + (compWarn ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
@@ -3372,7 +3513,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
             '<span class="pill ' + (sibling ? "pill-ok" : "pill-muted") + '">' + esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
           '</div>' +
         '</div>' +
-        '<div class="group-body">' + probeHtml + '<div class="layer-list">' + layerHtml + '</div></div>' +
+        '<div class="group-body">' +
+          '<div class="copy-fallback' + (state.copyFallbackText ? "" : " hidden") + '" id="copyFallback">' +
+            '<div class="copy-fallback-hint">' + esc(t("copyFallbackHint")) + '</div>' +
+            '<textarea class="input mono copy-fallback-text" id="copyFallbackInput" readonly rows="6" aria-label="' + esc(t("copyDiagnostics")) + '">' + esc(state.copyFallbackText || "") + '</textarea>' +
+          '</div>' +
+          probeHtml + '<div class="layer-list">' + layerHtml + '</div></div>' +
       '</section>' +
       '<section class="panel-group">' +
         '<div class="group-head"><h2 class="group-title">' + esc(t("historyTitle")) + '</h2></div>' +
@@ -3538,10 +3684,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     state.toastTestPending = true;
     state.toastTestFeedback = "";
     renderAll();
-    callServerTool("test_toast", {
+    var toastArgs = {
       language: previewLang(),
       locale: state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")
-    }).then(function (res) {
+    };
+    if (state.cwd) toastArgs.cwd = state.cwd;
+    callServerTool("test_toast", toastArgs).then(function (res) {
       state.toastTestPending = false;
       var ok = !!(res.structuredContent && res.structuredContent.sent);
       state.toastTestKind = ok ? "success" : "error";
@@ -3591,23 +3739,37 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var draftMap = rowsToMap(state.draft.modelRows);
     var baseMap = rowsToMap(state.baseline.modelRows);
     var inherited = state.inheritedPatterns || {};
-    var prevUserModels = (state.userConfig && state.userConfig.thresholdsByModel && typeof state.userConfig.thresholdsByModel === "object")
-      ? state.userConfig.thresholdsByModel
+    var prevUserModels = (state.snapshot && state.snapshot.userConfig && state.snapshot.userConfig.thresholdsByModel && typeof state.snapshot.userConfig.thresholdsByModel === "object")
+      ? state.snapshot.userConfig.thresholdsByModel
       : {};
+    var prevUserLower = {};
+    Object.keys(prevUserModels).forEach(function (k) { prevUserLower[k.toLowerCase()] = k; });
+    var hasDraftPattern = function (low) {
+      return Object.keys(draftMap).some(function (dk) { return dk.toLowerCase() === low; });
+    };
+    var tombstones = {};
     Object.keys(prevUserModels).forEach(function (k) {
-      if (prevUserModels[k] === null) {
-        var low = k.toLowerCase();
-        var reAdded = Object.keys(draftMap).some(function (dk) { return dk.toLowerCase() === low; });
-        if (!reAdded) draftMap[k] = null;
+      if (prevUserModels[k] === null && !hasDraftPattern(k.toLowerCase())) {
+        tombstones[k] = null;
       }
     });
     Object.keys(inherited).forEach(function (low) {
-      var stillPresent = Object.keys(draftMap).some(function (k) { return k.toLowerCase() === low; });
-      if (!stillPresent) draftMap[inherited[low]] = null;
+      if (hasDraftPattern(low)) return;
+      var already = Object.keys(tombstones).some(function (tk) { return tk.toLowerCase() === low; });
+      if (!already) tombstones[inherited[low]] = null;
+    });
+    var combinedMap = {};
+    Object.keys(draftMap).forEach(function (k) { combinedMap[k] = draftMap[k]; });
+    Object.keys(tombstones).forEach(function (k) { combinedMap[k] = null; });
+    var rowsChanged = !mapsEqual(draftMap, baseMap);
+    var needsTombstoneWrite = Object.keys(tombstones).some(function (k) {
+      var existingKey = prevUserLower[k.toLowerCase()];
+      if (!existingKey) return true;
+      return prevUserModels[existingKey] !== null;
     });
     var args = {};
     if (count > 0) args.updates = updates;
-    if (!mapsEqual(draftMap, baseMap)) args.thresholdsByModel = draftMap;
+    if (rowsChanged || needsTombstoneWrite) args.thresholdsByModel = combinedMap;
     if (count === 0 && args.thresholdsByModel === undefined) { showToast(t("noChanges"), "info"); return; }
     if (state.cwd) args.cwd = state.cwd;
     var seq = beginRequest("saving");
@@ -3643,7 +3805,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var eff = snap.effectiveConfig || state.draft || {};
     var zh = state.uiLang === "zh";
     var lines = [];
-    lines.push("Compact Guard Settings v" + APP_VERSION + " diagnostics");
+    lines.push("Compact Guard Settings v" + String(snap.version || APP_VERSION) + " diagnostics");
     lines.push("noticeStyle=" + String(eff.noticeStyle || "") + " desktopToast=" + (eff.desktopToast ? "on" : "off") + " language=" + String(eff.language || "auto"));
     lines.push("sweetSpot=" + String(eff.sweetSpot || "off") + " hardCeiling=" + String(eff.hardCeiling || "off") + " resetBelow=" + String(eff.resetBelow || "off") + " hardBrake=" + (eff.hardBrake ? "on" : "off") + " hardBrakeAt=" + String(eff.hardBrakeAt || "off"));
     lines.push("coldMissEnabled=" + (eff.coldMissEnabled ? "on" : "off") + " coldMissMinTokens=" + String(eff.coldMissMinTokens || "off") + " coldMissMaxHitPct=" + String(eff.coldMissMaxHitPct == null ? "" : eff.coldMissMaxHitPct));
@@ -3670,30 +3832,88 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return lines.join("\n");
   }
 
+  function copyDiagnosticsExecCommand(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      ok = document.execCommand("copy");
+    } catch (err) {
+      ok = false;
+    }
+    try { document.body.removeChild(ta); } catch (err) {}
+    return ok === true;
+  }
+
+  function revealCopyFallback(text) {
+    var wrap = document.getElementById("copyFallback");
+    if (!wrap) return;
+    wrap.classList.remove("hidden");
+    var ta = document.getElementById("copyFallbackInput");
+    if (!ta) return;
+    ta.value = text;
+    try { ta.focus(); } catch (err) {}
+    try {
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+    } catch (err) {}
+  }
+
   function handleCopyDiagnostics() {
     var text = buildDiagnosticsSummary();
+    function fallbackCopy() {
+      if (copyDiagnosticsExecCommand(text)) {
+        state.copyFallbackText = "";
+        showToast(t("copiedDiagnostics"), "ok");
+        return;
+      }
+      state.copyFallbackText = text;
+      renderAll();
+      revealCopyFallback(text);
+      showToast(t("copyFallbackHint"), "info");
+    }
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
+          state.copyFallbackText = "";
           showToast(t("copiedDiagnostics"), "ok");
-        }, function () {
-          showToast(t("copyFailed"), "err");
-        });
+        }, fallbackCopy);
         return;
       }
     } catch (err) {}
-    showToast(t("copyFailed"), "err");
+    fallbackCopy();
   }
 
   function pathToFileUri(path) {
     var p = String(path == null ? "" : path).trim();
     if (!p) return "";
-    p = p.replace(/\\/g, "/");
-    var uri;
-    if (/^[a-zA-Z]:\//.test(p)) uri = "file:///" + p;
-    else if (p.charAt(0) === "/") uri = "file://" + p;
-    else uri = "file:///" + p;
-    return encodeURI(uri).replace(/#/g, "%23").replace(/\?/g, "%3F");
+    if (p.charAt(0) === "~") return "";
+    var normalized = p.replace(/\\/g, "/");
+    var encodeSegments = function (value) {
+      return value.split("/").map(function (seg) { return encodeURIComponent(seg); }).join("/");
+    };
+    if (normalized.indexOf("//") === 0) {
+      var rest = normalized.slice(2);
+      var slash = rest.indexOf("/");
+      var host = slash === -1 ? rest : rest.slice(0, slash);
+      var tail = slash === -1 ? "" : rest.slice(slash + 1);
+      if (!host) return "";
+      return "file://" + encodeURIComponent(host) + (tail ? "/" + encodeSegments(tail) : "");
+    }
+    if (/^[a-zA-Z]:\//.test(normalized)) {
+      return "file:///" + normalized.slice(0, 2) + encodeSegments(normalized.slice(2));
+    }
+    if (normalized.charAt(0) === "/") {
+      return "file://" + encodeSegments(normalized);
+    }
+    return "file:///" + encodeSegments(normalized);
   }
 
   function handleOpenConfig(path) {
@@ -3701,7 +3921,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var uri = pathToFileUri(path);
     if (!uri) { showToast(t("openConfigFailed"), "err"); return; }
     sendRequest("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri: uri }, 4000).then(function () {
-      return;
+      showToast(t("openConfigOpened"), "ok");
     }).catch(function () {
       showToast(t("openConfigFailed"), "err");
     });
@@ -3731,6 +3951,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   var appEl = document.getElementById("app");
+
+  appEl.addEventListener("scroll", function (event) {
+    if (event.target && event.target.id === "tablist") syncTablistOverflow();
+  }, true);
 
   appEl.addEventListener("click", function (event) {
     var target = event.target && event.target.closest ? event.target.closest("[data-action]") : null;

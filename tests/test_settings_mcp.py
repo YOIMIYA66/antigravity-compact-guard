@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.5.0 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.6.0 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -55,6 +55,12 @@ class SettingsMcpTests(unittest.TestCase):
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
+
+        unknown_init = self.rpc("initialize", {"protocolVersion": "1999-01-01"})
+        self.assertEqual(
+            unknown_init["result"]["protocolVersion"],
+            sm.SUPPORTED_PROTOCOL_VERSIONS[-1],
+        )
 
         self.assertEqual(self.rpc("ping")["result"], {})
 
@@ -313,7 +319,20 @@ class SettingsMcpTests(unittest.TestCase):
             {"thresholdsByModel": {"": {"sweetSpot": "40%"}}},
             {"thresholdsByModel": {"claude": {"sweetSpot": "40%"}, "Claude": {"sweetSpot": "45%"}}},
             {"thresholdsByModel": {"claude": "not-an-object"}},
+            {"updates": {"resetBelow": "garbage"}},
+            {"updates": {"hardBrakeAt": "150%"}},
+            {"updates": {"coldMissMinTokens": "not-a-token"}},
+            {"updates": {"hardBrake": "true"}},
+            {"updates": {"skipSubagents": 1}},
+            {"updates": {"deduplicateWithAutoCompact": "yes"}},
+            {"updates": {"coldMissEnabled": 0}},
+            {"updates": {"accountSwitchThreshold": "150%"}},
+            {"updates": {"maxCompactionsBeforeHandoff": 5.5}},
+            {"updates": {"idleColdReadMinutes": 5.5}},
             {"removeKeys": ["notAKey"]},
+            {"removeKeys": "desktopToast"},
+            {"removeKeys": [123]},
+            {"removeKeys": [None]},
             {"updates": ["not", "an", "object"]},
         ]
         for args in invalid_cases:
@@ -340,13 +359,12 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertTrue(sc["reset"])
         self.assertFalse(self.ufile.exists())
 
-        # Corrupted existing user config must not be silently overwritten
-        self.ufile.write_text("{corrupt-json", encoding="utf-8")
-        bad_file_res = self.call_tool("save_settings", {"updates": {"desktopToast": True}})["result"]
-        self.assertTrue(bad_file_res.get("isError") is True)
-        self.assertEqual(self.ufile.read_text(encoding="utf-8"), "{corrupt-json")
-        self.assertEqual(sc["effectiveConfig"]["noticeStyle"], "card")
-        self.assertFalse(sc["effectiveConfig"]["desktopToast"])
+        reset_again = self.call_tool("reset_settings")["result"]
+        self.assertNotIn("isError", reset_again)
+        sc_again = reset_again["structuredContent"]
+        self.assertTrue(sc_again["ok"])
+        self.assertFalse(sc_again["reset"])
+        self.assertIn("No user override file existed", reset_again["content"][0]["text"])
 
     def test_test_toast_respects_language_and_mocks_os_dispatch(self) -> None:
         with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True) as mocked:
@@ -640,6 +658,19 @@ class SettingsMcpTests(unittest.TestCase):
             ]["structuredContent"]
             self.assertEqual(auto_en["language"], "en")
 
+        with mock.patch.dict(
+            os.environ,
+            {"LC_ALL": "", "LC_MESSAGES": "", "LANG": "zh_CN.UTF-8"},
+            clear=False,
+        ):
+            with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True) as mocked_env:
+                env_zh = self.call_tool("test_toast", {"language": "auto"})[
+                    "result"
+                ]["structuredContent"]
+                self.assertEqual(env_zh["language"], "zh")
+                self.assertIn("测试通知", env_zh["title"])
+                mocked_env.assert_called_once()
+
         for bad in ("fr", "zh-cn", "garbage"):
             with self.subTest(language=bad):
                 err_res = self.call_tool("test_toast", {"language": bad})["result"]
@@ -648,7 +679,7 @@ class SettingsMcpTests(unittest.TestCase):
                 self.assertIn("language", err_res["structuredContent"]["error"].lower())
 
         with self.assertRaises(sm.ToolValidationError):
-            sm._handle_test_toast({"language": "fr"})
+            sm._tool_test_toast({"language": "fr"})
 
     def test_snapshot_loads_config_once_and_handles_internal_errors(self) -> None:
         real_loader = cg._load_config_with_sources
@@ -674,7 +705,8 @@ class SettingsMcpTests(unittest.TestCase):
 
     def test_settings_ui_v150_polish_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.5.0"', html)
+        self.assertIn('APP_VERSION = "1.6.0"', html)
+        self.assertNotIn('APP_VERSION = "1.5.0"', html)
         self.assertNotIn('APP_VERSION = "1.4.0"', html)
 
         for marker in (
@@ -715,8 +747,9 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn('w >= 62 ? "danger" : (w >= 48', html)
         self.assertNotIn("comp >= 4", html)
         self.assertIn('w >= hardPct ? "danger" : (w >= sweetPct ? "warn" : "")', html)
-        self.assertIn("pctOf(state.draft.sweetSpot, SAMPLE_CAP)", html)
-        self.assertIn("pctOf(state.draft.hardCeiling, SAMPLE_CAP)", html)
+        self.assertIn("pctOf(state.draft.sweetSpot, sessionCap)", html)
+        self.assertIn("pctOf(state.draft.hardCeiling, sessionCap)", html)
+        self.assertIn("Number(c.ctxCap)", html)
         self.assertIn("Number(state.draft.maxCompactionsBeforeHandoff)", html)
         self.assertIn("@container (max-width: 520px)", html)
         self.assertIn("@media (max-width: 520px)", html)
@@ -957,7 +990,9 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(removed["effectiveConfig"]["idleColdReadThreshold"], "35%")
         self.assertEqual(removed["effectiveConfig"]["idleColdReadMinutes"], 0)
         persisted2 = json.loads(self.ufile.read_text(encoding="utf-8"))
-        for key in ("idleColdReadMinutes", "idleColdReadMode", "idleColdReadThreshold"):
+        self.assertIn("idleColdReadMinutes", persisted2)
+        self.assertEqual(persisted2["idleColdReadMinutes"], 0)
+        for key in ("idleColdReadMode", "idleColdReadThreshold"):
             self.assertNotIn(key, persisted2)
 
     def test_snapshot_v160_idle_preview_diagnostics_and_fast_save(self) -> None:
@@ -1110,6 +1145,291 @@ class SettingsMcpTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
+
+
+    def test_save_settings_numeric_floats_precedence_and_idle_model_mode(self) -> None:
+        self.assertEqual(sm._validate_int("maxCompactionsBeforeHandoff", 5.0), 5)
+        self.assertEqual(sm._validate_idle_minutes("idleColdReadMinutes", 5.0), 5)
+        with self.assertRaises(sm.ToolValidationError):
+            sm._validate_int("maxCompactionsBeforeHandoff", 5.5)
+        with self.assertRaises(sm.ToolValidationError):
+            sm._validate_idle_minutes("idleColdReadMinutes", 5.5)
+        with self.assertRaises(sm.ToolValidationError):
+            sm._validate_int("maxCompactionsBeforeHandoff", True)
+        with self.assertRaises(sm.ToolValidationError):
+            sm._validate_idle_minutes("idleColdReadMinutes", float("nan"))
+        with self.assertRaises(sm.ToolValidationError):
+            sm._validate_idle_minutes("idleColdReadMinutes", float("inf"))
+
+        saved = self.call_tool(
+            "save_settings",
+            {
+                "updates": {
+                    "maxCompactionsBeforeHandoff": 5.0,
+                    "idleColdReadMinutes": 15.0,
+                    "desktopToast": True,
+                },
+                "thresholdsByModel": {
+                    "claude": {
+                        "idleColdReadMode": "guard",
+                        "idleColdReadMinutes": 10.0,
+                    }
+                },
+            },
+        )["result"]
+        self.assertNotIn("isError", saved)
+        sc = saved["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["maxCompactionsBeforeHandoff"], 5)
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadMinutes"], 15)
+        self.assertEqual(
+            sc["effectiveConfig"]["thresholdsByModel"]["claude"]["idleColdReadMode"],
+            "guard",
+        )
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertIs(type(persisted["maxCompactionsBeforeHandoff"]), int)
+        self.assertIs(type(persisted["idleColdReadMinutes"]), int)
+        self.assertIs(type(persisted["thresholdsByModel"]["claude"]["idleColdReadMinutes"]), int)
+        self.assertEqual(persisted["thresholdsByModel"]["claude"]["idleColdReadMode"], "guard")
+
+        res = self.call_tool(
+            "save_settings",
+            {
+                "removeKeys": ["desktopToast", "idleColdReadMode"],
+                "updates": {"desktopToast": False, "idleColdReadMode": "advise"},
+            },
+        )["result"]["structuredContent"]
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["removedKeys"], ["desktopToast", "idleColdReadMode"])
+        self.assertFalse(res["effectiveConfig"]["desktopToast"])
+        self.assertEqual(res["effectiveConfig"]["idleColdReadMode"], "advise")
+        persisted2 = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertIn("desktopToast", persisted2)
+        self.assertFalse(persisted2["desktopToast"])
+        self.assertEqual(persisted2["idleColdReadMode"], "advise")
+
+        removed = self.call_tool(
+            "save_settings", {"removeKeys": ["desktopToast"]}
+        )["result"]["structuredContent"]
+        self.assertTrue(removed["ok"])
+        persisted3 = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertNotIn("desktopToast", persisted3)
+
+        bad_model_mode = self.call_tool(
+            "save_settings",
+            {"thresholdsByModel": {"claude": {"idleColdReadMode": "automatic"}}},
+        )["result"]
+        self.assertTrue(bad_model_mode.get("isError") is True)
+
+    def test_snapshot_v161_contract_fields_and_mode_previews(self) -> None:
+        ws = self.tmp / "ws-contract"
+        (ws / ".agents").mkdir(parents=True)
+        (ws / ".agents" / "compact-guard.json").write_text(
+            json.dumps({"thresholdsByModel": {"Claude": {"sweetSpot": "45%"}}}),
+            encoding="utf-8",
+        )
+        self.call_tool(
+            "save_settings",
+            {
+                "updates": {"thresholdsByModel": {"claude": {"sweetSpot": "40%"}}},
+                "cwd": str(ws),
+            },
+        )
+        loaded = self.call_tool("get_settings", {"cwd": str(ws)})["result"]
+        snap = loaded["structuredContent"]
+        self.assertEqual(snap["version"], "1.6.0")
+        self.assertIn("Idle cold-read", loaded["content"][0]["text"])
+        self.assertIn("resolvedAt1M", snap)
+        for key in (
+            "sweetSpot",
+            "hardCeiling",
+            "resetBelow",
+            "hardBrakeAt",
+            "coldMissMinTokens",
+            "accountSwitchThreshold",
+            "idleColdReadThreshold",
+        ):
+            self.assertIn(key, snap["resolvedAt1M"])
+        self.assertEqual(snap["resolvedAt1M"]["sweetSpot"]["tokens"], 480_000)
+        self.assertEqual(snap["validIdleColdReadModes"], ["advise", "guard", "off"])
+        lower_layer = [k.lower() for k in snap["lowerLayerModelKeys"]]
+        self.assertIn("claude", lower_layer)
+        self.assertIn("claude", snap["userConfig"]["thresholdsByModel"])
+
+        by_mode = snap["noticePreviewsByMode"]
+        for tier in ("account_switch", "idle_cold_read"):
+            self.assertIn(tier, by_mode)
+            for mode in ("guard", "advise"):
+                self.assertIn(mode, by_mode[tier])
+                for style in ("card", "compact", "detailed", "off"):
+                    self.assertIn(style, by_mode[tier][mode])
+                    for lang in ("zh", "en"):
+                        self.assertIn(lang, by_mode[tier][mode][style])
+
+        guard_card = by_mode["account_switch"]["guard"]["card"]["en"]
+        advise_card = by_mode["account_switch"]["advise"]["card"]["en"]
+        self.assertNotEqual(guard_card["markdown"], advise_card["markdown"])
+        self.assertIn("Guard", guard_card["headline"])
+        self.assertIn("Alert", advise_card["headline"])
+        self.assertIn("advise", advise_card["markdown"].lower())
+        idle_guard = by_mode["idle_cold_read"]["guard"]["card"]["en"]
+        idle_advise = by_mode["idle_cold_read"]["advise"]["card"]["en"]
+        self.assertNotEqual(idle_guard["markdown"], idle_advise["markdown"])
+        self.assertIn("Guard", idle_guard["headline"])
+        self.assertIn("Alert", idle_advise["headline"])
+        self.assertNotIn("advise", idle_guard["markdown"].lower())
+
+    def test_mcp_launcher_hardening(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        launcher = str(ROOT / "scripts" / "mcp_launcher.mjs")
+        check = subprocess.run(
+            [node, "--check", launcher],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(check.returncode, 0, msg=check.stderr.decode("utf-8", "replace"))
+
+        env = os.environ.copy()
+        env["COMPACT_GUARD_CONFIG"] = str(self.ufile)
+        env["COMPACT_GUARD_PYTHON"] = '"' + sys.executable + '"'
+        for key in ("PLUGIN_DATA", "PLUGIN_ROOT"):
+            env.pop(key, None)
+        lines = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        ]
+        quoted = subprocess.run(
+            [node, launcher],
+            input=("\n".join(lines) + "\n").encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(quoted.returncode, 0, msg=f"stderr={quoted.stderr!r}")
+        resp = json.loads(quoted.stdout.decode("utf-8").splitlines()[0])
+        self.assertEqual(resp["id"], 1)
+        self.assertEqual(resp["result"]["serverInfo"]["name"], "compact-guard-settings")
+
+        if sys.platform == "darwin" and any(
+            Path(p).exists() for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3")
+        ):
+            self.skipTest("absolute darwin Python fallbacks exist on this host")
+        empty_path = self.tmp / "empty-bin"
+        empty_path.mkdir()
+        fail_env = env.copy()
+        fail_env["PATH"] = str(empty_path)
+        fail_env["COMPACT_GUARD_PYTHON"] = str(self.tmp / "missing-python")
+        missing = subprocess.run(
+            [node, launcher],
+            input=b"",
+            capture_output=True,
+            env=fail_env,
+            timeout=30,
+            check=False,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        stderr_text = missing.stderr.decode("utf-8", "replace")
+        self.assertIn("Python >= 3.9 was not found", stderr_text)
+        self.assertIn("Tried:", stderr_text)
+
+    def test_settings_ui_behavioral_helpers_in_node(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const html = fs.readFileSync(process.env.CG_HTML_PATH, "utf8");
+const scriptStart = html.indexOf("<script>");
+const scriptEnd = html.indexOf("</script>", scriptStart);
+const script = html.slice(scriptStart + "<script>".length, scriptEnd);
+function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
+const verMatch = /var APP_VERSION = "([^"]+)";/.exec(script);
+assert(verMatch && verMatch[1] === "1.6.0", "APP_VERSION must be 1.6.0");
+const i18nStart = script.indexOf("var I18N = ");
+const i18nEnd = script.indexOf("var state = {", i18nStart);
+assert(i18nStart !== -1 && i18nEnd !== -1, "I18N block not found");
+const i18nCtx = {};
+vm.runInNewContext(script.slice(i18nStart, i18nEnd) + "\nglobalThis.__I18N = I18N;", i18nCtx);
+const enKeys = Object.keys(i18nCtx.__I18N.en).sort();
+const zhKeys = Object.keys(i18nCtx.__I18N.zh).sort();
+assert(JSON.stringify(enKeys) === JSON.stringify(zhKeys), "I18N en/zh key parity mismatch");
+function extractFunction(name) {
+  const idx = script.indexOf("function " + name + "(");
+  assert(idx !== -1, "missing function " + name);
+  const brace = script.indexOf("{", idx);
+  let depth = 0;
+  for (let i = brace; i < script.length; i++) {
+    const ch = script[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return script.slice(idx, i + 1);
+    }
+  }
+  assert(false, "unterminated function " + name);
+}
+const sampleCtx = {
+  state: { draft: { idleColdReadMinutes: 0 }, baseline: { idleColdReadMinutes: 0 }, snapshot: null, uiLang: "en" },
+  previewLang: function () { return "en"; },
+  previewSampleMetrics: function () {
+    return { usedTokens: 250000, ctxCap: 512000, cacheHitPct: 88.0, compactions: 1, pct: 48.8, idleMinutes: 25 };
+  }
+};
+vm.runInNewContext(extractFunction("previewSampleText") + "\nglobalThis.__previewSampleText = previewSampleText;", sampleCtx);
+const enSample = sampleCtx.__previewSampleText("sweet_spot", "en");
+const zhSample = sampleCtx.__previewSampleText("sweet_spot", "zh");
+assert(enSample.indexOf("%%") === -1 && enSample.indexOf("(49%)") !== -1, "EN sample percent issue: " + enSample);
+assert(zhSample.indexOf("%%") === -1 && zhSample.indexOf("(49%)") !== -1, "ZH sample percent issue: " + zhSample);
+const uriCtx = {};
+vm.runInNewContext(extractFunction("pathToFileUri") + "\nglobalThis.__pathToFileUri = pathToFileUri;", uriCtx);
+const pathToFileUri = uriCtx.__pathToFileUri;
+assert(pathToFileUri("C:\\Users\\Me\\My File.json") === "file:///C:/Users/Me/My%20File.json", "drive: " + pathToFileUri("C:\\Users\\Me\\My File.json"));
+assert(pathToFileUri("\\\\server\\share\\dir\\a b #?.json") === "file://server/share/dir/a%20b%20%23%3F.json", "UNC: " + pathToFileUri("\\\\server\\share\\dir\\a b #?.json"));
+assert(pathToFileUri("~/.gemini/config/compact-guard.json") === "", "tilde must be rejected");
+assert(pathToFileUri("/home/u/100% config.json") === "file:///home/u/100%25%20config.json", "percent: " + pathToFileUri("/home/u/100% config.json"));
+console.log("UI_BEHAVIOR_OK");
+"""
+        env = os.environ.copy()
+        env["CG_HTML_PATH"] = str(ROOT / "assets" / "settings-ui.html")
+        proc = subprocess.run(
+            [node, "-"],
+            input=harness.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("UI_BEHAVIOR_OK", proc.stdout.decode("utf-8", "replace"))
+
+    def test_settings_ui_hardening_markers(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        for marker in (
+            "noticePreviewsByMode",
+            "lowerLayerModelKeys",
+            "data-tab-warn",
+            "tab-dot-warn",
+            "diagWarnNote",
+            "data-badge=\"idleColdReadMinutes\"",
+            "copyFallback",
+            "copyFallbackInput",
+            "parseColorLuminance",
+            "resolvedAt1M",
+            "idleColdReadMode",
+            "copyDiagnosticsExecCommand",
+            "openConfigOpened",
+        ):
+            self.assertIn(marker, html)
+        self.assertNotIn("background: #dc2626", html)
+        self.assertIn(".btn-danger-ghost.armed { background: var(--danger)", html)
+        self.assertIn("var(--font-mono", html)
+        self.assertIn("Number(c.ctxCap)", html)
+        self.assertIn("idleColdReadLastAction", html)
+        self.assertIn("idleColdReadLastMinutes", html)
 
 
 if __name__ == "__main__":

@@ -22,16 +22,34 @@ function works(cmd, prefix) {
   }
 }
 
+function stripMatchingQuotes(value) {
+  const trimmed = String(value || "").trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
 function candidates() {
   const list = [];
-  const override = process.env.COMPACT_GUARD_PYTHON;
-  if (override && override.trim()) {
-    list.push({ cmd: override.trim(), prefix: [] });
+  const override = stripMatchingQuotes(process.env.COMPACT_GUARD_PYTHON);
+  if (override) {
+    list.push({ cmd: override, prefix: [] });
   }
   if (process.platform === "win32") {
-    list.push({ cmd: "python", prefix: [] });
     list.push({ cmd: "py", prefix: ["-3"] });
+    list.push({ cmd: "python", prefix: [] });
     list.push({ cmd: "python3", prefix: [] });
+  } else if (process.platform === "darwin") {
+    list.push({ cmd: "/opt/homebrew/bin/python3", prefix: [] });
+    list.push({ cmd: "/usr/local/bin/python3", prefix: [] });
+    list.push({ cmd: "python3", prefix: [] });
+    list.push({ cmd: "/usr/bin/python3", prefix: [] });
+    list.push({ cmd: "python", prefix: [] });
   } else {
     list.push({ cmd: "python3", prefix: [] });
     list.push({ cmd: "python", prefix: [] });
@@ -67,8 +85,10 @@ const child = spawn(chosen.cmd, [...chosen.prefix, "-u", scriptPath], {
   },
 });
 
+const forwardedSignals = new Set();
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
+    forwardedSignals.add(signal);
     if (!child.killed) {
       child.kill(signal);
     }
@@ -81,5 +101,11 @@ child.on("error", (err) => {
 });
 
 child.on("exit", (code, signal) => {
-  process.exit(code ?? (signal ? 0 : 1));
+  if (code !== null && code !== undefined) {
+    process.exit(code);
+  }
+  if (signal && forwardedSignals.has(signal)) {
+    process.exit(0);
+  }
+  process.exit(1);
 });
