@@ -431,6 +431,8 @@ class SettingsMcpTests(unittest.TestCase):
             "reset_settings",
             "save_settings",
             "get_settings",
+            "session-title",
+            "session-sub",
         ):
             self.assertIn(marker, html)
 
@@ -439,6 +441,33 @@ class SettingsMcpTests(unittest.TestCase):
             manifest["mcpServers"]["settings"],
             {"command": "node", "args": ["${PLUGIN_ROOT}/scripts/mcp_launcher.mjs"]},
         )
+
+    def test_snapshot_recent_conversations_include_titles(self) -> None:
+        import sqlite3
+
+        fake_home = self.tmp / "fake_home"
+        app_dir = fake_home / ".gemini" / "antigravity"
+        cid = "5910489e-3ece-4a14-8eb7-07e04787f75a"
+        scratch = app_dir / "brain" / cid / "scratch"
+        scratch.mkdir(parents=True, exist_ok=True)
+        (scratch / ".compact_guard_state.json").write_text(
+            json.dumps({cid: {"compactionCount": 2, "notified": ["sweet_spot"], "updatedAt": 1_700_000_500}}),
+            encoding="utf-8",
+        )
+        scon = sqlite3.connect(app_dir / "conversation_summaries.db")
+        scon.execute(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, nesting_depth INTEGER)"
+        )
+        scon.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0)", (cid, "MCP Settings UI Handoff"))
+        scon.commit()
+        scon.close()
+
+        with mock.patch.object(Path, "home", return_value=fake_home):
+            snap = self.call_tool("get_settings")["result"]["structuredContent"]
+        recent = snap["doctor"]["recentConversations"]
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]["conversationIdPrefix"], cid[:8])
+        self.assertEqual(recent[0]["title"], "MCP Settings UI Handoff")
 
 
 if __name__ == "__main__":

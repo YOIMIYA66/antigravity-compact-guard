@@ -689,6 +689,8 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(rec["ctxCap"], 512_000)
             self.assertEqual(rec["compactionCount"], 2)
             self.assertEqual(rec["modelName"], "Gemini Neon (High)")
+            # Legacy 2-column mock DB without title column fails open cleanly
+            self.assertEqual(rec["title"], "")
 
             # Subprocess smoke test for --doctor
             proc = subprocess.run(
@@ -700,6 +702,48 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
             self.assertEqual(sub_report["version"], "1.3.0")
+
+    def test_collect_recent_conversations_resolves_titles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cid_en = "11112222-3333-4444-5555-666666666666"
+            cid_zh = "aaaa2222-3333-4444-5555-666666666666"
+            app_dir, art_en = create_mock_env(tmp, cid_en, 10_000, 190_000, compactions=1)
+            _, art_zh = create_mock_env(tmp, cid_zh, 20_000, 230_000, compactions=3)
+
+            # Upgrade summary table to match live Antigravity schema (includes title column)
+            sdb = app_dir / "conversation_summaries.db"
+            scon = sqlite3.connect(sdb)
+            scon.execute("DROP TABLE conversation_summaries")
+            scon.execute(
+                "CREATE TABLE conversation_summaries "
+                "(conversation_id TEXT PRIMARY KEY, title TEXT, nesting_depth INTEGER)"
+            )
+            scon.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, 0)",
+                (cid_en, "Antigravity MCP Settings UI Handoff"),
+            )
+            scon.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, 0)",
+                (cid_zh, "GridJev 交接文档处理与归档"),
+            )
+            scon.commit()
+            scon.close()
+
+            for cid, art, ts in ((cid_en, art_en, 1_700_000_200), (cid_zh, art_zh, 1_700_000_100)):
+                scratch = art / "scratch"
+                scratch.mkdir(parents=True, exist_ok=True)
+                (scratch / ".compact_guard_state.json").write_text(
+                    json.dumps({cid: {"compactionCount": 1, "notified": [], "updatedAt": ts}}),
+                    encoding="utf-8",
+                )
+
+            recent = cg.collect_recent_conversations(app_dir, limit=8)
+            self.assertEqual(len(recent), 2)
+            self.assertEqual(recent[0]["conversationIdPrefix"], cid_en[:8])
+            self.assertEqual(recent[0]["title"], "Antigravity MCP Settings UI Handoff")
+            self.assertEqual(recent[1]["conversationIdPrefix"], cid_zh[:8])
+            self.assertEqual(recent[1]["title"], "GridJev 交接文档处理与归档")
 
     def test_render_progress_bar_edge_cases(self) -> None:
         self.assertEqual(cg.render_progress_bar(0), "▱▱▱▱▱▱▱▱▱▱")

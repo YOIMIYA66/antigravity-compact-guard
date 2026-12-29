@@ -652,6 +652,35 @@ def is_subagent_conversation(app_data_dir: Path, conversation_id: str) -> bool:
             pass
 
 
+def _read_conversation_titles(app_data_dir: Path, conversation_ids: List[str]) -> Dict[str, str]:
+    ids = [str(cid) for cid in conversation_ids if cid]
+    if not ids:
+        return {}
+    conn = _open_readonly_sqlite(app_data_dir / "conversation_summaries.db")
+    if conn is None:
+        return {}
+    titles: Dict[str, str] = {}
+    try:
+        placeholders = ",".join("?" for _ in ids)
+        rows = conn.execute(
+            f"SELECT conversation_id, title FROM conversation_summaries WHERE conversation_id IN ({placeholders})",
+            tuple(ids),
+        ).fetchall()
+        for row in rows:
+            if row and row[0]:
+                title = str(row[1] or "").strip()
+                if title:
+                    titles[str(row[0])] = title
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return titles
+
+
 def read_conversation_metrics(app_data_dir: Path, conversation_id: str) -> Optional[Dict[str, Any]]:
     conn = _open_readonly_sqlite(app_data_dir / "conversations" / f"{conversation_id}.db")
     if conn is None:
@@ -1350,11 +1379,13 @@ def collect_recent_conversations(app_data_dir: Path, limit: int = 8) -> List[Dic
                 by_cid[cid] = (updated_at, entry)
 
     ranked = sorted(by_cid.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
+    titles = _read_conversation_titles(app_data_dir, [cid for cid, _ in ranked])
     results: List[Dict[str, Any]] = []
     for cid, (updated_at, entry) in ranked:
         live = read_conversation_metrics(app_data_dir, cid)
         item: Dict[str, Any] = {
             "conversationIdPrefix": cid[:8],
+            "title": titles.get(cid, ""),
             "updatedAt": updated_at,
             "notified": entry.get("notified", []),
             "lastNotifiedTier": entry.get("lastNotifiedTier"),

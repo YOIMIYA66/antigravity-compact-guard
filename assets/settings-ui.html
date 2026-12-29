@@ -718,21 +718,51 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
 .session-list { display: flex; flex-direction: column; gap: 8px; }
 .session-item {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--bg);
   border: 1px solid var(--border-soft);
+  min-width: 0;
 }
 .session-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 10px;
   flex-wrap: wrap;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
-.session-id { font-family: var(--mono); font-weight: 650; font-size: 12px; }
-.session-model { font-size: 11.5px; color: var(--muted); }
+.session-head { min-width: 0; flex: 1 1 180px; }
+.session-title {
+  font-size: 13px;
+  font-weight: 620;
+  line-height: 1.35;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.session-id { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.session-sep { color: var(--subtle); }
+.session-model { color: var(--muted); overflow-wrap: anywhere; }
+.session-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .session-bar {
   height: 6px;
   border-radius: 999px;
@@ -2196,15 +2226,30 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           var hasPct = pct !== null && isFinite(pct);
           var w = hasPct ? Math.max(0, Math.min(100, pct)) : 0;
           var cls = w >= 62 ? "danger" : (w >= 48 ? "warn" : "");
+          var title = c.title ? String(c.title).trim() : "";
+          var cidPrefix = c.conversationIdPrefix || "--";
+          var modelName = c.modelName ? String(c.modelName).trim() : "";
+          var subParts = [];
+          if (title && c.conversationIdPrefix) subParts.push('<span class="session-id">' + esc(cidPrefix) + '</span>');
+          if (modelName) {
+            if (subParts.length) subParts.push('<span class="session-sep" aria-hidden="true">·</span>');
+            subParts.push('<span class="session-model">' + esc(modelName) + '</span>');
+          }
+          var headHtml = title
+            ? '<div class="session-title" title="' + esc(title) + '">' + esc(title) + '</div>' +
+              (subParts.length ? '<div class="session-sub">' + subParts.join("") + '</div>' : '')
+            : '<div class="session-title mono" title="' + esc(cidPrefix) + '">' + esc(cidPrefix) + '</div>' +
+              (subParts.length ? '<div class="session-sub">' + subParts.join("") + '</div>' : '');
           var tok = c.totalInput == null ? "--" : (c.totalInput / 1000).toFixed(1) + "k / " + (c.ctxCap ? Math.round(c.ctxCap / 1000) + "k" : "512k");
           var cache = c.cacheHitPct == null ? "--" : Number(c.cacheHitPct).toFixed(1) + "%";
           var comp = c.compactionCount == null ? 0 : c.compactionCount;
           return '<div class="session-item">' +
             '<div class="session-top">' +
-              '<div><span class="session-id">' + esc(c.conversationIdPrefix || "--") + '</span>' +
-              (c.modelName ? ' <span class="session-model">' + esc(c.modelName) + '</span>' : '') + '</div>' +
-              '<span class="pill ' + (comp >= 4 ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
-                esc(hasPct ? pct.toFixed(1) + "%" : "--") + '</span>' +
+              '<div class="session-head">' + headHtml + '</div>' +
+              '<div class="session-badges">' +
+                '<span class="pill ' + (comp >= 4 ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
+                  esc(hasPct ? pct.toFixed(1) + "%" : "--") + '</span>' +
+              '</div>' +
             '</div>' +
             '<div class="session-bar"><div class="session-fill ' + cls + '" style="width:' + w.toFixed(1) + '%"></div></div>' +
             '<div class="session-meta">' +
