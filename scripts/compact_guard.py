@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.5.1: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.6.0: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -55,9 +55,10 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
+VALID_IDLE_COLD_READ_MODES = ("advise", "guard", "off")
 VALID_LANGUAGES = ("auto", "zh", "en")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -77,6 +78,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "coldMissMaxHitPct": 20,
     "accountSwitchGuard": "guard",
     "accountSwitchThreshold": "40%",
+    "idleColdReadMinutes": 0,
+    "idleColdReadMode": "advise",
+    "idleColdReadThreshold": "35%",
     "thresholdsByModel": {},
 }
 
@@ -97,6 +101,8 @@ _MODEL_OVERRIDE_KEYS = (
     "coldMissMaxHitPct",
     "maxCompactionsBeforeHandoff",
     "accountSwitchThreshold",
+    "idleColdReadThreshold",
+    "idleColdReadMinutes",
 )
 
 _PREVIEW_THRESHOLD_KEYS = (
@@ -106,6 +112,7 @@ _PREVIEW_THRESHOLD_KEYS = (
     "hardBrakeAt",
     "coldMissMinTokens",
     "accountSwitchThreshold",
+    "idleColdReadThreshold",
 )
 
 _THRESHOLD_KEYS = (
@@ -115,6 +122,7 @@ _THRESHOLD_KEYS = (
     "hardBrakeAt",
     "coldMissMinTokens",
     "accountSwitchThreshold",
+    "idleColdReadThreshold",
 )
 
 DEFAULT_CTX_CAP = 512_000
@@ -249,6 +257,36 @@ def _coerce_account_switch_mode(value: Any, default: str = "guard") -> str:
         return default
     text = str(value).strip().lower()
     return text if text in VALID_ACCOUNT_SWITCH_MODES else default
+
+
+def _coerce_idle_cold_read_mode(value: Any, default: str = "advise") -> str:
+    if value is None or isinstance(value, bool):
+        return default
+    text = str(value).strip().lower()
+    return text if text in VALID_IDLE_COLD_READ_MODES else default
+
+
+def _coerce_idle_cold_read_minutes(value: Any, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            return default
+        num = int(float(value))
+    else:
+        text = str(value).strip().lower()
+        if not text:
+            return default
+        if text in ("off", "false", "none", "null"):
+            return 0
+        try:
+            parsed = float(text)
+        except ValueError:
+            return default
+        if not math.isfinite(parsed):
+            return default
+        num = int(parsed)
+    return max(0, min(1440, num))
 
 
 def render_progress_bar(pct: float, width: int = 10) -> str:
@@ -670,6 +708,7 @@ def _load_config_with_sources(
         ("COMPACT_GUARD_HARD_BRAKE_AT", "hardBrakeAt"),
         ("COMPACT_GUARD_COLD_MISS_MIN_TOKENS", "coldMissMinTokens"),
         ("COMPACT_GUARD_ACCOUNT_SWITCH_THRESHOLD", "accountSwitchThreshold"),
+        ("COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD", "idleColdReadThreshold"),
     ]
     for env_key, cfg_key in thresh_envs:
         raw = os.environ.get(env_key)
@@ -730,6 +769,24 @@ def _load_config_with_sources(
     if raw_sw_guard is not None:
         cfg["accountSwitchGuard"] = raw_sw_guard.strip().lower()
         applied_envs.append("COMPACT_GUARD_ACCOUNT_SWITCH_GUARD")
+    raw_idle_min = _nonempty_env("COMPACT_GUARD_IDLE_COLD_READ_MINUTES")
+    if raw_idle_min is not None:
+        raw_idle_text = raw_idle_min.strip().lower()
+        if raw_idle_text in ("off", "false", "none", "null"):
+            cfg["idleColdReadMinutes"] = 0
+            applied_envs.append("COMPACT_GUARD_IDLE_COLD_READ_MINUTES")
+        else:
+            try:
+                parsed_idle = float(raw_idle_text)
+                if math.isfinite(parsed_idle) and 0 <= parsed_idle <= 1440:
+                    cfg["idleColdReadMinutes"] = int(parsed_idle)
+                    applied_envs.append("COMPACT_GUARD_IDLE_COLD_READ_MINUTES")
+            except ValueError:
+                pass
+    raw_idle_mode = _nonempty_env("COMPACT_GUARD_IDLE_COLD_READ_MODE")
+    if raw_idle_mode is not None:
+        cfg["idleColdReadMode"] = raw_idle_mode.strip().lower()
+        applied_envs.append("COMPACT_GUARD_IDLE_COLD_READ_MODE")
     raw_models = _nonempty_env("COMPACT_GUARD_THRESHOLDS_BY_MODEL")
     if raw_models is not None:
         try:
@@ -755,6 +812,12 @@ def _load_config_with_sources(
     cfg["desktopToast"] = bool(cfg.get("desktopToast", False))
     cfg["accountSwitchGuard"] = _coerce_account_switch_mode(
         cfg.get("accountSwitchGuard", "guard"), "guard"
+    )
+    cfg["idleColdReadMinutes"] = _coerce_idle_cold_read_minutes(
+        cfg.get("idleColdReadMinutes", 0), 0
+    )
+    cfg["idleColdReadMode"] = _coerce_idle_cold_read_mode(
+        cfg.get("idleColdReadMode", "advise"), "advise"
     )
     if not isinstance(cfg.get("thresholdsByModel"), dict):
         cfg["thresholdsByModel"] = {}
@@ -822,6 +885,10 @@ def resolve_effective_config_for_model(
                 effective[canonical] = max(0, int(val))
             except (TypeError, ValueError):
                 pass
+        elif canonical == "idleColdReadMinutes":
+            effective[canonical] = _coerce_idle_cold_read_minutes(
+                val, int(effective.get("idleColdReadMinutes", 0) or 0)
+            )
         elif canonical == "coldMissMaxHitPct":
             effective[canonical] = _coerce_hit_pct(val, float(effective.get("coldMissMaxHitPct", 20)))
         else:
@@ -1018,8 +1085,16 @@ def _safe_conversation_id(conversation_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(conversation_id or "")[:16]) or "conv"
 
 
+def _account_switch_claim_prefix(conversation_id: str) -> str:
+    return _safe_conversation_id(conversation_id)
+
+
 def _account_switch_claim_path(state_path: Path, conversation_id: str, switch_ts: float) -> Path:
-    return state_path.parent / f".agy_account_switch_{_safe_conversation_id(conversation_id)}_{int(switch_ts)}.claim"
+    return state_path.parent / f".agy_account_switch_{_account_switch_claim_prefix(conversation_id)}_{int(switch_ts)}.claim"
+
+
+def _idle_cold_claim_path(state_path: Path, conversation_id: str, last_call_ts: float) -> Path:
+    return state_path.parent / f".agy_idle_cold_{_account_switch_claim_prefix(conversation_id)}_{int(last_call_ts)}.claim"
 
 
 def _prune_fallback_state_files(
@@ -1050,7 +1125,7 @@ def _prune_fallback_state_files(
 
 
 def _atomic_write_json_file(
-    path: Path, data: Dict[str, Any], *, trailing_newline: bool = False
+    path: Path, data: Any, *, trailing_newline: bool = False
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -1163,6 +1238,155 @@ def _try_claim_account_switch(
         except OSError:
             pass
     return True
+
+
+def _try_claim_idle_cold(
+    state_path: Path,
+    conversation_id: str,
+    last_call_ts: float,
+    *,
+    now: Optional[float] = None,
+) -> bool:
+    try:
+        parent = state_path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        now_s = float(now) if now is not None else time.time()
+        for old_claim in parent.glob(".agy_idle_cold_*.claim"):
+            try:
+                if now_s - old_claim.stat().st_mtime > _ACCOUNT_SWITCH_CLAIM_MAX_AGE_S:
+                    old_claim.unlink()
+            except OSError:
+                pass
+        claim_path = _idle_cold_claim_path(state_path, conversation_id, last_call_ts)
+    except OSError:
+        return True
+    try:
+        fd = os.open(str(claim_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
+    try:
+        payload = json.dumps(
+            {
+                "owner": "compact-guard",
+                "plugin": "compact-guard",
+                "ts": _clean_timestamp(last_call_ts),
+                "claimedAt": _clean_timestamp(now_s),
+            }
+        ).encode("utf-8")
+        os.write(fd, payload)
+    except OSError:
+        return True
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return True
+
+
+_HISTORY_FILENAME = ".compact_guard_history.json"
+_HISTORY_MAX_ENTRIES = 20
+_HISTORY_ADVISORY_ACTIONS = ("sweet_spot", "hard_ceiling", "hard_brake")
+_HISTORY_COLD_READ_ACTIONS = (
+    "cold_miss",
+    "switch_blocked",
+    "switch_advised",
+    "idle_blocked",
+    "idle_advised",
+)
+
+
+def load_history(app_dir: Path) -> List[Dict[str, Any]]:
+    path = Path(app_dir) / _HISTORY_FILENAME
+    try:
+        if not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if isinstance(data, dict):
+        events = data.get("events")
+    elif isinstance(data, list):
+        events = data
+    else:
+        events = None
+    if not isinstance(events, list):
+        return []
+    return [e for e in events if isinstance(e, dict)][:_HISTORY_MAX_ENTRIES]
+
+
+def _record_history_event(
+    app_dir: Path, event: Dict[str, Any], max_entries: int = _HISTORY_MAX_ENTRIES
+) -> None:
+    try:
+        if not isinstance(event, dict):
+            return
+        try:
+            ts = round(float(event.get("ts", time.time())), 3)
+        except (TypeError, ValueError):
+            ts = round(time.time(), 3)
+        try:
+            pct_val = round(float(event.get("pct", 0.0)), 1)
+        except (TypeError, ValueError):
+            pct_val = 0.0
+        hit_raw = event.get("cacheHitPct")
+        try:
+            hit_val: Optional[float] = (
+                None if hit_raw is None else round(float(hit_raw), 1)
+            )
+        except (TypeError, ValueError):
+            hit_val = None
+        try:
+            total_val = int(event.get("totalInput", 0))
+        except (TypeError, ValueError):
+            total_val = 0
+        try:
+            cap_val = int(event.get("ctxCap", DEFAULT_CTX_CAP))
+        except (TypeError, ValueError):
+            cap_val = DEFAULT_CTX_CAP
+        clean = {
+            "ts": ts,
+            "cidPrefix": str(event.get("cidPrefix") or "")[:12],
+            "action": str(event.get("action") or ""),
+            "tier": str(event.get("tier") or ""),
+            "pct": pct_val,
+            "totalInput": total_val,
+            "ctxCap": cap_val,
+            "cacheHitPct": hit_val,
+        }
+        events = load_history(app_dir)
+        events.insert(0, clean)
+        limit = max(0, int(max_entries))
+        events = events[:limit]
+        _atomic_write_json_file(Path(app_dir) / _HISTORY_FILENAME, events)
+    except Exception:
+        pass
+
+
+def summarize_history(events: List[Dict[str, Any]]) -> Dict[str, int]:
+    advisories = 0
+    cold_reads_guarded = 0
+    handoffs = 0
+    total = 0
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        total += 1
+        action = str(event.get("action") or "")
+        if action in _HISTORY_ADVISORY_ACTIONS:
+            advisories += 1
+        if action in _HISTORY_COLD_READ_ACTIONS:
+            cold_reads_guarded += 1
+        if action == "handoff":
+            handoffs += 1
+    return {
+        "totalEvents": total,
+        "advisories": advisories,
+        "coldReadsGuarded": cold_reads_guarded,
+        "handoffs": handoffs,
+    }
 
 
 def _auto_compact_notified_handoff(
@@ -1431,6 +1655,310 @@ def _account_switch_at_compaction_limit(metrics: Dict[str, Any], cfg: Dict[str, 
     return max_comp > 0 and compactions >= max_comp
 
 
+def _is_idle_cold_tier(tier: str) -> bool:
+    return tier in ("idle_high", "idle_handoff") or tier.startswith("idle_cold_")
+
+
+def _idle_cold_subtier(tier: str) -> str:
+    if tier in ("handoff", "idle_handoff"):
+        return "handoff"
+    if tier.startswith("idle_cold_"):
+        sub = tier[len("idle_cold_"):]
+        if sub in ("high", "handoff"):
+            return sub
+    return "high"
+
+
+def _fmt_idle_minutes(minutes: Any) -> str:
+    try:
+        m = float(minutes)
+    except (TypeError, ValueError):
+        m = 0.0
+    if not math.isfinite(m) or m < 0:
+        m = 0.0
+    if abs(m - round(m)) < 0.05:
+        return str(int(round(m)))
+    return f"{m:.1f}"
+
+
+def _resolve_idle_threshold(
+    cfg: Dict[str, Any],
+    resolved: Optional[Dict[str, Optional[int]]],
+    ctx_cap: int,
+) -> Optional[int]:
+    if isinstance(resolved, dict) and "idleColdReadThreshold" in resolved:
+        return resolved.get("idleColdReadThreshold")
+    return parse_threshold(cfg.get("idleColdReadThreshold", "35%"), ctx_cap)
+
+
+def build_idle_cold_read_notice(
+    tier: str,
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    cfg: Dict[str, Any],
+    resolved: Optional[Dict[str, Optional[int]]] = None,
+    idle_minutes: Optional[float] = None,
+    mode: Optional[str] = None,
+    at_handoff: Optional[bool] = None,
+    blocking: Optional[bool] = None,
+) -> str:
+    style = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
+    if style == "off":
+        return ""
+    ctx_cap = max(1, int(metrics.get("ctxCap", DEFAULT_CTX_CAP)))
+    used_k = _fmt_k(int(metrics.get("totalInput", 0)))
+    cap_k = f"{ctx_cap // 1000}k"
+    compactions = int(metrics.get("compactionCount", 0))
+    pct_i = int(round(pct))
+    bar = render_progress_bar(pct, width=10)
+    eff_mode = _coerce_idle_cold_read_mode(
+        mode if mode is not None else cfg.get("idleColdReadMode", "advise"), "advise"
+    )
+    blocking = bool(blocking) if blocking is not None else eff_mode == "guard"
+    if idle_minutes is None:
+        try:
+            idle_min = float(cfg.get("idleColdReadMinutes", 0) or 0)
+        except (TypeError, ValueError):
+            idle_min = 0.0
+    else:
+        try:
+            idle_min = float(idle_minutes)
+        except (TypeError, ValueError):
+            idle_min = 0.0
+    dur = _fmt_idle_minutes(idle_min)
+    sub = (
+        "handoff"
+        if (at_handoff if at_handoff is not None else _idle_cold_subtier(tier) == "handoff")
+        else "high"
+    )
+    idle_tok = _resolve_idle_threshold(cfg, resolved, ctx_cap)
+    idle_lbl = format_threshold_label(
+        cfg.get("idleColdReadThreshold", "35%"), idle_tok, ctx_cap
+    )
+    note_zh = f"（≥ `{idle_lbl}`）" if idle_tok is not None else ""
+    note_en = f" (`≥ {idle_lbl}`)" if idle_tok is not None else ""
+
+    if style == "card":
+        if lang == "zh":
+            if sub == "handoff":
+                head = "闲置冷读保护（建议交接）" if blocking else "闲置冷读提醒（建议交接）"
+                cause = (
+                    f"且已达压缩上限（已压 `{compactions}` 次）"
+                    if at_handoff
+                    else "且上下文已达硬上限"
+                )
+                if blocking:
+                    body = (
+                        f"检测到长时间闲置（已闲置 {dur} 分钟）{cause}，服务端 KV 缓存可能已过期，"
+                        "继续发送将触发高额 0% 冷读；本轮已暂停发送，建议直接 `handoff` 开新对话，"
+                        "或先 `/compact <下一步>` 后重新发送"
+                    )
+                else:
+                    body = (
+                        f"检测到长时间闲置（已闲置 {dur} 分钟）{cause}，服务端 KV 缓存可能已过期，"
+                        "继续发送将触发高额 0% 冷读；建议直接 `handoff` 开新对话，或先 `/compact <下一步>`"
+                        "（当前为 advise 模式，不拦截发送）"
+                    )
+                return (
+                    f"> [!IMPORTANT]\n"
+                    f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已闲置 {dur} 分钟 · 已压 `{compactions}` 次  \n"
+                    f"> {body}"
+                )
+            if blocking:
+                head = "闲置冷读保护"
+                body = (
+                    f"检测到长时间闲置（已闲置 {dur} 分钟）且上下文较高{note_zh}，服务端 KV 缓存可能已过期，"
+                    "继续发送将触发高额 0% 冷读；本轮已暂停发送，建议先 `/compact <下一步>` 压缩后再继续，"
+                    "重新发送即可放行"
+                )
+            else:
+                head = "闲置冷读提醒"
+                body = (
+                    f"检测到长时间闲置（已闲置 {dur} 分钟）且上下文较高{note_zh}，服务端 KV 缓存可能已过期，"
+                    "继续发送将触发高额 0% 冷读；建议先 `/compact <下一步>` 压缩后再继续"
+                    "（当前为 advise 模式，不拦截发送）"
+                )
+            return (
+                f"> [!WARNING]\n"
+                f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已闲置 {dur} 分钟  \n"
+                f"> {body}"
+            )
+
+        if sub == "handoff":
+            head = "Idle Cold-Read Guard (Handoff)" if blocking else "Idle Cold-Read Alert (Handoff)"
+            cause = (
+                f"at the compaction limit ({compactions} compactions)"
+                if at_handoff
+                else "with context at the hard ceiling"
+            )
+            if blocking:
+                body = (
+                    f"Long idle detected (idle {dur}m) {cause}; the server KV prompt cache may have expired, "
+                    f"so sending now would trigger an expensive 0% cold read. This send was paused — prefer a fresh "
+                    "`handoff`, or run `/compact <next-step>` then resend"
+                )
+            else:
+                body = (
+                    f"Long idle detected (idle {dur}m) {cause}; the server KV prompt cache may have expired, "
+                    "so sending now would trigger an expensive 0% cold read — prefer a fresh `handoff` or run "
+                    "`/compact <next-step>` (advise mode: not blocking)"
+                )
+            return (
+                f"> [!IMPORTANT]\n"
+                f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · idle {dur}m · compactions `{compactions}`  \n"
+                f"> {body}"
+            )
+        if blocking:
+            head = "Idle Cold-Read Guard"
+            body = (
+                f"Long idle detected (idle {dur}m) with high context{note_en}; the server KV prompt cache may have expired, "
+                "so sending now would trigger an expensive 0% cold read. This send was paused once — run `/compact <next-step>` "
+                "to rebuild a small cache, or resend to continue"
+            )
+        else:
+            head = "Idle Cold-Read Alert"
+            body = (
+                f"Long idle detected (idle {dur}m) with high context{note_en}; the server KV prompt cache may have expired, "
+                "so sending now would trigger an expensive 0% cold read — run `/compact <next-step>` now "
+                "(advise mode: not blocking)"
+            )
+        return (
+            f"> [!WARNING]\n"
+            f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · idle {dur}m  \n"
+            f"> {body}"
+        )
+
+    if style == "compact":
+        if lang == "zh":
+            if sub == "handoff":
+                if blocking:
+                    return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已闲置 {dur} 分钟 · 闲置冷读保护，已拦截，建议 `handoff`"
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已闲置 {dur} 分钟 · 闲置冷读提醒（advise，不拦截），建议 `handoff`"
+            if blocking:
+                return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已闲置 {dur} 分钟 · 闲置冷读保护，已拦截，建议 `/compact`"
+            return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已闲置 {dur} 分钟 · 闲置冷读提醒，建议立即 `/compact`"
+
+        if sub == "handoff":
+            if blocking:
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · idle {dur}m · idle cold-read guard, paused — prefer `handoff`"
+            return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · idle {dur}m · idle cold-read alert (advise) — prefer `handoff`"
+        if blocking:
+            return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · idle {dur}m · idle cold-read guard, paused — run `/compact`"
+        return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · idle {dur}m · idle cold-read alert, run `/compact`"
+
+    # style == "detailed"
+    if lang == "zh":
+        stats = f"`{used_k} / {cap_k}`（**{pct_i}%**）· 已压缩 `{compactions}` 次"
+        if sub == "handoff":
+            head = "闲置冷读保护" if blocking else "闲置冷读提醒"
+            if blocking:
+                action = (
+                    "服务端 KV 缓存已可能过期，继续发送将触发高额 0% 冷读，本轮已暂停；"
+                    "建议直接 `handoff` 开新对话，或执行 `/compact <下一步指令>` 后重新发送（零 Token 注入）。"
+                )
+            else:
+                action = (
+                    "服务端 KV 缓存已可能过期，继续发送将触发高额 0% 冷读；"
+                    "建议直接 `handoff` 开新对话，或先执行 `/compact <下一步指令>`（当前为 advise 模式不拦截发送）。"
+                )
+            return (
+                f"**[Compact Guard] 检测到长时间闲置（已闲置 {dur} 分钟），{head}**\n"
+                f"- 当前上下文：{stats}\n"
+                f"- {action}"
+            )
+        head = "闲置冷读保护" if blocking else "闲置冷读提醒"
+        if blocking:
+            action = (
+                "服务端 KV 缓存已可能过期，继续发送将触发高额 0% 冷读；本轮发送已暂停一次，"
+                "请先执行 `/compact <下一步指令>` 压缩后再继续，或重新发送消息继续（零 Token 注入，不阻断缓存）。"
+            )
+        else:
+            action = (
+                "服务端 KV 缓存已可能过期，继续发送将触发高额 0% 冷读；"
+                "建议先执行 `/compact <下一步指令>` 压缩后再继续（当前 advise 模式不拦截发送）。"
+            )
+        return (
+            f"**[Compact Guard] 检测到长时间闲置（已闲置 {dur} 分钟）且上下文较高（{head}）**\n"
+            f"- 当前上下文：{stats}\n"
+            f"- {action}"
+        )
+
+    stats = f"`{used_k} / {cap_k}` (**{pct_i}%**) · compactions `{compactions}`"
+    if sub == "handoff":
+        head = "idle cold-read guard" if blocking else "idle cold-read alert"
+        if blocking:
+            action = (
+                "The server KV prompt cache may have expired and continuing would trigger a costly 0% cold read, "
+                "so this send was paused; prefer a fresh `handoff` or run `/compact <next-step>` then resend. *(0 tokens injected.)*"
+            )
+        else:
+            action = (
+                "The server KV prompt cache may have expired and continuing would trigger a costly 0% cold read; "
+                "prefer a fresh `handoff` or run `/compact <next-step>` (advise mode: not blocking). *(0 tokens injected.)*"
+            )
+        return (
+            f"**[Compact Guard] Long idle detected (idle {dur}m) ({head})**\n"
+            f"- Current context: {stats}\n"
+            f"- {action}"
+        )
+    head = "idle cold-read guard" if blocking else "idle cold-read alert"
+    if blocking:
+        action = (
+            "The server KV prompt cache may have expired and continuing would trigger a costly 0% cold read; "
+            "this send was paused once — run `/compact <next-step>` to shrink the cache, or resend to continue. *(0 tokens injected.)*"
+        )
+    else:
+        action = (
+            "The server KV prompt cache may have expired and continuing would trigger a costly 0% cold read; "
+            "run `/compact <next-step>` now to shrink the cache (advise mode: not blocking). *(0 tokens injected.)*"
+        )
+    return (
+        f"**[Compact Guard] Long idle detected (idle {dur}m) with high context ({head})**\n"
+        f"- Current context: {stats}\n"
+        f"- {action}"
+    )
+
+
+def build_idle_cold_block_message(
+    tier: str,
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    idle_minutes: float,
+    *,
+    at_handoff: Optional[bool] = None,
+) -> str:
+    used_k = _fmt_k(int(metrics.get("totalInput", 0)))
+    cap_k = f"{int(metrics.get('ctxCap', DEFAULT_CTX_CAP)) // 1000}k"
+    pct_i = int(round(pct))
+    dur = _fmt_idle_minutes(idle_minutes)
+    sub = (
+        "handoff"
+        if (at_handoff if at_handoff is not None else _idle_cold_subtier(tier) == "handoff")
+        else "high"
+    )
+    if lang == "zh":
+        cause = "且已达压缩上限" if sub == "handoff" else "且当前上下文较高"
+        tail = "建议直接 `handoff` 开新对话，或输入 `/compact <下一步>`" if sub == "handoff" else "建议先输入 `/compact <下一步>`"
+        return (
+            f"[Compact Guard 闲置冷读保护] 检测到长时间闲置（已闲置 {dur} 分钟），{cause}"
+            f"（{used_k} / {cap_k}，{pct_i}%）。为避免高额冷读消耗，本轮已拦截发送——"
+            f"{tail}；若仍需直接继续，重新发送消息即可自动放行。"
+        )
+    cause = "at the compaction limit" if sub == "handoff" else "with high context"
+    tail = (
+        "prefer a fresh `handoff` or run `/compact <next-step>`"
+        if sub == "handoff"
+        else "run `/compact <next-step>`"
+    )
+    return (
+        f"[Compact Guard Idle Cold-Read Guard] Long idle detected (idle {dur}m) {cause} "
+        f"({used_k} / {cap_k}, {pct_i}%). Paused this send to avoid a costly 0% cold read — "
+        f"{tail}, or resend your message to continue."
+    )
+
+
 def _build_account_switch_markdown(
     tier: str,
     metrics: Dict[str, Any],
@@ -1671,6 +2199,8 @@ def build_notice_markdown(
         return ""
     if _is_account_switch_tier(tier):
         return _build_account_switch_markdown(tier, metrics, pct, lang, cfg, resolved, style)
+    if _is_idle_cold_tier(tier):
+        return build_idle_cold_read_notice(tier, metrics, pct, lang, cfg, resolved)
 
     ctx_cap = int(metrics["ctxCap"])
     used_k = _fmt_k(metrics["totalInput"])
@@ -1884,6 +2414,10 @@ def build_toast_content(
     pct: float,
     lang: str,
     cfg: Dict[str, Any],
+    *,
+    idle_minutes: Optional[float] = None,
+    mode: Optional[str] = None,
+    at_handoff: Optional[bool] = None,
 ) -> Tuple[str, str]:
     ctx_cap = int(metrics["ctxCap"])
     used_k = _fmt_k(metrics["totalInput"])
@@ -1903,6 +2437,79 @@ def build_toast_content(
         return (
             f"Compact Guard · Hard Brake ({pct_i}%)",
             f"{used_k} / {cap_k} · paused once · run /compact or resend",
+        )
+
+    if _is_idle_cold_tier(tier):
+        sub = (
+            "handoff"
+            if (
+                at_handoff
+                if at_handoff is not None
+                else _idle_cold_subtier(tier) == "handoff"
+            )
+            else "high"
+        )
+        eff_mode = _coerce_idle_cold_read_mode(
+            mode if mode is not None else cfg.get("idleColdReadMode", "advise"), "advise"
+        )
+        blocking = eff_mode == "guard"
+        if idle_minutes is None:
+            try:
+                idle_val = float(cfg.get("idleColdReadMinutes", 0) or 0)
+            except (TypeError, ValueError):
+                idle_val = 0.0
+        else:
+            try:
+                idle_val = float(idle_minutes)
+            except (TypeError, ValueError):
+                idle_val = 0.0
+        dur = _fmt_idle_minutes(idle_val)
+        if lang == "zh":
+            if sub == "handoff":
+                head = "闲置冷读保护（建议交接）" if blocking else "闲置冷读提醒（建议交接）"
+                action = (
+                    "已拦截 · 建议 handoff 或 /compact 后重发"
+                    if blocking
+                    else "建议 handoff 或 /compact 后重发"
+                )
+                return (
+                    f"Compact Guard · {head} ({pct_i}%)",
+                    f"{used_k} / {cap_k} · 已闲置 {dur} 分钟 · {action}",
+                )
+            title = (
+                "Compact Guard · 闲置冷读保护"
+                if blocking
+                else "Compact Guard · 闲置冷读提醒"
+            )
+            action = "已拦截 · 建议 /compact 后重发" if blocking else "建议立即 /compact"
+            return (
+                f"{title} ({pct_i}%)",
+                f"{used_k} / {cap_k} · 已闲置 {dur} 分钟 · {action}",
+            )
+        if sub == "handoff":
+            head = (
+                "Idle Cold-Read Guard (Handoff)"
+                if blocking
+                else "Idle Cold-Read Alert (Handoff)"
+            )
+            action = (
+                "paused · prefer handoff or /compact then resend"
+                if blocking
+                else "prefer handoff or /compact then resend"
+            )
+            return (
+                f"Compact Guard · {head} ({pct_i}%)",
+                f"{used_k} / {cap_k} · idle {dur}m · {action}",
+            )
+        title = (
+            "Compact Guard · Idle Cold-Read Guard"
+            if blocking
+            else "Compact Guard · Idle Cold-Read Alert"
+        )
+        action = "paused · run /compact then resend" if blocking else "run /compact now"
+        return (
+            f"{title} ({pct_i}%)",
+            f"{used_k} / {cap_k} · idle {dur}m · {action}",
         )
 
     if _is_account_switch_tier(tier):
@@ -2197,6 +2804,47 @@ def evaluate_hook(
                     )
                 except Exception:
                     pass
+        try:
+            compact_metrics = read_conversation_metrics(app_dir, conversation_id)
+        except Exception:
+            compact_metrics = None
+        if isinstance(compact_metrics, dict):
+            compact_last_ts = compact_metrics.get("lastLlmCallTs")
+            if compact_last_ts is not None:
+                compact_model = str(
+                    compact_metrics.get("modelName") or payload.get("modelName") or ""
+                ).strip()
+                compact_cfg = resolve_effective_config_for_model(base_cfg, compact_model)
+                compact_idle_mode = _coerce_idle_cold_read_mode(
+                    compact_cfg.get("idleColdReadMode", "advise"), "advise"
+                )
+                compact_idle_minutes = _coerce_idle_cold_read_minutes(
+                    compact_cfg.get("idleColdReadMinutes", 0), 0
+                )
+                if compact_idle_mode != "off" and compact_idle_minutes > 0:
+                    try:
+                        idle_state_path = _state_file_path(payload, app_dir)
+                        idle_all_state = _load_state(idle_state_path)
+                        idle_conv = idle_all_state.get(conversation_id)
+                        if not isinstance(idle_conv, dict):
+                            idle_conv = {}
+                        idle_manual = dict(idle_conv)
+                        idle_manual["idleColdReadHandledLastCallTs"] = compact_last_ts
+                        idle_manual["idleColdReadLastAction"] = "manual_compact"
+                        idle_manual["updatedAt"] = now_ts
+                        idle_all_state[conversation_id] = idle_manual
+                        _persist_state(idle_state_path, idle_all_state)
+                        try:
+                            _try_claim_idle_cold(
+                                idle_state_path,
+                                conversation_id,
+                                float(compact_last_ts),
+                                now=now_epoch,
+                            )
+                        except Exception:
+                            pass
+                    except Exception:
+                        pass
         return {}
 
     if base_cfg.get("skipSubagents", True) and is_subagent_conversation(app_dir, conversation_id):
@@ -2224,6 +2872,9 @@ def evaluate_hook(
         "coldMissMinTokens": parse_threshold(eff_cfg.get("coldMissMinTokens"), ctx_cap),
         "accountSwitchThreshold": parse_threshold(
             eff_cfg.get("accountSwitchThreshold", "40%"), ctx_cap
+        ),
+        "idleColdReadThreshold": parse_threshold(
+            eff_cfg.get("idleColdReadThreshold", "35%"), ctx_cap
         ),
     }
 
@@ -2342,6 +2993,20 @@ def evaluate_hook(
                 if should_block and not saved_ok:
                     return {}
 
+                _record_history_event(
+                    app_dir,
+                    {
+                        "ts": now_epoch,
+                        "cidPrefix": conversation_id[:12],
+                        "action": "switch_blocked" if should_block else "switch_advised",
+                        "tier": tier,
+                        "pct": round(pct, 1),
+                        "totalInput": total_input,
+                        "ctxCap": ctx_cap,
+                        "cacheHitPct": round(cache_hit_pct, 1),
+                    },
+                )
+
                 tier_key = f"account_switch_{tier}"
                 if desktop_toast:
                     toast_title, toast_body = build_toast_content(
@@ -2398,6 +3063,221 @@ def evaluate_hook(
                         }
                 return {}
 
+    # Optional long-idle / KV-cache TTL cold-read guard (account-switch takes priority)
+    idle_mode = _coerce_idle_cold_read_mode(eff_cfg.get("idleColdReadMode", "advise"), "advise")
+    idle_minutes = _coerce_idle_cold_read_minutes(eff_cfg.get("idleColdReadMinutes", 0), 0)
+    idle_tok = resolved.get("idleColdReadThreshold")
+    if (
+        idle_mode != "off"
+        and idle_minutes > 0
+        and last_llm_call_ts is not None
+        and total_input > 0
+        and idle_tok is not None
+        and total_input >= idle_tok
+    ):
+        last_call_ts_f: Optional[float] = None
+        try:
+            last_call_ts_f = float(last_llm_call_ts)
+        except (TypeError, ValueError):
+            last_call_ts_f = None
+        if (
+            last_call_ts_f is not None
+            and (now_epoch - last_call_ts_f) >= idle_minutes * 60
+        ):
+            try:
+                idle_handled_ts = float(conv_state.get("idleColdReadHandledLastCallTs") or 0.0)
+            except (TypeError, ValueError):
+                idle_handled_ts = 0.0
+            if idle_handled_ts < last_call_ts_f - 1.0:
+                at_handoff = max_comp > 0 and compactions >= max_comp
+                hard_tok_idle = resolved["hardCeiling"]
+                is_very_high = (
+                    hard_tok_idle is not None
+                    and total_input >= max(idle_tok, hard_tok_idle)
+                ) or at_handoff
+                tier = "handoff" if is_very_high else "high"
+                should_block = idle_mode == "guard"
+                notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
+                desktop_toast = bool(eff_cfg.get("desktopToast", False))
+                silent_advise = (
+                    idle_mode == "advise" and notice_style == "off" and not desktop_toast
+                )
+
+                if silent_advise:
+                    claimed = True
+                else:
+                    try:
+                        claimed = _try_claim_idle_cold(
+                            state_path, conversation_id, last_call_ts_f, now=now_epoch
+                        )
+                    except Exception:
+                        claimed = True
+
+                idle_elapsed_minutes = round((now_epoch - last_call_ts_f) / 60.0, 1)
+
+                if not claimed:
+                    try:
+                        dedup_state = dict(conv_state)
+                        dedup_state.update(
+                            {
+                                "idleColdReadHandledLastCallTs": last_llm_call_ts,
+                                "idleColdReadLastAction": "deduped_by_sibling",
+                                "idleColdReadLastMinutes": idle_elapsed_minutes,
+                                "updatedAt": now_ts,
+                                "compactionCount": compactions,
+                                "lastPct": round(pct, 1),
+                                "notified": notified,
+                                "hardBrakeUsed": brake_used,
+                            }
+                        )
+                        all_state[conversation_id] = dedup_state
+                        _persist_state(state_path, all_state)
+                    except Exception:
+                        pass
+                    return {}
+
+                action = "idle_blocked" if should_block else "idle_advised"
+                saved_ok = False
+                try:
+                    idle_state = dict(conv_state)
+                    idle_state.update(
+                        {
+                            "idleColdReadHandledLastCallTs": last_llm_call_ts,
+                            "idleColdReadLastTier": tier,
+                            "idleColdReadLastAction": action,
+                            "idleColdReadLastMinutes": idle_elapsed_minutes,
+                            "lastNotifiedAt": now_ts,
+                            "lastNotifiedTier": f"idle_{tier}",
+                            "updatedAt": now_ts,
+                            "compactionCount": compactions,
+                            "lastPct": round(pct, 1),
+                            "notified": notified,
+                            "hardBrakeUsed": brake_used,
+                        }
+                    )
+                    all_state[conversation_id] = idle_state
+                    saved_ok = _persist_state(state_path, all_state)
+                except Exception:
+                    saved_ok = False
+                if should_block and not saved_ok:
+                    return {}
+
+                _record_history_event(
+                    app_dir,
+                    {
+                        "ts": now_epoch,
+                        "cidPrefix": conversation_id[:12],
+                        "action": action,
+                        "tier": tier,
+                        "pct": round(pct, 1),
+                        "totalInput": total_input,
+                        "ctxCap": ctx_cap,
+                        "cacheHitPct": round(cache_hit_pct, 1),
+                    },
+                )
+
+                tier_key = f"idle_{tier}"
+                if desktop_toast:
+                    try:
+                        toast_title, toast_body = build_toast_content(
+                            tier_key,
+                            metrics,
+                            pct,
+                            lang,
+                            eff_cfg,
+                            idle_minutes=idle_elapsed_minutes,
+                            mode=idle_mode,
+                            at_handoff=at_handoff,
+                        )
+                        sender = toast_sender if toast_sender is not None else send_desktop_toast
+                        sender(toast_title, toast_body)
+                    except Exception:
+                        pass
+
+                if should_block:
+                    if notice_style == "off":
+                        return {
+                            "injectSteps": [
+                                {
+                                    "errorMessage": {
+                                        "userMessage": build_idle_cold_block_message(
+                                            tier,
+                                            metrics,
+                                            pct,
+                                            lang,
+                                            idle_elapsed_minutes,
+                                            at_handoff=at_handoff,
+                                        )
+                                    }
+                                }
+                            ],
+                            "terminationBehavior": "terminate",
+                        }
+                    markdown = build_idle_cold_read_notice(
+                        tier_key,
+                        metrics,
+                        pct,
+                        lang,
+                        eff_cfg,
+                        resolved,
+                        idle_minutes=idle_elapsed_minutes,
+                        mode=idle_mode,
+                        at_handoff=at_handoff,
+                    )
+                    if markdown:
+                        return {
+                            "injectSteps": [
+                                {
+                                    "systemMessage": {
+                                        "systemMessage": "",
+                                        "metadata": {"user_markdown": markdown},
+                                    }
+                                }
+                            ],
+                            "terminationBehavior": "terminate",
+                        }
+                    return {
+                        "injectSteps": [
+                            {
+                                "errorMessage": {
+                                    "userMessage": build_idle_cold_block_message(
+                                        tier,
+                                        metrics,
+                                        pct,
+                                        lang,
+                                        idle_elapsed_minutes,
+                                        at_handoff=at_handoff,
+                                    )
+                                }
+                            }
+                        ],
+                        "terminationBehavior": "terminate",
+                    }
+                if notice_style != "off":
+                    markdown = build_idle_cold_read_notice(
+                        tier_key,
+                        metrics,
+                        pct,
+                        lang,
+                        eff_cfg,
+                        resolved,
+                        idle_minutes=idle_elapsed_minutes,
+                        mode=idle_mode,
+                        at_handoff=at_handoff,
+                    )
+                    if markdown:
+                        return {
+                            "injectSteps": [
+                                {
+                                    "systemMessage": {
+                                        "systemMessage": "",
+                                        "metadata": {"user_markdown": markdown},
+                                    }
+                                }
+                            ]
+                        }
+                return {}
+
     # Optional opt-in hard brake (once per cycle)
     brake_tok = resolved["hardBrakeAt"]
     if eff_cfg.get("hardBrake", False) and not brake_used and brake_tok is not None and total_input >= brake_tok:
@@ -2415,6 +3295,19 @@ def evaluate_hook(
         )
         all_state[conversation_id] = brake_state
         _save_state(state_path, all_state)
+        _record_history_event(
+            app_dir,
+            {
+                "ts": now_epoch,
+                "cidPrefix": conversation_id[:12],
+                "action": "hard_brake",
+                "tier": "hard_brake",
+                "pct": round(pct, 1),
+                "totalInput": total_input,
+                "ctxCap": ctx_cap,
+                "cacheHitPct": round(cache_hit_pct, 1),
+            },
+        )
         if eff_cfg.get("desktopToast", False):
             toast_title, toast_body = build_toast_content("hard_brake", metrics, pct, lang, eff_cfg)
             sender = toast_sender if toast_sender is not None else send_desktop_toast
@@ -2526,6 +3419,20 @@ def evaluate_hook(
 
     if tier_to_emit is None:
         return {}
+
+    _record_history_event(
+        app_dir,
+        {
+            "ts": now_epoch,
+            "cidPrefix": conversation_id[:12],
+            "action": tier_to_emit,
+            "tier": tier_to_emit,
+            "pct": round(pct, 1),
+            "totalInput": total_input,
+            "ctxCap": ctx_cap,
+            "cacheHitPct": round(cache_hit_pct, 1),
+        },
+    )
 
     if eff_cfg.get("desktopToast", False):
         toast_title, toast_body = build_toast_content(tier_to_emit, metrics, pct, lang, eff_cfg)
@@ -2720,6 +3627,92 @@ def _resolve_preview_map(cfg: Dict[str, Any], ctx_cap: int) -> Dict[str, str]:
     }
 
 
+def compute_health_warnings(
+    cfg: Dict[str, Any],
+    *,
+    ls_log_found: Optional[bool] = None,
+    ctx_cap: int = DEFAULT_CTX_CAP,
+) -> List[Dict[str, str]]:
+    warnings: List[Dict[str, str]] = []
+    if not isinstance(cfg, dict):
+        return warnings
+    cap = max(1, int(ctx_cap))
+    reset_raw = cfg.get("resetBelow")
+    sweet_raw = cfg.get("sweetSpot")
+    hard_raw = cfg.get("hardCeiling")
+    sw_raw = cfg.get("accountSwitchThreshold", "40%")
+    reset_tok = parse_threshold(reset_raw, cap)
+    sweet_tok = parse_threshold(sweet_raw, cap)
+    hard_tok = parse_threshold(hard_raw, cap)
+    sw_tok = parse_threshold(sw_raw, cap)
+    sw_mode = _coerce_account_switch_mode(cfg.get("accountSwitchGuard", "guard"), "guard")
+    idle_minutes = _coerce_idle_cold_read_minutes(cfg.get("idleColdReadMinutes", 0), 0)
+    idle_mode = _coerce_idle_cold_read_mode(cfg.get("idleColdReadMode", "advise"), "advise")
+    idle_tok = parse_threshold(cfg.get("idleColdReadThreshold", "35%"), cap)
+
+    if reset_tok is not None and sweet_tok is not None and reset_tok >= sweet_tok:
+        reset_lbl = format_threshold_label(reset_raw, reset_tok, cap)
+        sweet_lbl = format_threshold_label(sweet_raw, sweet_tok, cap)
+        warnings.append(
+            {
+                "code": "reset_above_sweet",
+                "severity": "warn",
+                "en": f"resetBelow ({reset_lbl}) is at or above sweetSpot ({sweet_lbl}); fresh sweet-spot notices will be reset right after compaction.",
+                "zh": f"resetBelow（{reset_lbl}）大于或等于 sweetSpot（{sweet_lbl}），压缩后甜品区提醒会被立即重置。",
+            }
+        )
+    if sweet_tok is not None and hard_tok is not None and sweet_tok >= hard_tok:
+        sweet_lbl = format_threshold_label(sweet_raw, sweet_tok, cap)
+        hard_lbl = format_threshold_label(hard_raw, hard_tok, cap)
+        warnings.append(
+            {
+                "code": "sweet_above_hard",
+                "severity": "warn",
+                "en": f"sweetSpot ({sweet_lbl}) is at or above hardCeiling ({hard_lbl}); the hard ceiling will shadow sweet-spot notices.",
+                "zh": f"sweetSpot（{sweet_lbl}）大于或等于 hardCeiling（{hard_lbl}），硬上限会覆盖甜品区提醒。",
+            }
+        )
+    if sw_mode != "off" and sw_tok is not None and hard_tok is not None and sw_tok > hard_tok:
+        sw_lbl = format_threshold_label(sw_raw, sw_tok, cap)
+        hard_lbl = format_threshold_label(hard_raw, hard_tok, cap)
+        warnings.append(
+            {
+                "code": "switch_above_hard",
+                "severity": "warn",
+                "en": f"accountSwitchThreshold ({sw_lbl}) is above hardCeiling ({hard_lbl}); account-switch guard will only trigger after the hard ceiling.",
+                "zh": f"accountSwitchThreshold（{sw_lbl}）高于 hardCeiling（{hard_lbl}），换号冷读保护只会在超过硬上限后才触发。",
+            }
+        )
+    if sw_mode != "off" and ls_log_found is False:
+        warnings.append(
+            {
+                "code": "ls_log_missing",
+                "severity": "warn",
+                "en": "Account-switch guard is enabled but language_server.log was not found; set COMPACT_GUARD_LS_LOG_PATH or check the log path.",
+                "zh": "换号冷读保护已启用，但未找到 language_server.log；请设置 COMPACT_GUARD_LS_LOG_PATH 或检查日志路径。",
+            }
+        )
+    if idle_minutes > 0 and idle_mode == "off":
+        warnings.append(
+            {
+                "code": "idle_mode_off_with_minutes",
+                "severity": "warn",
+                "en": f"idleColdReadMinutes is {idle_minutes} but idleColdReadMode is 'off'; the idle cold-read guard will never fire.",
+                "zh": f"idleColdReadMinutes 为 {idle_minutes}，但 idleColdReadMode 为 off，闲置冷读保护不会生效。",
+            }
+        )
+    if idle_minutes > 0 and idle_mode != "off" and idle_tok is None:
+        warnings.append(
+            {
+                "code": "idle_threshold_off_with_minutes",
+                "severity": "warn",
+                "en": "idleColdReadMinutes is enabled but idleColdReadThreshold resolves to off; the idle cold-read guard will never fire.",
+                "zh": "idleColdReadMinutes 已启用，但 idleColdReadThreshold 解析为 off，闲置冷读保护不会生效。",
+            }
+        )
+    return warnings
+
+
 def build_doctor_report(
     plugin_root: Optional[Path] = None,
     workspace_dir: Optional[Path] = None,
@@ -2766,6 +3759,10 @@ def build_doctor_report(
         cfg.get("accountSwitchGuard", "guard"), "guard"
     )
     account_sw_threshold = cfg.get("accountSwitchThreshold", "40%")
+    idle_mode = _coerce_idle_cold_read_mode(cfg.get("idleColdReadMode", "advise"), "advise")
+    idle_minutes = _coerce_idle_cold_read_minutes(cfg.get("idleColdReadMinutes", 0), 0)
+    idle_threshold = cfg.get("idleColdReadThreshold", "35%")
+    history_events = load_history(app_dir)
     return {
         "version": VERSION,
         "pythonVersion": platform.python_version(),
@@ -2788,10 +3785,22 @@ def build_doctor_report(
                 sw_event.get("attempt") if isinstance(sw_event, dict) else None
             ),
         },
+        "idleColdReadStatus": {
+            "mode": idle_mode,
+            "minutes": idle_minutes,
+            "threshold": idle_threshold,
+            "resolvedOn512k": parse_threshold(idle_threshold, 512_000),
+            "resolvedOn200k": parse_threshold(idle_threshold, 200_000),
+        },
+        "healthWarnings": compute_health_warnings(
+            cfg, ls_log_found=log_found, ctx_cap=DEFAULT_CTX_CAP
+        ),
         "configSources": sources,
         "effectiveConfig": cfg,
         "resolvedOn512k": _resolve_preview_map(cfg, 512_000),
         "resolvedOn200k": _resolve_preview_map(cfg, 200_000),
+        "recentHistory": history_events,
+        "historySummary": summarize_history(history_events),
         "siblingAutoCompactDetected": detect_sibling_auto_compact(
             plugin_root=plugin_root, app_data_dir=app_dir
         ),
@@ -2886,6 +3895,17 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
                     if isinstance(ov, bool) or not isinstance(ov, (int, float)) or not math.isfinite(float(ov)):
                         raise ValueError(f"'{canon}' must be a finite integer")
                     entry[canon] = max(0, int(ov))
+                elif canon == "idleColdReadMinutes":
+                    if (
+                        isinstance(ov, bool)
+                        or not isinstance(ov, (int, float))
+                        or not math.isfinite(float(ov))
+                        or not float(ov).is_integer()
+                        or int(ov) < 0
+                        or int(ov) > 1440
+                    ):
+                        raise ValueError(f"'{canon}' must be an integer between 0 and 1440")
+                    entry[canon] = int(ov)
             cleaned[pattern.strip()] = entry
         return cleaned
 
@@ -2898,6 +3918,23 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
         if low not in VALID_ACCOUNT_SWITCH_MODES:
             raise ValueError(f"must be one of: {', '.join(VALID_ACCOUNT_SWITCH_MODES)}")
         return low
+    if key == "idleColdReadMode":
+        if low not in VALID_IDLE_COLD_READ_MODES:
+            raise ValueError(f"must be one of: {', '.join(VALID_IDLE_COLD_READ_MODES)}")
+        return low
+    if key == "idleColdReadMinutes":
+        if low in ("off", "none", "null", "false"):
+            return 0
+        try:
+            num = float(low)
+        except ValueError:
+            raise ValueError("must be an integer between 0 and 1440 (or 'off')")
+        if not math.isfinite(num) or not num.is_integer():
+            raise ValueError("must be an integer between 0 and 1440 (or 'off')")
+        ival = int(num)
+        if ival < 0 or ival > 1440:
+            raise ValueError("must be an integer between 0 and 1440 (or 'off')")
+        return ival
     if key == "language":
         if low not in VALID_LANGUAGES:
             raise ValueError(f"must be one of: {', '.join(VALID_LANGUAGES)}")

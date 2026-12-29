@@ -4,8 +4,9 @@ description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
   notice styles (card/compact/detailed/off), optional desktop toasts,
   per-model overrides, workspace overrides, cold-cache-miss alerts, the
-  account-switch cold-read guard, and the v1.5.1 visual MCP App settings
-  panel for Antigravity (Desktop, Web, and Mobile Remote Control).
+  account-switch cold-read guard, long-idle KV-cache TTL cold-read guard,
+  and the v1.6.0 visual MCP App settings panel for Antigravity (Desktop, Web,
+  and Mobile Remote Control).
 ---
 
 # Compact Guard
@@ -15,7 +16,7 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
 
-## Visual Settings Panel (MCP App, v1.5.1)
+## Visual Settings Panel (MCP App, v1.6.0)
 
 Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
 
@@ -24,7 +25,7 @@ Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guar
 
 The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
 
-- v1.5.1 UI polish: a 5-tier interactive live preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`) rendered safely from backend `noticePreviewsByTier` output with tier-realistic sample metrics, staggered ruler pins so adjacent labels stay legible at 380px, live Draft-derived diagnostics thresholds, WCAG AA light/dark contrast & host theme token sync, and a SEP-1865 `ui/initialize` bridge (5s timeout + 250ms `tool-result` grace window) with request-sequence concurrency guards.
+- v1.6.0 UI upgrades: 6-tier interactive live draft-interpolated preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`), `200K | 512K | 1M` ruler scale toggle, 3-step account-switch explainer strip, long-idle cold-read controls (`idleColdRead*`), dirty-tab dots, health warnings banner, sanitized 20-event history ROI summary, per-session `Warm`/`Cold` cache health badges, one-click Copy Diagnostics, and host-aware Open Config (`toggle-aux-pane`).
 - `open_settings` is visible to the model and Antigravity UI entrypoints.
 - `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so only the settings UI calls them and the model does not see them in Antigravity App.
 - Saving writes validated overrides atomically (temp file + `os.replace`) to `~/.gemini/config/compact-guard.json`; Reset removes that user override file.

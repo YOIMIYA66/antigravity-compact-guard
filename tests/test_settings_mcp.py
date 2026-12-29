@@ -51,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.5.1"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.0"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -129,7 +129,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.5.1")
+        self.assertEqual(snap["version"], "1.6.0")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
@@ -188,7 +188,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.5.1")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.0")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -412,11 +412,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.5.1")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.0")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.5.1")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.0")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -655,7 +655,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.5.1")
+        self.assertEqual(snap["version"], "1.6.0")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -869,6 +869,247 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIsNone(persisted["thresholdsByModel"]["claude"])
         reloaded = cg.load_config(user_cfg_file=self.ufile, workspace_dir=ws)
         self.assertNotIn("claude", reloaded["thresholdsByModel"])
+
+    def test_save_settings_idle_cold_read_keys_and_model_overrides(self) -> None:
+        self.assertEqual(sm._validate_update_value("idleColdReadMinutes", "off"), 0)
+        self.assertEqual(sm._validate_update_value("idleColdReadMinutes", 25), 25)
+        self.assertEqual(sm._validate_update_value("idleColdReadMode", "guard"), "guard")
+        self.assertEqual(
+            sm._validate_model_overrides(
+                "claude",
+                {"idleColdReadThreshold": "30%", "idleColdReadMinutes": 45},
+            ),
+            {"idleColdReadThreshold": "30%", "idleColdReadMinutes": 45},
+        )
+        self.assertEqual(
+            sm._validate_model_overrides("claude", {"idleColdReadMinutes": "off"}),
+            {"idleColdReadMinutes": 0},
+        )
+
+        invalid_cases = [
+            {"updates": {"idleColdReadMinutes": -1}},
+            {"updates": {"idleColdReadMinutes": 1441}},
+            {"updates": {"idleColdReadMinutes": 9999}},
+            {"updates": {"idleColdReadMinutes": 1.5}},
+            {"updates": {"idleColdReadMinutes": "soon"}},
+            {"updates": {"idleColdReadMode": "automatic"}},
+            {"updates": {"idleColdReadThreshold": "garbage"}},
+            {"thresholdsByModel": {"claude": {"idleColdReadMinutes": -1}}},
+            {"thresholdsByModel": {"claude": {"idleColdReadMinutes": 9999}}},
+            {"thresholdsByModel": {"claude": {"idleColdReadThreshold": "garbage"}}},
+        ]
+        for args in invalid_cases:
+            with self.subTest(args=str(args)):
+                res = self.call_tool("save_settings", args)["result"]
+                self.assertTrue(res.get("isError") is True)
+                self.assertFalse(res["structuredContent"]["ok"])
+                self.assertTrue(res["structuredContent"]["error"])
+        self.assertFalse(self.ufile.exists())
+
+        saved = self.call_tool(
+            "save_settings",
+            {
+                "updates": {
+                    "idleColdReadMinutes": 30,
+                    "idleColdReadMode": "guard",
+                    "idleColdReadThreshold": "40%",
+                },
+                "thresholdsByModel": {
+                    "claude": {
+                        "idleColdReadThreshold": "30%",
+                        "idleColdReadMinutes": 15,
+                    }
+                },
+            },
+        )["result"]
+        self.assertNotIn("isError", saved)
+        sc = saved["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadMinutes"], 30)
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadMode"], "guard")
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadThreshold"], "40%")
+        self.assertEqual(sc["effectiveConfig"]["thresholdsByModel"]["claude"]["idleColdReadMinutes"], 15)
+        self.assertEqual(sc["effectiveConfig"]["thresholdsByModel"]["claude"]["idleColdReadThreshold"], "30%")
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["idleColdReadMinutes"], 30)
+        self.assertEqual(persisted["idleColdReadMode"], "guard")
+        self.assertEqual(persisted["idleColdReadThreshold"], "40%")
+        self.assertEqual(persisted["thresholdsByModel"]["claude"]["idleColdReadMinutes"], 15)
+        reloaded = cg.load_config(user_cfg_file=self.ufile, workspace_dir=self.tmp)
+        self.assertEqual(reloaded["idleColdReadMinutes"], 30)
+        self.assertEqual(reloaded["idleColdReadMode"], "guard")
+        self.assertEqual(reloaded["idleColdReadThreshold"], "40%")
+
+        removed = self.call_tool(
+            "save_settings",
+            {
+                "removeKeys": [
+                    "idleColdReadMinutes",
+                    "idleColdReadMode",
+                    "idleColdReadThreshold",
+                ],
+                "updates": {"idleColdReadMinutes": "off"},
+            },
+        )["result"]["structuredContent"]
+        self.assertTrue(removed["ok"])
+        self.assertIn("idleColdReadMinutes", removed["removedKeys"])
+        self.assertEqual(removed["effectiveConfig"]["idleColdReadMode"], "advise")
+        self.assertEqual(removed["effectiveConfig"]["idleColdReadThreshold"], "35%")
+        self.assertEqual(removed["effectiveConfig"]["idleColdReadMinutes"], 0)
+        persisted2 = json.loads(self.ufile.read_text(encoding="utf-8"))
+        for key in ("idleColdReadMinutes", "idleColdReadMode", "idleColdReadThreshold"):
+            self.assertNotIn(key, persisted2)
+
+    def test_snapshot_v160_idle_preview_diagnostics_and_fast_save(self) -> None:
+        snap = self.call_tool("get_settings")["result"]["structuredContent"]
+        for key in (
+            "idleColdReadStatus",
+            "recentHistory",
+            "historySummary",
+            "healthWarnings",
+        ):
+            self.assertIn(key, snap)
+            self.assertIn(key, snap["doctor"])
+        idle_status = snap["doctor"]["idleColdReadStatus"]
+        self.assertEqual(idle_status["mode"], "advise")
+        self.assertEqual(idle_status["minutes"], 0)
+        self.assertEqual(idle_status["threshold"], "35%")
+        self.assertEqual(idle_status["resolvedOn512k"], 179_200)
+        self.assertEqual(idle_status["resolvedOn200k"], 70_000)
+        self.assertEqual(
+            set(snap["doctor"]["historySummary"].keys()),
+            {"totalEvents", "advisories", "coldReadsGuarded", "handoffs"},
+        )
+        for key in ("idleColdReadThreshold",):
+            self.assertIn(key, snap["resolvedAt512k"])
+            self.assertIn(key, snap["resolvedAt200k"])
+
+        by_tier = snap["noticePreviewsByTier"]
+        self.assertIn("idle_cold_read", by_tier)
+        for style in ("card", "compact", "detailed", "off"):
+            self.assertIn(style, by_tier["idle_cold_read"])
+            for lang in ("zh", "en"):
+                entry = by_tier["idle_cold_read"][style][lang]
+                self.assertEqual(entry["tier"], "idle_cold_read")
+                self.assertEqual(entry["style"], style)
+                if style == "off":
+                    self.assertEqual(entry["markdown"], "")
+                else:
+                    self.assertTrue(entry["markdown"])
+        idle_card_en = by_tier["idle_cold_read"]["card"]["en"]
+        self.assertEqual(idle_card_en["usedTokens"], 200_000)
+        self.assertEqual(idle_card_en["ctxCap"], 512_000)
+        self.assertEqual(idle_card_en["cacheHitPct"], 0)
+        self.assertEqual(idle_card_en["compactions"], 1)
+        self.assertEqual(idle_card_en["pctRounded"], 39)
+        self.assertIn("Idle Cold-Read", idle_card_en["headline"])
+        self.assertIn("idle 25m", idle_card_en["markdown"])
+        self.assertEqual(
+            by_tier["idle_cold_read"]["card"]["zh"]["headline"],
+            "Compact Guard · 闲置冷读提醒",
+        )
+
+        with mock.patch.object(
+            sm.cg,
+            "build_doctor_report",
+            side_effect=AssertionError("includeDoctor=false must not rescan doctor"),
+        ):
+            fast = self.call_tool(
+                "save_settings",
+                {
+                    "updates": {
+                        "idleColdReadMinutes": 15,
+                        "idleColdReadMode": "guard",
+                    },
+                    "includeDoctor": False,
+                },
+            )["result"]
+        self.assertNotIn("isError", fast)
+        sc = fast["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadMinutes"], 15)
+        self.assertEqual(sc["effectiveConfig"]["idleColdReadMode"], "guard")
+        self.assertIsInstance(sc["healthWarnings"], list)
+        self.assertEqual(sc["doctor"]["healthWarnings"], sc["healthWarnings"])
+        self.assertEqual(sc["doctor"]["idleColdReadStatus"]["minutes"], 15)
+        self.assertEqual(sc["doctor"]["recentConversations"], [])
+        self.assertEqual(sc["recentHistory"], [])
+        self.assertIn("idle_cold_read", sc["noticePreviewsByTier"])
+
+        warn_save = self.call_tool(
+            "save_settings",
+            {
+                "updates": {
+                    "idleColdReadMinutes": 15,
+                    "idleColdReadMode": "off",
+                },
+                "includeDoctor": False,
+            },
+        )["result"]["structuredContent"]
+        codes = [w.get("code") for w in warn_save["healthWarnings"]]
+        self.assertIn("idle_mode_off_with_minutes", codes)
+
+        bad_flag = self.call_tool(
+            "save_settings",
+            {"updates": {"idleColdReadMinutes": 10}, "includeDoctor": "no"},
+        )["result"]
+        self.assertTrue(bad_flag.get("isError") is True)
+
+    def test_settings_ui_v160_markers_and_node_check(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        for marker in (
+            "200K",
+            "512K",
+            "1M",
+            "RULER_SCALES",
+            "set-ruler-scale",
+            "idleColdReadMinutes",
+            "idleColdReadMode",
+            "idleColdReadThreshold",
+            "sectionIdleColdRead",
+            "set-idle-mode",
+            "idle-minutes-preset",
+            "idle-threshold-preset",
+            "healthWarnings",
+            "historySummary",
+            "recentHistory",
+            "Copy Diagnostics",
+            "copy-diagnostics",
+            "toggle-aux-pane",
+            "tab-dot-dirty",
+            "data-tab-dot",
+            "syncTabDots",
+            "tabDirtyMap",
+            "has-overflow",
+            "previewSample",
+            "draftPreviewEntry",
+            "tierIdleColdRead",
+            "Idle Cold-Read",
+            "idle_cold_read",
+            "sw-flow",
+            "sw-exempt",
+            "/compact always exempt",
+            "focusFooterStatusIfSaveDisabled",
+            "cacheWarm",
+            "cacheCold",
+        ):
+            self.assertIn(marker, html)
+
+        self.assertNotIn("①", html)
+        self.assertNotIn("1\ufe0f\u20e3", html)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        script_path = self.tmp / "inline-settings-ui-v160.js"
+        script_path.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [node, "--check", str(script_path)],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

@@ -15,5 +15,8 @@
   "coldMissMaxHitPct": 20,
   "accountSwitchGuard": "guard",
   "accountSwitchThreshold": "40%",
+  "idleColdReadMinutes": 0,
+  "idleColdReadMode": "advise",
+  "idleColdReadThreshold": "35%",
   "thresholdsByModel": {}
 }

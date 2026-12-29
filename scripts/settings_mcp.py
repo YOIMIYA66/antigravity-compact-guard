@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.5.1).
+"""Compact Guard Settings MCP App server (v1.6.0).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -25,7 +25,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -40,6 +40,7 @@ _THRESHOLD_KEYS = (
     "hardBrakeAt",
     "coldMissMinTokens",
     "accountSwitchThreshold",
+    "idleColdReadThreshold",
 )
 _BOOL_KEYS = (
     "skipSubagents",
@@ -84,12 +85,20 @@ _PREVIEW_TIER_METRICS = {
         "compactionCount": 1,
         "pct": 45.0,
     },
+    "idle_cold_read": {
+        "totalInput": 200_000,
+        "ctxCap": 512_000,
+        "cacheHitPct": 0.0,
+        "compactionCount": 1,
+        "pct": 39.1,
+        "idleMinutes": 25,
+    },
 }
 
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.5.1",
+    "description": "Visual settings panel for Compact Guard v1.6.0",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -163,6 +172,10 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Top-level keys to remove from the user override file.",
+                },
+                "includeDoctor": {
+                    "type": "boolean",
+                    "description": "Set false to skip rescanning recent conversations and history; returns updated config, previews, and health warnings only.",
                 },
                 "cwd": {
                     "type": "string",
@@ -241,6 +254,28 @@ def _validate_int(key: str, value: Any, minimum: int = 0) -> int:
     return value
 
 
+def _validate_idle_minutes(key: str, value: Any) -> int:
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("off", "none", "null", "false"):
+            return 0
+        raise ToolValidationError(f"'{key}' must be an integer between 0 and 1440 (or 'off').")
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ToolValidationError(f"'{key}' must be an integer between 0 and 1440 (or 'off').")
+    if value < 0 or value > 1440:
+        raise ToolValidationError(f"'{key}' must be between 0 and 1440.")
+    return value
+
+
+def _validate_idle_mode(key: str, value: Any) -> str:
+    if not isinstance(value, str) or value.strip().lower() not in cg.VALID_IDLE_COLD_READ_MODES:
+        raise ToolValidationError(
+            f"Invalid {key} {value!r}. Must be one of: "
+            f"{', '.join(cg.VALID_IDLE_COLD_READ_MODES)}."
+        )
+    return value.strip().lower()
+
+
 def _validate_hit_pct(key: str, value: Any) -> Any:
     if not _is_number(value):
         raise ToolValidationError(f"'{key}' must be a finite number between 0 and 100.")
@@ -306,6 +341,10 @@ def _validate_update_value(key: str, value: Any) -> Any:
                 f"{', '.join(cg.VALID_ACCOUNT_SWITCH_MODES)}."
             )
         return value.strip().lower()
+    if key == "idleColdReadMode":
+        return _validate_idle_mode(key, value)
+    if key == "idleColdReadMinutes":
+        return _validate_idle_minutes(key, value)
     if key == "language":
         if not isinstance(value, str) or value.strip().lower() not in VALID_LANGUAGES:
             raise ToolValidationError(
@@ -384,6 +423,8 @@ def _validate_model_overrides(pattern: str, overrides: Any) -> Optional[Dict[str
             )
         if key in _THRESHOLD_KEYS:
             cleaned[key] = _validate_threshold(key, value)
+        elif key == "idleColdReadMinutes":
+            cleaned[key] = _validate_idle_minutes(key, value)
         elif key == "coldMissMaxHitPct":
             cleaned[key] = _validate_hit_pct(key, value)
         elif key == "maxCompactionsBeforeHandoff":
@@ -466,7 +507,14 @@ def _load_ui_html() -> Optional[str]:
 # State snapshot + notice previews
 # ---------------------------------------------------------------------------
 
-_PREVIEW_TIERS = ("sweet_spot", "hard_ceiling", "cold_miss", "handoff", "account_switch")
+_PREVIEW_TIERS = (
+    "sweet_spot",
+    "hard_ceiling",
+    "cold_miss",
+    "handoff",
+    "account_switch",
+    "idle_cold_read",
+)
 
 
 def _preview_resolved(cfg: Dict[str, Any]) -> Dict[str, Optional[int]]:
@@ -500,6 +548,8 @@ def _preview_metrics_for_tier(tier: str) -> Tuple[Dict[str, Any], float]:
         "cacheHitPct": spec["cacheHitPct"],
         "compactionCount": spec["compactionCount"],
     }
+    if "idleMinutes" in spec:
+        metrics["idleMinutes"] = spec["idleMinutes"]
     return metrics, float(spec["pct"])
 
 
@@ -513,9 +563,21 @@ def _build_preview_entry(
     style_cfg = dict(cfg)
     style_cfg["noticeStyle"] = style
     metrics, pct = _preview_metrics_for_tier(tier)
-    markdown = cg.build_notice_markdown(
-        tier, metrics, pct, lang, style_cfg, resolved
-    )
+    if tier == "idle_cold_read":
+        idle_minutes = metrics.get("idleMinutes", 25)
+        markdown = cg.build_idle_cold_read_notice(
+            tier,
+            metrics,
+            pct,
+            lang,
+            style_cfg,
+            resolved,
+            idle_minutes=idle_minutes,
+        )
+    else:
+        markdown = cg.build_notice_markdown(
+            tier, metrics, pct, lang, style_cfg, resolved
+        )
     bar = cg.render_progress_bar(pct, 10)
     pct_i = int(round(pct))
     used_k = cg._fmt_k(metrics["totalInput"])
@@ -534,6 +596,7 @@ def _build_preview_entry(
         "cold_miss": "coldMissMinTokens",
         "handoff": "hardCeiling",
         "account_switch": "accountSwitchThreshold",
+        "idle_cold_read": "idleColdReadThreshold",
     }
     label_key = label_key_by_tier.get(tier, "sweetSpot")
     threshold_lbl = (
@@ -558,6 +621,8 @@ def _build_preview_entry(
         "thresholdLabel": threshold_lbl,
         "hardCeilingLabel": hard_lbl,
     }
+    if metrics.get("idleMinutes") is not None:
+        entry["idleMinutes"] = metrics["idleMinutes"]
     if style == "card":
         if tier == "sweet_spot":
             entry["alertType"] = "tip"
@@ -580,6 +645,7 @@ def _build_preview_entry(
                 "cold_miss": "note",
                 "handoff": "important",
                 "account_switch": "warning",
+                "idle_cold_read": "warning",
             }
             entry["alertType"] = alert_map.get(tier, "tip")
             lines = markdown.splitlines()
@@ -654,7 +720,21 @@ def build_notice_previews_by_tier(
     return previews
 
 
-def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
+def _idle_cold_read_status(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    threshold = cfg.get("idleColdReadThreshold", "35%")
+    return {
+        "mode": cg._coerce_idle_cold_read_mode(cfg.get("idleColdReadMode", "advise"), "advise"),
+        "minutes": cg._coerce_idle_cold_read_minutes(cfg.get("idleColdReadMinutes", 0), 0),
+        "threshold": threshold,
+        "resolvedOn512k": cg.parse_threshold(threshold, 512_000),
+        "resolvedOn200k": cg.parse_threshold(threshold, 200_000),
+    }
+
+
+def build_state_snapshot(
+    cwd: Optional[str] = None,
+    include_doctor: bool = True,
+) -> Dict[str, Any]:
     workspace_dir = Path(cwd).expanduser() if isinstance(cwd, str) and cwd.strip() else None
     ufile = cg.user_config_path()
     cfg, sources = cg._load_config_with_sources(
@@ -664,12 +744,45 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
     )
     sources_out = dict(sources)
     sources_out["envOverrides"] = sorted(sources.get("env") or [])
-    doctor = cg.build_doctor_report(
-        plugin_root=None,
-        workspace_dir=workspace_dir,
-        user_cfg_file=ufile,
-        _preloaded=(cfg, sources),
+    if include_doctor:
+        doctor = dict(
+            cg.build_doctor_report(
+                plugin_root=None,
+                workspace_dir=workspace_dir,
+                user_cfg_file=ufile,
+                _preloaded=(cfg, sources),
+            )
+        )
+    else:
+        sw_mode = cg._coerce_account_switch_mode(
+            cfg.get("accountSwitchGuard", "guard"), "guard"
+        )
+        sw_threshold = cfg.get("accountSwitchThreshold", "40%")
+        doctor = {
+            "version": cg.VERSION,
+            "configSources": sources,
+            "effectiveConfig": cfg,
+            "accountSwitchGuard": sw_mode,
+            "accountSwitchStatus": {
+                "guardMode": sw_mode,
+                "threshold": sw_threshold,
+                "resolvedOn512k": cg.parse_threshold(sw_threshold, 512_000),
+                "resolvedOn200k": cg.parse_threshold(sw_threshold, 200_000),
+            },
+            "idleColdReadStatus": _idle_cold_read_status(cfg),
+            "healthWarnings": cg.compute_health_warnings(cfg),
+            "recentHistory": [],
+            "historySummary": cg.summarize_history([]),
+            "recentConversations": [],
+            "siblingAutoCompactDetected": False,
+        }
+    doctor.setdefault("idleColdReadStatus", _idle_cold_read_status(cfg))
+    doctor.setdefault("recentHistory", [])
+    doctor.setdefault(
+        "historySummary",
+        cg.summarize_history(doctor.get("recentHistory") or []),
     )
+    doctor.setdefault("healthWarnings", cg.compute_health_warnings(cfg))
     defaults = dict(cg.DEFAULT_CONFIG)
     defaults["thresholdsByModel"] = {}
     return {
@@ -686,6 +799,10 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
         "validAccountSwitchModes": list(cg.VALID_ACCOUNT_SWITCH_MODES),
         "modelOverrideKeys": list(cg._MODEL_OVERRIDE_KEYS),
         "doctor": doctor,
+        "idleColdReadStatus": doctor.get("idleColdReadStatus"),
+        "recentHistory": doctor.get("recentHistory", []),
+        "historySummary": doctor.get("historySummary"),
+        "healthWarnings": doctor.get("healthWarnings", []),
         "noticePreviews": build_notice_previews(cfg),
         "noticePreviewsByTier": build_notice_previews_by_tier(cfg),
     }
@@ -739,6 +856,11 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         validated["thresholdsByModel"] = _validate_thresholds_by_model(args["thresholdsByModel"])
 
     cleaned_remove = _validate_remove_keys(args.get("removeKeys", []))
+    include_doctor = args.get("includeDoctor", True)
+    if include_doctor is None:
+        include_doctor = True
+    if not isinstance(include_doctor, bool):
+        raise ToolValidationError("'includeDoctor' must be a boolean (true or false).")
 
     ufile = cg.user_config_path()
     existing = _read_user_config(ufile, strict=True)
@@ -750,7 +872,7 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
             existing.pop(legacy_key, None)
     cg._atomic_write_json_file(ufile, existing, trailing_newline=True)
 
-    snapshot = build_state_snapshot(cwd=args.get("cwd"))
+    snapshot = build_state_snapshot(cwd=args.get("cwd"), include_doctor=include_doctor)
     structured = dict(snapshot)
     structured["ok"] = True
     structured["saved"] = True

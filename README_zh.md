@@ -49,12 +49,12 @@
 
 ---
 
-## v1.5.1 重点升级
+## v1.6.0 重点升级
 
-- **v1.5.1 稳定性、热路径提速与面板打磨**：
-  - 修复切号冷读守卫在实机 `steps.metadata` 解析中的 `Timestamp.nanos` 误判与全表扫描问题，修复日志轮转后 `--doctor` 72 小时缓存回退（且严格只读），补齐低上下文 `handoff` 防误拦与 `advise`/0 次压缩文案修正，并引入 Hook 懒加载降低空跑耗时；
-  - 加固 MCP 设置面板与服务端：消除打开面板时的重复探测，补齐并发请求保护、WCAG AA 对比度与自定义主题变量同步、继承模型规则删除持久化，以及 CI 内联 JS 语法门禁。
-- **v1.5.0 切号冷读守卫与可视化设置面板**：零隐私本地日志切号守卫（与 Auto-Compact 原子互斥协同）+ 零依赖 MCP App 可视化设置面板（支持全屏与侧边栏入口）。
+- **长时闲置 / KV 缓存 TTL 冷读守卫（`idleColdReadMinutes` / `idleColdReadMode` / `idleColdReadThreshold`）**：默认关闭（`0` 分钟，零侵入），开启后在离开高上下文会话超过设定分钟数返回时提前提醒或单次软拦截，支持按模型覆盖（例如给 Claude 设为 `5` 分钟）、`/compact` 永久豁免以及与 Auto-Compact 的 `.agy_idle_cold_*.claim` 原子互斥协同。
+- **轻量化事件历史统计 & `--doctor` 健康告警**：内置严格脱敏的 20 条本地事件环形记录（`.compact_guard_history.json`）与收益统计条（提醒/冷读拦截/交接次数），并在 `--doctor` 与诊断页展示 6 项可操作配置健康告警（`healthWarnings`）。
+- **可视化设置面板 v1.6.0 交互升级**：上下文标尺支持 `200K | 512K | 1M` 多窗口实时切换、切号守卫 3 档流程可视化条、6 档草稿实时联动预览（含 `idle_cold_read`）、标签页未保存红/黄点提示、最近会话 `Warm`/`Cold` 缓存健康徽章、一键复制脱敏诊断报告、一键在侧边栏打开配置文件，以及快速保存选项。
+- **延续 v1.5.1 基建**：精准 `steps.metadata` 解析、严格只读 `--doctor` 72h 缓存回退、Hook 懒加载提速、WCAG AA 对比度与自定义主题同步、CI 内联 JS 语法门禁。
 - **4 种可自定义提醒样式（`noticeStyle`，默认 `"card"`）**：
   - **`card`** *（默认）*：基于原生 GitHub Alert Callout（`[!TIP]` / `[!WARNING]` / `[!IMPORTANT]` / `[!NOTE]`）的 2 行彩色边框卡片，自带 10 格 Unicode 进度条（`▰▰▰▰▰▱▱▱▱▱`），在 Antigravity 桌面端、网页端和手机端均清晰醒目。
   - **`compact`**：超精简 1 行引用胶囊（`> 🟢 ...`），最适合 CLI TUI 或极简偏好用户。
@@ -81,7 +81,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.5.1）
+## 可视化设置面板（MCP App v1.6.0）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 
@@ -216,6 +216,9 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
   "coldMissMaxHitPct": 20,
   "accountSwitchGuard": "guard",
   "accountSwitchThreshold": "40%",
+  "idleColdReadMinutes": 0,
+  "idleColdReadMode": "advise",
+  "idleColdReadThreshold": "35%",
   "thresholdsByModel": {}
 }
 ```
@@ -231,6 +234,9 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `coldMissMaxHitPct` | `COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT` | `20` | 数值（`0–100`） |
 | `accountSwitchGuard` | `COMPACT_GUARD_ACCOUNT_SWITCH_GUARD` | `"guard"` | `"guard"` / `"advise"` / `"off"` |
 | `accountSwitchThreshold` | `COMPACT_GUARD_ACCOUNT_SWITCH_THRESHOLD` | `"40%"` | 百分比、Token 数或 `null`/`"off"` |
+| `idleColdReadMinutes` | `COMPACT_GUARD_IDLE_COLD_READ_MINUTES` | `0` | 整数 `0–1440`（`0` / `"off"` 关闭） |
+| `idleColdReadMode` | `COMPACT_GUARD_IDLE_COLD_READ_MODE` | `"advise"` | `"advise"` / `"guard"` / `"off"` |
+| `idleColdReadThreshold` | `COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD` | `"35%"` | 百分比、Token 数或 `null`/`"off"` |
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
 | `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象） |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |

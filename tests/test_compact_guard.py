@@ -741,7 +741,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.5.1")
+            self.assertEqual(report["version"], "1.6.0")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -772,7 +772,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.5.1")
+            self.assertEqual(sub_report["version"], "1.6.0")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1084,7 +1084,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.5.1")
+        self.assertEqual(cg.VERSION, "1.6.0")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1093,7 +1093,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.5.1")
+        self.assertEqual(plugin["version"], "1.6.0")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -2095,7 +2095,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.5.1")
+            self.assertEqual(report["version"], "1.6.0")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")
@@ -2853,6 +2853,936 @@ class CompactGuardTests(unittest.TestCase):
             self.assertLessEqual(len(kwargs["env"]["CG_TOAST_TITLE"]), 120)
             self.assertLessEqual(len(kwargs["env"]["CG_TOAST_BODY"]), 400)
             self.assertTrue(kwargs["close_fds"])
+
+    def test_idle_cold_read_config_defaults_env_cli_and_model_overrides(self) -> None:
+        self.assertEqual(cg.DEFAULT_CONFIG["idleColdReadMinutes"], 0)
+        self.assertEqual(cg.DEFAULT_CONFIG["idleColdReadMode"], "advise")
+        self.assertEqual(cg.DEFAULT_CONFIG["idleColdReadThreshold"], "35%")
+        self.assertEqual(cg.VALID_IDLE_COLD_READ_MODES, ("advise", "guard", "off"))
+        self.assertIn("idleColdReadThreshold", cg._MODEL_OVERRIDE_KEYS)
+        self.assertIn("idleColdReadMinutes", cg._MODEL_OVERRIDE_KEYS)
+        self.assertIn("idleColdReadThreshold", cg._PREVIEW_THRESHOLD_KEYS)
+        self.assertIn("idleColdReadThreshold", cg._THRESHOLD_KEYS)
+        bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(bundled["idleColdReadMinutes"], 0)
+        self.assertEqual(bundled["idleColdReadMode"], "advise")
+        self.assertEqual(bundled["idleColdReadThreshold"], "35%")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ufile = tmp / "user.json"
+            cfg = cg.load_config(plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile)
+            self.assertEqual(cfg["idleColdReadMinutes"], 0)
+            self.assertEqual(cfg["idleColdReadMode"], "advise")
+            self.assertEqual(cfg["idleColdReadThreshold"], "35%")
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "COMPACT_GUARD_IDLE_COLD_READ_MINUTES": "25",
+                    "COMPACT_GUARD_IDLE_COLD_READ_MODE": "GUARD",
+                    "COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD": "40%",
+                },
+                clear=False,
+            ):
+                env_cfg, sources = cg._load_config_with_sources(
+                    plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile
+                )
+                self.assertEqual(env_cfg["idleColdReadMinutes"], 25)
+                self.assertEqual(env_cfg["idleColdReadMode"], "guard")
+                self.assertEqual(env_cfg["idleColdReadThreshold"], "40%")
+                for key in (
+                    "COMPACT_GUARD_IDLE_COLD_READ_MINUTES",
+                    "COMPACT_GUARD_IDLE_COLD_READ_MODE",
+                    "COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD",
+                ):
+                    self.assertIn(key, sources["env"])
+
+            with mock.patch.dict(
+                os.environ,
+                {"COMPACT_GUARD_IDLE_COLD_READ_MINUTES": "off"},
+                clear=False,
+            ):
+                off_cfg, off_sources = cg._load_config_with_sources(
+                    plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile
+                )
+                self.assertEqual(off_cfg["idleColdReadMinutes"], 0)
+                self.assertIn("COMPACT_GUARD_IDLE_COLD_READ_MINUTES", off_sources["env"])
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "COMPACT_GUARD_IDLE_COLD_READ_MINUTES": "   ",
+                    "COMPACT_GUARD_IDLE_COLD_READ_MODE": "",
+                },
+                clear=False,
+            ):
+                blank_cfg, blank_sources = cg._load_config_with_sources(
+                    plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile
+                )
+                self.assertEqual(blank_cfg["idleColdReadMinutes"], 0)
+                self.assertEqual(blank_cfg["idleColdReadMode"], "advise")
+                self.assertNotIn("COMPACT_GUARD_IDLE_COLD_READ_MINUTES", blank_sources["env"])
+                self.assertNotIn("COMPACT_GUARD_IDLE_COLD_READ_MODE", blank_sources["env"])
+
+            with redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    [
+                        "--set",
+                        "idleColdReadMinutes=20",
+                        "--set",
+                        "idleColdReadMode=guard",
+                        "--set",
+                        "idleColdReadThreshold=30%",
+                        "--set",
+                        'thresholdsByModel={"claude":{"idleColdReadThreshold":"25%","idleColdReadMinutes":10}}',
+                    ],
+                    user_cfg_file=ufile,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc, 0)
+            persisted = json.loads(ufile.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["idleColdReadMinutes"], 20)
+            self.assertEqual(persisted["idleColdReadMode"], "guard")
+            self.assertEqual(persisted["idleColdReadThreshold"], "30%")
+            self.assertEqual(
+                persisted["thresholdsByModel"],
+                {"claude": {"idleColdReadThreshold": "25%", "idleColdReadMinutes": 10}},
+            )
+
+            before = ufile.read_text(encoding="utf-8")
+            invalid_pairs = [
+                ("idleColdReadMinutes", "-5"),
+                ("idleColdReadMinutes", "1441"),
+                ("idleColdReadMinutes", "abc"),
+                ("idleColdReadMinutes", "1.5"),
+                ("idleColdReadMode", "bogus"),
+                ("thresholdsByModel", '{"claude":{"idleColdReadMinutes":2000}}'),
+                ("thresholdsByModel", '{"claude":{"idleColdReadThreshold":"garbage"}}'),
+            ]
+            for key, value in invalid_pairs:
+                with self.subTest(key=key, value=value):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        rc_bad = cg.run_cli_config(
+                            ["--set", f"{key}={value}"],
+                            user_cfg_file=ufile,
+                            workspace_dir=tmp,
+                        )
+                    self.assertEqual(rc_bad, 2)
+                    self.assertIn(key, err.getvalue())
+            self.assertEqual(ufile.read_text(encoding="utf-8"), before)
+
+            with redirect_stdout(io.StringIO()):
+                rc_off = cg.run_cli_config(
+                    ["--set", "idleColdReadMinutes=off"],
+                    user_cfg_file=ufile,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc_off, 0)
+            self.assertEqual(json.loads(ufile.read_text(encoding="utf-8"))["idleColdReadMinutes"], 0)
+            with redirect_stdout(io.StringIO()):
+                rc_zero = cg.run_cli_config(
+                    ["--set", "idleColdReadMinutes=0"],
+                    user_cfg_file=ufile,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc_zero, 0)
+            self.assertEqual(json.loads(ufile.read_text(encoding="utf-8"))["idleColdReadMinutes"], 0)
+            with redirect_stdout(io.StringIO()):
+                rc_max = cg.run_cli_config(
+                    ["--set", "idleColdReadMinutes=1440"],
+                    user_cfg_file=ufile,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc_max, 0)
+            self.assertEqual(
+                json.loads(ufile.read_text(encoding="utf-8"))["idleColdReadMinutes"], 1440
+            )
+
+            base = dict(
+                cg.DEFAULT_CONFIG,
+                thresholdsByModel={
+                    "claude-opus": {"idleColdReadMinutes": 30, "idleColdReadThreshold": "25%"}
+                },
+            )
+            eff = cg.resolve_effective_config_for_model(base, "Claude-Opus-4.6")
+            self.assertEqual(eff["idleColdReadMinutes"], 30)
+            self.assertEqual(eff["idleColdReadThreshold"], "25%")
+            other = cg.resolve_effective_config_for_model(base, "Gemini Neon")
+            self.assertEqual(other["idleColdReadMinutes"], 0)
+            self.assertEqual(other["idleColdReadThreshold"], "35%")
+
+            # Per-model idle threshold and minutes drive evaluate_hook end-to-end
+            last_llm = 1_700_000_000
+            now = last_llm + 40 * 60.0
+            cid = "1d1d1d1d-aaaa-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 20_000, 130_000, model_name="")
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 20_000, 130_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "modelName": "claude-opus-4",
+                "lastUserInput": "继续执行",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="advise",
+                    thresholdsByModel={
+                        "claude-opus": {
+                            "idleColdReadMinutes": 30,
+                            "idleColdReadThreshold": "25%",
+                        }
+                    },
+                ),
+                app_data_dir=app_dir,
+                ls_log_path=tmp / "missing.log",
+                now=now,
+            )
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("闲置冷读提醒", md)
+            self.assertIn("已闲置 40 分钟", md)
+
+            # Doctor + --show expose idle status and preview thresholds
+            ufile2 = tmp / "doctor-idle.json"
+            ufile2.write_text(
+                json.dumps(
+                    {
+                        "idleColdReadMinutes": 20,
+                        "idleColdReadMode": "guard",
+                        "idleColdReadThreshold": "40%",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            empty_app = tmp / "doctor-idle-app"
+            empty_app.mkdir()
+            log_path = tmp / "doctor-idle-ls.log"
+            log_path.write_text("ordinary log line\n", encoding="utf-8")
+            report = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=ufile2,
+                app_data_dir=empty_app,
+                ls_log_path=log_path,
+                now=1_700_000_100.0,
+            )
+            status = report["idleColdReadStatus"]
+            self.assertEqual(status["mode"], "guard")
+            self.assertEqual(status["minutes"], 20)
+            self.assertEqual(status["threshold"], "40%")
+            self.assertEqual(status["resolvedOn512k"], 204_800)
+            self.assertEqual(status["resolvedOn200k"], 80_000)
+            self.assertIn("idleColdReadThreshold", report["resolvedOn512k"])
+            self.assertIn("idleColdReadThreshold", report["resolvedOn200k"])
+            self.assertIn("40%", report["resolvedOn512k"]["idleColdReadThreshold"])
+            self.assertEqual(report["healthWarnings"], [])
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc_show = cg.run_cli_config(
+                    ["--show"],
+                    user_cfg_file=ufile2,
+                    plugin_root=ROOT,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc_show, 0)
+            show = json.loads(out_buf.getvalue())
+            self.assertIn("idleColdReadThreshold", show["resolvedOn512k"])
+            self.assertIn("idleColdReadThreshold", show["resolvedOn200k"])
+            self.assertEqual(show["effective"]["idleColdReadMode"], "guard")
+
+    def test_idle_cold_read_advise_and_guard_one_shot(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            now = last_llm + 25 * 60.0
+            missing_log = tmp / "missing.log"
+            cid = "1d1d1d1d-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续排查问题",
+            }
+            cfg_adv = dict(
+                cg.DEFAULT_CONFIG,
+                idleColdReadMinutes=15,
+                idleColdReadMode="advise",
+                idleColdReadThreshold="35%",
+            )
+            res = cg.evaluate_hook(
+                payload, cfg=cfg_adv, app_data_dir=app_dir, ls_log_path=missing_log, now=now
+            )
+            self.assertNotIn("terminationBehavior", res)
+            sm = res["injectSteps"][0]["systemMessage"]
+            self.assertEqual(sm["systemMessage"], "")
+            md = sm["metadata"]["user_markdown"]
+            self.assertTrue(md.startswith("> [!WARNING]"))
+            self.assertIn("闲置冷读提醒", md)
+            self.assertIn("已闲置 25 分钟", md)
+            self.assertIn("advise", md)
+            state = json.loads(
+                (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            conv = state[cid]
+            self.assertEqual(conv["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(conv["idleColdReadLastAction"], "idle_advised")
+            self.assertEqual(conv["idleColdReadLastMinutes"], 25.0)
+            self.assertEqual(conv["lastNotifiedTier"], "idle_high")
+            claim = (
+                art_dir
+                / "scratch"
+                / f".agy_idle_cold_{cg._safe_conversation_id(cid)}_{int(last_llm)}.claim"
+            )
+            self.assertTrue(claim.is_file())
+            claim_data = json.loads(claim.read_text(encoding="utf-8"))
+            self.assertEqual(claim_data["owner"], "compact-guard")
+            self.assertEqual(float(claim_data["ts"]), float(last_llm))
+            events = cg.load_history(app_dir)
+            self.assertEqual(events[0]["action"], "idle_advised")
+            self.assertEqual(events[0]["cidPrefix"], cid[:12])
+
+            # Same stale last_llm on next turn: idle guard is deduped; normal sweet spot applies
+            res2 = cg.evaluate_hook(
+                payload, cfg=cfg_adv, app_data_dir=app_dir, ls_log_path=missing_log, now=now + 30
+            )
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("闲置冷读", md2)
+            self.assertIn("甜品区", md2)
+
+            # Guard mode: one-shot terminate, resending immediately proceeds
+            cid_g = "1d1d1d1d-2222-2222-2222-222222222222"
+            app_dir_g, art_dir_g = create_mock_env(tmp, cid_g, 10_000, 240_000)
+            insert_step_row(
+                app_dir_g, cid_g, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_g = dict(payload, conversationId=cid_g, artifactDirectoryPath=str(art_dir_g))
+            cfg_guard = dict(
+                cg.DEFAULT_CONFIG,
+                idleColdReadMinutes=15,
+                idleColdReadMode="guard",
+                idleColdReadThreshold="35%",
+            )
+            res_g = cg.evaluate_hook(
+                payload_g, cfg=cfg_guard, app_data_dir=app_dir_g, ls_log_path=missing_log, now=now
+            )
+            self.assertEqual(res_g.get("terminationBehavior"), "terminate")
+            md_g = res_g["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("闲置冷读保护", md_g)
+            self.assertIn("已闲置 25 分钟", md_g)
+            state_g = json.loads(
+                (art_dir_g / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            conv_g = state_g[cid_g]
+            self.assertEqual(conv_g["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(conv_g["idleColdReadLastAction"], "idle_blocked")
+            self.assertEqual(conv_g["idleColdReadLastMinutes"], 25.0)
+            self.assertEqual(conv_g["lastNotifiedTier"], "idle_high")
+            events_g = cg.load_history(app_dir_g)
+            self.assertEqual(events_g[0]["action"], "idle_blocked")
+            self.assertEqual(events_g[0]["tier"], "high")
+
+            res_g2 = cg.evaluate_hook(
+                payload_g,
+                cfg=cfg_guard,
+                app_data_dir=app_dir_g,
+                ls_log_path=missing_log,
+                now=now + 5,
+            )
+            self.assertNotIn("terminationBehavior", res_g2)
+            md_g2 = res_g2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("闲置冷读", md_g2)
+
+    def test_idle_cold_read_skips_below_time_and_threshold_and_compact_exemption(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            missing_log = tmp / "missing.log"
+
+            # Idle duration below configured minutes -> no idle notice
+            cid = "1d1d1d1d-3333-3333-3333-333333333333"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            cfg_idle = dict(
+                cg.DEFAULT_CONFIG,
+                idleColdReadMinutes=15,
+                idleColdReadMode="advise",
+                idleColdReadThreshold="35%",
+            )
+            res_short = cg.evaluate_hook(
+                payload,
+                cfg=cfg_idle,
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=last_llm + 10 * 60.0,
+            )
+            md_short = res_short["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("闲置冷读", md_short)
+            self.assertIn("甜品区", md_short)
+            state = json.loads(
+                (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("idleColdReadHandledLastCallTs", state[cid])
+            claim = (
+                art_dir
+                / "scratch"
+                / f".agy_idle_cold_{cg._safe_conversation_id(cid)}_{int(last_llm)}.claim"
+            )
+            self.assertFalse(claim.exists())
+
+            # Context below idle threshold -> no idle notice
+            cid2 = "1d1d1d1d-4444-4444-4444-444444444444"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 10_000, 240_000)
+            insert_step_row(
+                app_dir2, cid2, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art_dir2))
+            res_thr = cg.evaluate_hook(
+                payload2,
+                cfg=dict(cfg_idle, idleColdReadThreshold="60%"),
+                app_data_dir=app_dir2,
+                ls_log_path=missing_log,
+                now=last_llm + 25 * 60.0,
+            )
+            md_thr = res_thr["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("闲置冷读", md_thr)
+            state2 = json.loads(
+                (art_dir2 / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("idleColdReadHandledLastCallTs", state2[cid2])
+
+            # /compact is always exempt, marks handled ts, and creates idle claim
+            cid3 = "1d1d1d1d-5555-5555-5555-555555555555"
+            app_dir3, art_dir3 = create_mock_env(tmp, cid3, 10_000, 240_000)
+            insert_step_row(
+                app_dir3, cid3, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload3 = dict(
+                payload,
+                conversationId=cid3,
+                artifactDirectoryPath=str(art_dir3),
+                lastUserInput="  /compact 保留关键结论",
+            )
+            res_compact = cg.evaluate_hook(
+                payload3,
+                cfg=dict(cfg_idle, idleColdReadMode="guard"),
+                app_data_dir=app_dir3,
+                ls_log_path=missing_log,
+                now=last_llm + 25 * 60.0,
+            )
+            self.assertEqual(res_compact, {})
+            state3 = json.loads(
+                (art_dir3 / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state3[cid3]["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(state3[cid3]["idleColdReadLastAction"], "manual_compact")
+            claim3 = (
+                art_dir3
+                / "scratch"
+                / f".agy_idle_cold_{cg._safe_conversation_id(cid3)}_{int(last_llm)}.claim"
+            )
+            self.assertTrue(claim3.is_file())
+            res_after = cg.evaluate_hook(
+                dict(payload3, lastUserInput="继续"),
+                cfg=dict(cfg_idle, idleColdReadMode="guard"),
+                app_data_dir=app_dir3,
+                ls_log_path=missing_log,
+                now=last_llm + 25 * 60.0 + 10,
+            )
+            self.assertNotIn("terminationBehavior", res_after)
+            md_after = res_after["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertNotIn("闲置冷读", md_after)
+
+    def test_idle_cold_read_account_switch_priority_and_state_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            last_llm = 1_700_000_000
+            switch_ts = last_llm + 300
+            now = last_llm + 25 * 60.0
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 1), encoding="utf-8")
+
+            cid = "1d1d1d1d-6666-6666-6666-666666666666"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="guard",
+                    idleColdReadThreshold="35%",
+                ),
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now,
+            )
+            self.assertEqual(res.get("terminationBehavior"), "terminate")
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("换号冷读保护", md)
+            self.assertNotIn("闲置冷读", md)
+            state = json.loads(
+                (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state[cid]["accountSwitchHandledTs"], switch_ts)
+            self.assertEqual(state[cid]["accountSwitchLastAction"], "guard_blocked")
+            self.assertNotIn("idleColdReadHandledLastCallTs", state[cid])
+            idle_claim = (
+                art_dir
+                / "scratch"
+                / f".agy_idle_cold_{cg._safe_conversation_id(cid)}_{int(last_llm)}.claim"
+            )
+            self.assertFalse(idle_claim.exists())
+            events = cg.load_history(app_dir)
+            self.assertEqual(events[0]["action"], "switch_blocked")
+            self.assertEqual(events[0]["tier"], "high")
+
+            # State save failure in guard mode fails open (never terminates)
+            missing_log = tmp / "missing.log"
+            cfg_guard = dict(
+                cg.DEFAULT_CONFIG,
+                idleColdReadMinutes=15,
+                idleColdReadMode="guard",
+                idleColdReadThreshold="35%",
+            )
+            cid_f = "1d1d1d1d-7777-7777-7777-777777777777"
+            app_dir_f, art_dir_f = create_mock_env(tmp, cid_f, 10_000, 240_000)
+            insert_step_row(
+                app_dir_f, cid_f, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_f = dict(payload, conversationId=cid_f, artifactDirectoryPath=str(art_dir_f))
+            with mock.patch.object(cg, "_persist_state", return_value=False):
+                res_f = cg.evaluate_hook(
+                    payload_f,
+                    cfg=cfg_guard,
+                    app_data_dir=app_dir_f,
+                    ls_log_path=missing_log,
+                    now=now,
+                )
+            self.assertEqual(res_f, {})
+
+            cid_f2 = "1d1d1d1d-8888-8888-8888-888888888888"
+            app_dir_f2, art_dir_f2 = create_mock_env(tmp, cid_f2, 10_000, 240_000)
+            insert_step_row(
+                app_dir_f2, cid_f2, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_f2 = dict(payload, conversationId=cid_f2, artifactDirectoryPath=str(art_dir_f2))
+            with mock.patch.object(cg, "_save_state", side_effect=OSError("disk full")):
+                res_f2 = cg.evaluate_hook(
+                    payload_f2,
+                    cfg=cfg_guard,
+                    app_data_dir=app_dir_f2,
+                    ls_log_path=missing_log,
+                    now=now,
+                )
+            self.assertEqual(res_f2, {})
+
+    def test_idle_cold_read_claim_lock_coordination_and_silent_advise(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            state_path = tmp / "scratch" / ".compact_guard_state.json"
+            with mock.patch.object(cg.os, "open", side_effect=OSError("denied")):
+                self.assertTrue(
+                    cg._try_claim_idle_cold(
+                        state_path, "cid", 1_700_000_123, now=1_700_000_400
+                    )
+                )
+            self.assertTrue(
+                cg._try_claim_idle_cold(state_path, "cid", 1_700_000_123, now=1_700_000_400)
+            )
+            claim = (
+                state_path.parent
+                / f".agy_idle_cold_{cg._account_switch_claim_prefix('cid')}_{1_700_000_123}.claim"
+            )
+            self.assertEqual(
+                claim.name,
+                f".agy_idle_cold_{cg._safe_conversation_id('cid')}_{1_700_000_123}.claim",
+            )
+            self.assertTrue(claim.is_file())
+            claim_data = json.loads(claim.read_text(encoding="utf-8"))
+            self.assertEqual(claim_data["owner"], "compact-guard")
+            self.assertEqual(float(claim_data["ts"]), 1_700_000_123.0)
+            self.assertFalse(
+                cg._try_claim_idle_cold(state_path, "cid", 1_700_000_123, now=1_700_000_400)
+            )
+
+            old_claim = state_path.parent / ".agy_idle_cold_old_101.claim"
+            old_claim.write_text("old", encoding="utf-8")
+            os.utime(old_claim, (time.time() - 90_000, time.time() - 90_000))
+            fresh_claim = state_path.parent / ".agy_idle_cold_fresh_202.claim"
+            fresh_claim.write_text("fresh", encoding="utf-8")
+            self.assertTrue(
+                cg._try_claim_idle_cold(state_path, "other-cid", 1_700_000_999)
+            )
+            self.assertFalse(old_claim.exists())
+            self.assertTrue(fresh_claim.exists())
+
+            # Existing sibling claim prevents duplicate idle notice
+            last_llm = 1_700_000_000
+            now = last_llm + 25 * 60.0
+            cid = "1d1d1d1d-9999-9999-9999-999999999999"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            sibling_claim = scratch / f".agy_idle_cold_{cg._safe_conversation_id(cid)}_{int(last_llm)}.claim"
+            sibling_claim.write_text("sibling-busy", encoding="utf-8")
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            cfg_idle = dict(
+                cg.DEFAULT_CONFIG,
+                idleColdReadMinutes=15,
+                idleColdReadMode="advise",
+                idleColdReadThreshold="35%",
+            )
+            res = cg.evaluate_hook(
+                payload,
+                cfg=cfg_idle,
+                app_data_dir=app_dir,
+                ls_log_path=tmp / "missing.log",
+                now=now,
+            )
+            self.assertEqual(res, {})
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state[cid]["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(state[cid]["idleColdReadLastAction"], "deduped_by_sibling")
+            self.assertEqual(sibling_claim.read_text(encoding="utf-8"), "sibling-busy")
+            self.assertEqual(cg.load_history(app_dir), [])
+
+            # Silent advise (noticeStyle off, no toast) does not claim the sibling lock
+            cid_s = "1d1d1d1d-0000-0000-0000-000000000000"
+            app_dir_s, art_dir_s = create_mock_env(tmp, cid_s, 10_000, 240_000)
+            insert_step_row(
+                app_dir_s, cid_s, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_s = dict(payload, conversationId=cid_s, artifactDirectoryPath=str(art_dir_s))
+            res_s = cg.evaluate_hook(
+                payload_s,
+                cfg=dict(cfg_idle, noticeStyle="off", desktopToast=False),
+                app_data_dir=app_dir_s,
+                ls_log_path=tmp / "missing.log",
+                now=now,
+            )
+            self.assertEqual(res_s, {})
+            silent_claim = (
+                art_dir_s
+                / "scratch"
+                / f".agy_idle_cold_{cg._safe_conversation_id(cid_s)}_{int(last_llm)}.claim"
+            )
+            self.assertFalse(silent_claim.exists())
+            state_s = json.loads(
+                (art_dir_s / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state_s[cid_s]["idleColdReadLastAction"], "idle_advised")
+
+    def test_idle_cold_read_notice_styles_and_toast_bilingual(self) -> None:
+        metrics = {
+            "totalInput": 250_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 88.0,
+            "compactionCount": 0,
+        }
+        base_cfg = dict(cg.DEFAULT_CONFIG, idleColdReadMinutes=25)
+        resolved = {"idleColdReadThreshold": cg.parse_threshold("35%", 512_000)}
+        for mode in ("advise", "guard"):
+            for at_handoff in (False, True):
+                for lang in ("zh", "en"):
+                    for style in ("card", "compact", "detailed", "off"):
+                        cfg = dict(base_cfg, noticeStyle=style, idleColdReadMode=mode)
+                        md = cg.build_idle_cold_read_notice(
+                            "idle_handoff" if at_handoff else "idle_high",
+                            metrics,
+                            48.8,
+                            lang,
+                            cfg,
+                            resolved,
+                            idle_minutes=25,
+                            mode=mode,
+                            at_handoff=at_handoff,
+                        )
+                        if style == "off":
+                            self.assertEqual(md, "")
+                            continue
+                        self.assertTrue(md)
+                        self.assertIn("250.0k", md)
+                        self.assertIn("512k", md)
+                        if lang == "zh":
+                            self.assertIn("已闲置 25 分钟", md)
+                        else:
+                            self.assertIn("idle 25m", md)
+                        if at_handoff:
+                            self.assertIn("handoff", md)
+                        else:
+                            self.assertIn("/compact", md)
+                        if mode == "guard":
+                            self.assertTrue(
+                                "已暂停" in md or "已拦截" in md or "paused" in md.lower()
+                            )
+                        else:
+                            self.assertNotIn("已暂停", md)
+                            self.assertNotIn("已拦截", md)
+                            self.assertNotIn("paused", md.lower())
+        for lang in ("zh", "en"):
+            title, body = cg.build_toast_content(
+                "idle_high",
+                metrics,
+                48.8,
+                lang,
+                dict(base_cfg, idleColdReadMode="guard"),
+                idle_minutes=25,
+                mode="guard",
+            )
+            self.assertIn("Compact Guard", title)
+            self.assertIn("25", title + body)
+            self.assertIn("冷读保护" if lang == "zh" else "Idle Cold-Read Guard", title)
+            self.assertIn("/compact", body)
+
+    def test_history_ring_buffer_caps_sensitive_fields_summary_and_doctor_readonly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_dir = tmp / "antigravity"
+            app_dir.mkdir(parents=True)
+            actions = [
+                "sweet_spot",
+                "hard_ceiling",
+                "cold_miss",
+                "handoff",
+                "hard_brake",
+                "switch_blocked",
+                "switch_advised",
+                "idle_blocked",
+                "idle_advised",
+            ]
+            for i in range(25):
+                cg._record_history_event(
+                    app_dir,
+                    {
+                        "ts": 1_700_000_000 + i,
+                        "cidPrefix": "abcdef1234567890extra",
+                        "action": actions[i % len(actions)],
+                        "tier": "high",
+                        "pct": 48.84,
+                        "totalInput": 250_000,
+                        "ctxCap": 512_000,
+                        "cacheHitPct": 88.26,
+                        "prompt": "SECRET PROMPT TEXT",
+                        "title": "Private Conversation Title",
+                        "path": "C:/private/secret.txt",
+                    },
+                )
+            events = cg.load_history(app_dir)
+            self.assertEqual(len(events), 20)
+            self.assertEqual(events[0]["ts"], 1_700_000_024.0)
+            self.assertEqual(events[-1]["ts"], 1_700_000_005.0)
+            self.assertEqual(events[0]["cidPrefix"], "abcdef123456")
+            allowed_keys = {
+                "ts",
+                "cidPrefix",
+                "action",
+                "tier",
+                "pct",
+                "totalInput",
+                "ctxCap",
+                "cacheHitPct",
+            }
+            for event in events:
+                self.assertEqual(set(event.keys()), allowed_keys)
+            self.assertEqual(events[0]["pct"], 48.8)
+            self.assertEqual(events[0]["cacheHitPct"], 88.3)
+            raw_text = (app_dir / ".compact_guard_history.json").read_text(encoding="utf-8")
+            for leak in (
+                "SECRET PROMPT TEXT",
+                "Private Conversation Title",
+                "private/secret",
+                "prompt",
+                "title",
+                "path",
+            ):
+                self.assertNotIn(leak, raw_text)
+
+            sample = [
+                {"action": action}
+                for action in (
+                    "sweet_spot",
+                    "hard_ceiling",
+                    "hard_brake",
+                    "handoff",
+                    "cold_miss",
+                    "switch_blocked",
+                    "switch_advised",
+                    "idle_blocked",
+                    "idle_advised",
+                    "unknown",
+                )
+            ]
+            self.assertEqual(
+                cg.summarize_history(sample),
+                {
+                    "totalEvents": 10,
+                    "advisories": 3,
+                    "coldReadsGuarded": 5,
+                    "handoffs": 1,
+                },
+            )
+
+            before = (app_dir / ".compact_guard_history.json").read_text(encoding="utf-8")
+            log_path = tmp / "language_server.log"
+            log_path.write_text("ordinary log line\n", encoding="utf-8")
+            user_file = tmp / "missing-user.json"
+            report = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=user_file,
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=1_700_000_100.0,
+            )
+            self.assertEqual(len(report["recentHistory"]), 20)
+            self.assertEqual(report["recentHistory"], events)
+            self.assertEqual(report["historySummary"]["totalEvents"], 20)
+            self.assertEqual(
+                (app_dir / ".compact_guard_history.json").read_text(encoding="utf-8"), before
+            )
+            self.assertIn("healthWarnings", report)
+            self.assertEqual(report["healthWarnings"], [])
+
+            empty_app = tmp / "empty-app"
+            empty_app.mkdir()
+            report2 = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=user_file,
+                app_data_dir=empty_app,
+                ls_log_path=log_path,
+                now=1_700_000_100.0,
+            )
+            self.assertEqual(report2["recentHistory"], [])
+            self.assertEqual(
+                report2["historySummary"],
+                {"totalEvents": 0, "advisories": 0, "coldReadsGuarded": 0, "handoffs": 0},
+            )
+            self.assertFalse((empty_app / ".compact_guard_history.json").exists())
+
+    def test_compute_health_warnings_detects_misconfigs(self) -> None:
+        self.assertEqual(cg.compute_health_warnings(dict(cg.DEFAULT_CONFIG)), [])
+        self.assertEqual(
+            cg.compute_health_warnings(
+                dict(cg.DEFAULT_CONFIG, accountSwitchGuard="off"), ls_log_found=False
+            ),
+            [],
+        )
+
+        def codes(cfg: dict, **kwargs: object) -> set[str]:
+            warnings = cg.compute_health_warnings(cfg, **kwargs)
+            for warning in warnings:
+                self.assertEqual(set(warning.keys()), {"code", "severity", "en", "zh"})
+                self.assertIn(warning["severity"], ("warn", "info"))
+                self.assertTrue(warning["en"])
+                self.assertTrue(warning["zh"])
+            return {warning["code"] for warning in warnings}
+
+        self.assertEqual(
+            codes(dict(cg.DEFAULT_CONFIG, resetBelow="50%")), {"reset_above_sweet"}
+        )
+        self.assertEqual(
+            codes(dict(cg.DEFAULT_CONFIG, sweetSpot="65%")), {"sweet_above_hard"}
+        )
+        self.assertEqual(
+            codes(dict(cg.DEFAULT_CONFIG, accountSwitchThreshold="70%")),
+            {"switch_above_hard"},
+        )
+        self.assertEqual(
+            codes(dict(cg.DEFAULT_CONFIG), ls_log_found=False), {"ls_log_missing"}
+        )
+        self.assertEqual(
+            codes(dict(cg.DEFAULT_CONFIG, idleColdReadMinutes=15, idleColdReadMode="off")),
+            {"idle_mode_off_with_minutes"},
+        )
+        self.assertEqual(
+            codes(
+                dict(
+                    cg.DEFAULT_CONFIG,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="advise",
+                    idleColdReadThreshold="off",
+                )
+            ),
+            {"idle_threshold_off_with_minutes"},
+        )
+        self.assertEqual(
+            codes(
+                dict(
+                    cg.DEFAULT_CONFIG,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="off",
+                    idleColdReadThreshold="off",
+                )
+            ),
+            {"idle_mode_off_with_minutes"},
+        )
+        self.assertEqual(
+            codes(
+                dict(cg.DEFAULT_CONFIG, sweetSpot="70%", hardCeiling="60%"),
+                ctx_cap=200_000,
+            ),
+            {"sweet_above_hard"},
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bad_user = tmp / "bad-user.json"
+            bad_user.write_text(json.dumps({"resetBelow": "60%"}), encoding="utf-8")
+            log_path = tmp / "language_server.log"
+            log_path.write_text("ordinary log line\n", encoding="utf-8")
+            app_dir = tmp / "app"
+            app_dir.mkdir()
+            report = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=bad_user,
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=1_700_000_100.0,
+            )
+            self.assertIn(
+                "reset_above_sweet",
+                {warning["code"] for warning in report["healthWarnings"]},
+            )
 
 
 if __name__ == "__main__":

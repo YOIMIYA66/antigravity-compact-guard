@@ -49,12 +49,13 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 
 ---
 
-## What's New in v1.5.1
+## What's New in v1.6.0
 
-- **v1.5.1 Reliability, Performance & UI Polish**:
-  - Fixed real-world Antigravity `steps.metadata` parsing for the account-switch cold-read guard (`Timestamp.nanos` no longer causes false LLM-call matches, and step scans now inspect `metadata` only with early exit), fixed `--doctor` 72-hour cache fallback on rotated logs (strictly read-only), gated low-context `handoff` blocks, corrected `advise`/0-compaction copy, and added lazy hook imports for faster no-op turns.
-  - Hardened the MCP Settings UI & server: eliminated duplicate boot probes, added request concurrency guards, fixed WCAG AA light/dark contrast & host theme token tracking, supported persistent deletion of inherited `thresholdsByModel` rules, and added CI inline JS syntax checks.
-- **v1.5.0 Account-Switch Cold-Read Guard & Visual Settings Panel**: Zero-privacy `language_server.log` switch guard with atomic Auto-Compact coordination + zero-dependency MCP App Settings UI (`global` & `aux_pane`).
+- **Long-Idle / KV-Cache TTL Cold-Read Guard (`idleColdReadMinutes`, `idleColdReadMode`, `idleColdReadThreshold`)**: Opt-in (`0` = off by default) `PreInvocation` protection when returning to a high-context session after a long pause (per-model overridable via `thresholdsByModel`, e.g., `5m` for Claude), with 4 notice styles, `/compact` exemption, and atomic `.agy_idle_cold_*.claim` coordination with Auto-Compact.
+- **Event History Ring Buffer & Doctor Health Warnings**: Strictly sanitized 20-event local telemetry ring buffer (`.compact_guard_history.json`) with ROI summary chips (`advisories`, `coldReadsGuarded`, `handoffs`) and 6 actionable `healthWarnings` surfaced directly in `--doctor` and Diagnostics.
+- **Visual Settings Panel v1.6.0 Interactive Upgrades**: Multi-window (`200K | 512K | 1M`) ruler scale toggle, 3-step Account-Switch visual explainer strip, 6-tier live draft-interpolated notice previews (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`), dirty-tab indicators, per-conversation `Warm`/`Cold` cache badges, one-click Copy Diagnostics, host-aware Open Config (`toggle-aux-pane`), and fast `save_settings(includeDoctor=False)` option.
+- **Built on v1.5.1 Foundations**:
+  - Accurate `steps.metadata` parsing for the account-switch guard, read-only `--doctor` 72h cache fallback, lazy hook imports, WCAG AA contrast & custom host theme token sync, and CI inline JS syntax checks.
 - **4 Customizable Notice Styles (`noticeStyle`, default `"card"`)**:
   - **`card`** *(default)*: 2-line native GitHub Alert Callout (`[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`, `[!NOTE]`) with colored accent border and a 10-segment Unicode progress bar (`▰▰▰▰▰▱▱▱▱▱`) across Antigravity Desktop, Web, and Mobile.
   - **`compact`**: Ultra-minimal 1-line blockquote pill (`> 🟢 ...`) with progress bar — ideal for Antigravity CLI TUI or minimalists.
@@ -81,7 +82,7 @@ Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accou
 
 ---
 
-## Visual Settings Panel (MCP App, v1.5.1)
+## Visual Settings Panel (MCP App, v1.6.0)
 
 Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
 
@@ -223,6 +224,9 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
   "coldMissMaxHitPct": 20,
   "accountSwitchGuard": "guard",
   "accountSwitchThreshold": "40%",
+  "idleColdReadMinutes": 0,
+  "idleColdReadMode": "advise",
+  "idleColdReadThreshold": "35%",
   "thresholdsByModel": {}
 }
 ```
@@ -238,6 +242,9 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `coldMissMaxHitPct` | `COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT` | `20` | Number (`0–100`) |
 | `accountSwitchGuard` | `COMPACT_GUARD_ACCOUNT_SWITCH_GUARD` | `"guard"` | `"guard"`, `"advise"`, or `"off"` |
 | `accountSwitchThreshold` | `COMPACT_GUARD_ACCOUNT_SWITCH_THRESHOLD` | `"40%"` | `%`, tokens, or `null`/`"off"` |
+| `idleColdReadMinutes` | `COMPACT_GUARD_IDLE_COLD_READ_MINUTES` | `0` | Integer `0–1440` (`0` / `"off"` disables) |
+| `idleColdReadMode` | `COMPACT_GUARD_IDLE_COLD_READ_MODE` | `"advise"` | `"advise"`, `"guard"`, or `"off"` |
+| `idleColdReadThreshold` | `COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD` | `"35%"` | `%`, tokens, or `null`/`"off"` |
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
 | `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | JSON map of model substring → threshold overrides |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |

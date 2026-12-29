@@ -264,6 +264,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   border-radius: 50%;
   background: var(--warn);
 }
+.tab-dot.sm { width: 5px; height: 5px; }
+.tab-dot.tab-dot-dirty { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 22%, transparent); }
+.tablist.has-overflow {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+}
 
 /* Tab panels: zero padding/border on the hidden=until-found host */
 .tab-panels { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -482,6 +488,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   margin-bottom: 10px;
 }
 .ruler-title { font-size: 12.5px; font-weight: 650; }
+.ruler-top-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ruler-scale button { padding: 3px 7px; font-size: 10.5px; }
 .preset-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .chip {
   border: 1px solid var(--border);
@@ -584,6 +592,60 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   transition: opacity 0.15s ease;
 }
 .sub-block.dimmed { opacity: 0.55; }
+
+/* Account-switch 3-step visual explainer */
+.sw-flow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.sw-step {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 7px 8px;
+  min-width: 0;
+  opacity: 0.5;
+  transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.sw-step.active {
+  opacity: 1;
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.sw-step.active.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.sw-step-k {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.sw-step-t { font-size: 11.5px; font-weight: 650; line-height: 1.3; }
+.sw-step-d { font-size: 11px; color: var(--muted); line-height: 1.32; margin-top: 1px; }
+.sw-flow-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.sw-exempt {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.sw-exempt.muted {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.idle-mode-note { margin-top: 6px; }
 
 .field-grid {
   display: grid;
@@ -697,7 +759,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .model-head .field { flex: 1 1 180px; max-width: 280px; }
 .model-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .model-grid .field-label { font-size: 11px; color: var(--muted); }
@@ -828,6 +890,54 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   font-variant-numeric: tabular-nums;
 }
 
+.health-banner {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.health-banner-title { font-weight: 650; margin-bottom: 4px; }
+.health-list { margin: 0; padding-left: 17px; display: flex; flex-direction: column; gap: 3px; }
+.health-list li { line-height: 1.4; overflow-wrap: anywhere; }
+.history-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
+}
+.history-strip strong { color: var(--text); font-weight: 600; }
+.history-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.history-item-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.history-time { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.history-empty { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.diag-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
 .empty-state {
   padding: 14px 10px;
   text-align: center;
@@ -909,10 +1019,6 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 @container (max-width: 520px) {
   .tab-panels, main { padding-bottom: 96px; }
-  .tablist {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  }
 }
 @container (max-width: 500px) {
   .summary-strip { grid-template-columns: minmax(0, 1fr); }
@@ -922,12 +1028,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 @media (max-width: 520px) {
   .app-shell { padding-bottom: 0; }
   .tab-panels, main { padding-bottom: 96px; }
-  .tablist {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  }
 }
 @container (max-width: 420px) {
+  .sw-flow { grid-template-columns: minmax(0, 1fr); }
   .row { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
   .row-right { width: 100%; justify-content: flex-end; }
   .topbar { gap: 8px; }
@@ -962,8 +1065,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { id: "hard_ceiling", labelKey: "tierHardCeiling" },
     { id: "cold_miss", labelKey: "tierColdMiss" },
     { id: "handoff", labelKey: "tierHandoff" },
-    { id: "account_switch", labelKey: "tierAccountSwitch" }
+    { id: "account_switch", labelKey: "tierAccountSwitch" },
+    { id: "idle_cold_read", labelKey: "tierIdleColdRead" }
   ];
+  var RULER_SCALES = [
+    { id: "200K", cap: 200000 },
+    { id: "512K", cap: 512000 },
+    { id: "1M", cap: 1000000 }
+  ];
+  var PREVIEW_SAMPLE_METRICS = {
+    sweet_spot: { usedTokens: 250000, ctxCap: 512000, cacheHitPct: 88.0, compactions: 1, pct: 48.8 },
+    hard_ceiling: { usedTokens: 332800, ctxCap: 512000, cacheHitPct: 85.0, compactions: 2, pct: 65.0 },
+    cold_miss: { usedTokens: 200000, ctxCap: 512000, cacheHitPct: 8.0, compactions: 1, pct: 39.1 },
+    handoff: { usedTokens: 266240, ctxCap: 512000, cacheHitPct: 82.0, compactions: 4, pct: 52.0 },
+    account_switch: { usedTokens: 230400, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 45.0 },
+    idle_cold_read: { usedTokens: 200000, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 39.1, idleMinutes: 25 }
+  };
 
   var DEFAULT_CFG = {
     sweetSpot: "48%",
@@ -982,6 +1099,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     coldMissMaxHitPct: 20,
     accountSwitchGuard: "guard",
     accountSwitchThreshold: "40%",
+    idleColdReadMinutes: 0,
+    idleColdReadMode: "advise",
+    idleColdReadThreshold: "35%",
     thresholdsByModel: {}
   };
 
@@ -990,9 +1110,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     "sweetSpot", "hardCeiling", "resetBelow", "maxCompactionsBeforeHandoff",
     "hardBrake", "hardBrakeAt", "coldMissEnabled", "coldMissMinTokens",
     "coldMissMaxHitPct", "skipSubagents", "deduplicateWithAutoCompact",
-    "accountSwitchGuard", "accountSwitchThreshold"
+    "accountSwitchGuard", "accountSwitchThreshold",
+    "idleColdReadMode", "idleColdReadMinutes", "idleColdReadThreshold"
   ];
-  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"];
+  var OVERVIEW_KEYS = ["noticeStyle", "desktopToast", "language"];
+  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold", "idleColdReadThreshold"];
   var MODEL_FIELDS = [
     { key: "sweetSpot", labelKey: "mSweetSpot", placeholder: "48%" },
     { key: "hardCeiling", labelKey: "mHardCeiling", placeholder: "62%" },
@@ -1001,7 +1123,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { key: "coldMissMinTokens", labelKey: "mColdMissMinTokens", placeholder: "180K" },
     { key: "coldMissMaxHitPct", labelKey: "mColdMissMaxHitPct", placeholder: "20", type: "number" },
     { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" },
-    { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" }
+    { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" },
+    { key: "idleColdReadThreshold", labelKey: "mIdleColdReadThreshold", type: "text", placeholder: "35%" },
+    { key: "idleColdReadMinutes", labelKey: "mIdleColdReadMinutes", placeholder: "0", type: "number" }
   ];
 
   var PRESETS = [
@@ -1067,7 +1191,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       langEn: "English",
       sectionRuler: "Context window thresholds",
       sectionRulerDesc: "Accepts percentages (48%), token counts (260K, 0.3M), or off.",
-      rulerTitle: "512K window scale",
+      rulerTitle: "Context window scale",
+      rulerScaleAria: "Context window size",
       presetConservative: "Early 40/55%",
       presetBalanced: "Balanced 48/62%",
       presetRelaxed: "Relaxed 55/70%",
@@ -1161,7 +1286,41 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       tierColdMiss: "Cold Miss",
       tierHandoff: "Handoff",
       tierAccountSwitch: "Account Switch",
+      tierIdleColdRead: "Idle Cold-Read",
       tierGroupAria: "Preview tier",
+      sectionIdleColdRead: "Long-Idle Cold-Read Guard (KV-Cache TTL)",
+      sectionIdleColdReadDesc: "Detects long idle gaps before sending at high context; the server KV prompt cache may have expired, so advise or pause once before a costly cold read (0 tokens injected).",
+      idleModeLabel: "Idle protection mode",
+      idleModeAdvise: "Advise",
+      idleModeGuard: "Guard",
+      idleModeOff: "Off",
+      idleModeAria: "Idle cold-read protection mode",
+      idleModeHintGuard: "Idle minutes > 0 and context >= threshold: pauses one send per idle gap; resending proceeds. /compact is always exempt.",
+      idleModeHintAdvise: "Never blocks sends; shows an inline reminder and optional desktop toast after a long idle at high context.",
+      idleModeHintOff: "Long-idle cold-read guard is off; no idle notices or pauses.",
+      idleMinutesLabel: "Idle threshold (minutes)",
+      idleMinutesDesc: "Minutes of inactivity before the guard fires (0 = off, max 1440).",
+      idleMinutesAria: "Quick idle minute presets",
+      idlePresetOff: "Off",
+      idleMinutesUnit: "m",
+      idleThresholdLabel: "Idle context threshold",
+      idleThresholdDesc: "Context level required for idle cold-read alerts (default 35%).",
+      idleThresholdPresetAria: "Quick idle context threshold presets",
+      idleZeroNote: "Idle threshold is 0 minutes — set a positive value to activate this guard.",
+      mIdleColdReadThreshold: "Idle ctx",
+      mIdleColdReadMinutes: "Idle min",
+      errIdleMinutes: "Enter a whole number between 0 and 1440.",
+      swFlowAria: "Account-switch guard steps",
+      swStep1K: "Step 1",
+      swStep1T: "< Threshold",
+      swStep1D: "Allow + Advise",
+      swStep2K: "Step 2",
+      swStep2T: ">= Threshold",
+      swStep2D: "Soft-Block Once (Resend to Proceed)",
+      swStep3K: "Step 3",
+      swStep3T: ">= Hard Ceiling / Handoff",
+      swStep3D: "Handoff Advice",
+      swExemptBadge: "/compact always exempt",
       sectionAccountSwitch: "Account-Switch Cold-Read Guard",
       sectionAccountSwitchDesc: "Zero-privacy detection from local language_server.log tail; tiered PreInvocation protection after an account switch (0 tokens injected).",
       swModeLabel: "Protection mode",
@@ -1187,6 +1346,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeAdvised: "Switch Advised",
       badgeSiblingDeduped: "Sibling Deduped",
       badgeManualCompact: "Manual Compact",
+      sectionDiagHealth: "Health Warnings",
+      sectionDiagHistory: "Event History ROI",
+      historyTitle: "Event history ROI",
+      historySummaryFmt: "Recent: {a} advisories · {b} cold reads guarded · {c} handoffs",
+      historyEmpty: "No recent sanitized events recorded yet.",
+      historyPct: "Context",
+      historyCache: "Cache",
+      cacheWarm: "Warm",
+      cacheCold: "Cold",
+      copyDiagnostics: "Copy Diagnostics",
+      copiedDiagnostics: "Diagnostics copied to clipboard.",
+      copyFailed: "Could not copy diagnostics.",
+      openConfig: "Open",
+      openConfigFailed: "Host does not support opening this file.",
+      unsavedTabNote: "Unsaved changes in this section",
       ariaLang: "Display language",
       ariaSections: "Settings sections"
     },
@@ -1246,7 +1420,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       langEn: "English",
       sectionRuler: "上下文窗口阈值",
       sectionRulerDesc: "支持百分比（48%）、精确 Token（260K、0.3M）或填 off 关闭。",
-      rulerTitle: "512K 窗口标尺",
+      rulerTitle: "上下文窗口标尺",
+      rulerScaleAria: "上下文窗口大小",
       presetConservative: "偏早 40/55%",
       presetBalanced: "均衡 48/62%",
       presetRelaxed: "宽松 55/70%",
@@ -1340,7 +1515,41 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       tierColdMiss: "缓存未命中",
       tierHandoff: "交接上限",
       tierAccountSwitch: "切号保护",
+      tierIdleColdRead: "闲置冷读",
       tierGroupAria: "预览档位",
+      sectionIdleColdRead: "长闲置冷读保护（KV 缓存 TTL）",
+      sectionIdleColdReadDesc: "检测长时间闲置后继续发送的高上下文场景；服务端 KV 缓存可能已过期，提前提示或单次暂停以避免高额冷读（0 Token 注入）。",
+      idleModeLabel: "闲置保护模式",
+      idleModeAdvise: "仅提示",
+      idleModeGuard: "分档拦截",
+      idleModeOff: "关闭",
+      idleModeAria: "闲置冷读保护模式",
+      idleModeHintGuard: "闲置分钟数 > 0 且上下文达到阈值：每次闲置周期暂停一次发送，重新发送即可继续；/compact 始终豁免。",
+      idleModeHintAdvise: "从不拦截发送，仅在长时间闲置且上下文较高时展示内联提示与可选桌面通知。",
+      idleModeHintOff: "已关闭长闲置冷读保护，不再提示或暂停。",
+      idleMinutesLabel: "闲置时间阈值（分钟）",
+      idleMinutesDesc: "无活动达到该分钟数后触发保护（0 为关闭，最大 1440）。",
+      idleMinutesAria: "快捷闲置分钟预设",
+      idlePresetOff: "关闭",
+      idleMinutesUnit: "分钟",
+      idleThresholdLabel: "闲置冷读上下文阈值",
+      idleThresholdDesc: "触发闲置冷读提醒所需的最低上下文占比（默认 35%）。",
+      idleThresholdPresetAria: "快捷闲置上下文阈值预设",
+      idleZeroNote: "闲置时间阈值为 0 分钟 —— 设置正数后此保护才会生效。",
+      mIdleColdReadThreshold: "闲置阈值",
+      mIdleColdReadMinutes: "闲置分钟",
+      errIdleMinutes: "请输入 0 到 1440 之间的整数。",
+      swFlowAria: "切号保护分档流程",
+      swStep1K: "第 1 档",
+      swStep1T: "< 阈值",
+      swStep1D: "放行并提示",
+      swStep2K: "第 2 档",
+      swStep2T: ">= 阈值",
+      swStep2D: "单次软拦截（重发即放行）",
+      swStep3K: "第 3 档",
+      swStep3T: ">= 硬上限 / 交接",
+      swStep3D: "建议交接",
+      swExemptBadge: "/compact 始终豁免",
       sectionAccountSwitch: "切号冷读智能保护",
       sectionAccountSwitchDesc: "基于本地 language_server.log 尾部零隐私检测，切号后分档 PreInvocation 保护（0 Token 注入）。",
       swModeLabel: "保护模式",
@@ -1366,6 +1575,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeAdvised: "切号放行",
       badgeSiblingDeduped: "协同去重",
       badgeManualCompact: "手动压缩",
+      sectionDiagHealth: "配置健康警告",
+      sectionDiagHistory: "事件历史 ROI",
+      historyTitle: "事件历史 ROI",
+      historySummaryFmt: "近期：{a} 次提醒 · {b} 次冷读保护 · {c} 次交接建议",
+      historyEmpty: "暂未记录近期脱敏事件。",
+      historyPct: "上下文",
+      historyCache: "缓存",
+      cacheWarm: "热缓存",
+      cacheCold: "冷缓存",
+      copyDiagnostics: "复制诊断信息",
+      copiedDiagnostics: "诊断信息已复制到剪贴板。",
+      copyFailed: "复制诊断信息失败。",
+      openConfig: "打开",
+      openConfigFailed: "当前宿主不支持打开此文件。",
+      unsavedTabNote: "此分类有未保存更改",
       ariaLang: "界面语言",
       ariaSections: "设置分类"
     }
@@ -1401,6 +1625,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     hostVarKeys: [],
     inheritedPatterns: {},
     previewTier: "sweet_spot",
+    rulerScale: "512K",
     toastTestPending: false,
     toastTestFeedback: "",
     toastTestKind: "info",
@@ -1409,8 +1634,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   };
 
   function tierLabel(tier) {
+    var raw = String(tier == null ? "" : tier);
+    if (raw === "idle_high" || raw === "idle_handoff" || raw.indexOf("idle_") === 0 || raw.indexOf("idle_cold") === 0) {
+      return t("tierIdleColdRead");
+    }
     var def = PREVIEW_TIER_DEFS.filter(function (d) { return d.id === tier; })[0];
-    return def ? t(def.labelKey) : String(tier == null ? "" : tier);
+    return def ? t(def.labelKey) : raw;
   }
 
   function t(key, vars) {
@@ -1663,12 +1892,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
   });
 
+  function syncTablistOverflow() {
+    var tablist = document.getElementById("tablist") || document.querySelector(".tablist");
+    if (!tablist) return;
+    var overflow = tablist.scrollWidth > tablist.clientWidth + 1;
+    tablist.classList.toggle("has-overflow", overflow);
+  }
+
   var sizeTimer = null;
   function reportSize() {
+    syncTablistOverflow();
     if (state.standalone) return;
     if (sizeTimer) clearTimeout(sizeTimer);
     sizeTimer = setTimeout(function () {
       sizeTimer = null;
+      syncTablistOverflow();
       var doc = document.documentElement;
       var height = Math.ceil(Math.max(doc.scrollHeight || 0, document.body ? document.body.scrollHeight : 0));
       var width = Math.ceil(doc.clientWidth || window.innerWidth || 420);
@@ -1735,12 +1973,19 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return pct + "% (~" + tokK + ")";
   }
 
-  function tokenBadge(raw) {
+  function rulerCap() {
+    for (var i = 0; i < RULER_SCALES.length; i++) {
+      if (RULER_SCALES[i].id === state.rulerScale) return RULER_SCALES[i].cap;
+    }
+    return SAMPLE_CAP;
+  }
+
+  function tokenBadge(raw, cap) {
     if (validateThreshold(raw)) return "!";
-    var t512 = parseThresholdLocal(raw, SAMPLE_CAP);
-    if (t512 === null) return t("disabled");
-    var t200 = parseThresholdLocal(raw, SMALL_CAP);
-    return Math.round(t512 / 1000) + "K / 512K · " + Math.round(t200 / 1000) + "K / 200K";
+    cap = cap || rulerCap();
+    var tokens = parseThresholdLocal(raw, cap);
+    if (tokens === null) return t("disabled");
+    return Math.round(tokens / 1000) + "K / " + Math.round(cap / 1000) + "K";
   }
 
   function progressBar(pct) {
@@ -1775,6 +2020,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   function draftFromConfig(cfg) {
     var c = cfg || DEFAULT_CFG;
     var swGuard = c.accountSwitchGuard === "advise" || c.accountSwitchGuard === "off" ? c.accountSwitchGuard : "guard";
+    var idleMode = c.idleColdReadMode === "guard" || c.idleColdReadMode === "off" ? c.idleColdReadMode : "advise";
+    var idleMins = Number(c.idleColdReadMinutes == null ? 0 : c.idleColdReadMinutes);
     var draft = {
       noticeStyle: c.noticeStyle || "card",
       desktopToast: !!c.desktopToast,
@@ -1786,6 +2033,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       skipSubagents: !!c.skipSubagents,
       deduplicateWithAutoCompact: !!c.deduplicateWithAutoCompact,
       accountSwitchGuard: swGuard,
+      idleColdReadMode: idleMode,
+      idleColdReadMinutes: isFinite(idleMins) ? idleMins : 0,
       modelRows: rowsFromMap(c.thresholdsByModel)
     };
     THRESHOLD_FIELDS.forEach(function (key) { draft[key] = stringifyThreshold(c[key]); });
@@ -1807,6 +2056,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (String(state.draft.coldMissMaxHitPct).trim() === "" || !isFinite(cm) || cm < 0 || cm > 100) {
       errs.coldMissMaxHitPct = t("errPct");
     }
+    var idleMinsText = String(state.draft.idleColdReadMinutes == null ? "" : state.draft.idleColdReadMinutes).trim();
+    var idleMins = Number(idleMinsText);
+    if (idleMinsText === "" || !isFinite(idleMins) || Math.floor(idleMins) !== idleMins || idleMins < 0 || idleMins > 1440) {
+      errs.idleColdReadMinutes = t("errIdleMinutes");
+    }
+    if (["advise", "guard", "off"].indexOf(state.draft.idleColdReadMode) === -1) {
+      errs.idleColdReadMode = t("idleModeLabel");
+    }
     var seen = {};
     (state.draft.modelRows || []).forEach(function (row, idx) {
       var pat = String(row.pattern || "").trim();
@@ -1827,6 +2084,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           if (!isFinite(n) || n < 0) errs["m-" + idx + "-" + def.key] = t("errInt");
           else if (def.key === "coldMissMaxHitPct" && n > 100) errs["m-" + idx + "-" + def.key] = t("errPct");
           else if (def.key === "maxCompactionsBeforeHandoff" && Math.floor(n) !== n) errs["m-" + idx + "-" + def.key] = t("errInt");
+          else if (def.key === "idleColdReadMinutes" && (Math.floor(n) !== n || n > 1440)) errs["m-" + idx + "-" + def.key] = t("errIdleMinutes");
         } else {
           var tm = validateThreshold(raw);
           if (tm) errs["m-" + idx + "-" + def.key] = tm;
@@ -1837,7 +2095,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   function coerceScalarForSave(key, value) {
-    if (key === "maxCompactionsBeforeHandoff") return parseInt(String(value).trim(), 10);
+    if (key === "maxCompactionsBeforeHandoff" || key === "idleColdReadMinutes") return Math.trunc(Number(String(value).trim()));
     if (key === "coldMissMaxHitPct") return Number(String(value).trim());
     if (THRESHOLD_FIELDS.indexOf(key) !== -1) {
       return isOffToken(value) ? "off" : String(value).trim();
@@ -1850,7 +2108,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (THRESHOLD_FIELDS.indexOf(key) !== -1) {
       return isOffToken(value) ? "off" : String(value == null ? "" : value).trim();
     }
-    if (key === "maxCompactionsBeforeHandoff" || key === "coldMissMaxHitPct") {
+    if (key === "maxCompactionsBeforeHandoff" || key === "coldMissMaxHitPct" || key === "idleColdReadMinutes") {
       var text = String(value == null ? "" : value).trim();
       if (text === "") return "";
       var num = Number(text);
@@ -1897,6 +2155,21 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return count;
   }
 
+  function tabDirtyMap() {
+    var map = { overview: false, thresholds: false, models: false, diagnostics: false };
+    if (!state.draft || !state.baseline) return map;
+    SCALAR_KEYS.forEach(function (k) {
+      if (canonicalScalar(k, state.draft[k]) !== canonicalScalar(k, state.baseline[k])) {
+        if (OVERVIEW_KEYS.indexOf(k) !== -1) map.overview = true;
+        else map.thresholds = true;
+      }
+    });
+    if (!mapsEqual(rowsToMap(state.draft.modelRows), rowsToMap(state.baseline.modelRows))) {
+      map.models = true;
+    }
+    return map;
+  }
+
   function computeInheritedPatterns(snapshot) {
     var eff = (snapshot && snapshot.effectiveConfig && snapshot.effectiveConfig.thresholdsByModel) || {};
     var user = (snapshot && snapshot.userConfig && snapshot.userConfig.thresholdsByModel) || {};
@@ -1937,7 +2210,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       resolvedAt512k: {},
       validNoticeStyles: ["card", "compact", "detailed", "off"],
       modelOverrideKeys: MODEL_FIELDS.map(function (d) { return d.key; }),
-      doctor: { siblingAutoCompactDetected: true, configSources: {}, recentConversations: [] },
+      doctor: {
+        siblingAutoCompactDetected: true,
+        configSources: {},
+        recentConversations: [],
+        healthWarnings: [],
+        recentHistory: [],
+        historySummary: { totalEvents: 0, advisories: 0, coldReadsGuarded: 0, handoffs: 0 },
+        accountSwitchStatus: {},
+        idleColdReadStatus: { mode: "advise", minutes: 0, threshold: "35%" }
+      },
       noticePreviews: {}
     };
   }
@@ -2031,10 +2313,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function renderRulerMarkup() {
     var d = state.draft;
-    var pReset = pctOf(d.resetBelow, SAMPLE_CAP);
-    var pSweet = pctOf(d.sweetSpot, SAMPLE_CAP);
-    var pHard = pctOf(d.hardCeiling, SAMPLE_CAP);
-    var pBrake = d.hardBrake ? pctOf(d.hardBrakeAt, SAMPLE_CAP) : null;
+    var cap = rulerCap();
+    var pReset = pctOf(d.resetBelow, cap);
+    var pSweet = pctOf(d.sweetSpot, cap);
+    var pHard = pctOf(d.hardCeiling, cap);
+    var pBrake = d.hardBrake ? pctOf(d.hardBrakeAt, cap) : null;
 
     var segs = "";
     var cur = 0;
@@ -2054,14 +2337,18 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
 
     var pinList = [];
-    var addPin = function (pct, lbl) {
+    var addPin = function (pct, lbl, raw) {
       if (pct === null) return;
-      pinList.push({ pct: Math.max(4, Math.min(96, pct)), lbl: lbl });
+      pinList.push({
+        pct: Math.max(4, Math.min(96, pct)),
+        lbl: lbl,
+        full: thresholdLabel(raw, cap)
+      });
     };
-    addPin(pReset, Math.round(pReset) + "%");
-    addPin(pSweet, Math.round(pSweet) + "%");
-    addPin(pHard, Math.round(pHard) + "%");
-    if (pBrake !== null) addPin(pBrake, Math.round(pBrake) + "%");
+    addPin(pReset, Math.round(pReset) + "%", d.resetBelow);
+    addPin(pSweet, Math.round(pSweet) + "%", d.sweetSpot);
+    addPin(pHard, Math.round(pHard) + "%", d.hardCeiling);
+    if (pBrake !== null) addPin(pBrake, Math.round(pBrake) + "%", d.hardBrakeAt);
     pinList.sort(function (a, b) { return a.pct - b.pct; });
     var rowLast = [null, null];
     var pins = "";
@@ -2075,16 +2362,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       }
       rowLast[row] = drawPct;
       if (row === 1) hasStagger = true;
-      pins += '<span class="ruler-pin' + (row === 1 ? " stagger" : "") + '" style="left:' + drawPct.toFixed(1) + '%">' + esc(pin.lbl) + '</span>';
+      pins += '<span class="ruler-pin' + (row === 1 ? " stagger" : "") + '" style="left:' + drawPct.toFixed(1) + '%" title="' + esc(pin.full) + '" data-full-label="' + esc(pin.full) + '">' + esc(pin.lbl) + '</span>';
     });
 
     var warns = [];
     if (pReset !== null && pSweet !== null && pReset >= pSweet) {
-      warns.push(t("orderWarnReset", { a: thresholdLabel(d.resetBelow), b: thresholdLabel(d.sweetSpot) }));
+      warns.push(t("orderWarnReset", { a: thresholdLabel(d.resetBelow, cap), b: thresholdLabel(d.sweetSpot, cap) }));
     }
     if (pSweet !== null && pHard !== null && pSweet >= pHard) {
-      warns.push(t("orderWarnCeiling", { a: thresholdLabel(d.sweetSpot), b: thresholdLabel(d.hardCeiling) }));
+      warns.push(t("orderWarnCeiling", { a: thresholdLabel(d.sweetSpot, cap), b: thresholdLabel(d.hardCeiling, cap) }));
     }
+
+    var scaleBtns = RULER_SCALES.map(function (s) {
+      var active = state.rulerScale === s.id;
+      return '<button type="button" class="' + (active ? "active" : "") + '" data-action="set-ruler-scale" data-scale="' + s.id +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(s.id) + '</button>';
+    }).join("");
 
     var presetChips = PRESETS.map(function (p) {
       var active = String(d.sweetSpot).toLowerCase() === p.sweetSpot.toLowerCase() &&
@@ -2096,16 +2389,19 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
     return (
       '<div class="ruler-top">' +
-        '<span class="ruler-title">' + esc(t("rulerTitle")) + '</span>' +
+        '<div class="ruler-top-left">' +
+          '<span class="ruler-title">' + esc(t("rulerTitle")) + '</span>' +
+          '<div class="seg ruler-scale" role="group" aria-label="' + esc(t("rulerScaleAria")) + '">' + scaleBtns + '</div>' +
+        '</div>' +
         '<div class="preset-chips" role="group" aria-label="' + esc(t("presetGroupAria")) + '">' + presetChips + '</div>' +
       '</div>' +
       '<div class="ruler-track">' + segs + '</div>' +
       '<div class="ruler-pins' + (hasStagger ? " staggered" : "") + '">' + pins + '</div>' +
       '<div class="ruler-legend">' +
-        '<span class="legend-item"><span class="dot reset"></span>' + esc(t("legendReset")) + ': ' + esc(thresholdLabel(d.resetBelow)) + '</span>' +
-        '<span class="legend-item"><span class="dot sweet"></span>' + esc(t("legendSweet")) + ': ' + esc(thresholdLabel(d.sweetSpot)) + '</span>' +
-        '<span class="legend-item"><span class="dot hard"></span>' + esc(t("legendHard")) + ': ' + esc(thresholdLabel(d.hardCeiling)) + '</span>' +
-        (d.hardBrake ? '<span class="legend-item"><span class="dot brake"></span>' + esc(t("legendBrake")) + ': ' + esc(thresholdLabel(d.hardBrakeAt)) + '</span>' : '') +
+        '<span class="legend-item"><span class="dot reset"></span>' + esc(t("legendReset")) + ': ' + esc(thresholdLabel(d.resetBelow, cap)) + '</span>' +
+        '<span class="legend-item"><span class="dot sweet"></span>' + esc(t("legendSweet")) + ': ' + esc(thresholdLabel(d.sweetSpot, cap)) + '</span>' +
+        '<span class="legend-item"><span class="dot hard"></span>' + esc(t("legendHard")) + ': ' + esc(thresholdLabel(d.hardCeiling, cap)) + '</span>' +
+        (d.hardBrake ? '<span class="legend-item"><span class="dot brake"></span>' + esc(t("legendBrake")) + ': ' + esc(thresholdLabel(d.hardBrakeAt, cap)) + '</span>' : '') +
       '</div>' +
       (warns.length ? '<div class="order-warn">' + esc(warns[0]) + '</div>' : '')
     );
@@ -2140,6 +2436,113 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return entry && typeof entry === "object" ? entry : null;
   }
 
+  function serverThresholdLabel(raw, cap) {
+    var tokens = parseThresholdLocal(raw, cap || SAMPLE_CAP);
+    if (tokens === null) return "off";
+    cap = cap || SAMPLE_CAP;
+    var pct = Math.round((tokens / Math.max(1, cap)) * 100);
+    var tokK = Math.round(tokens / 1000) + "k";
+    var low = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (typeof raw === "string" && (low.slice(-1) === "k" || low.slice(-1) === "m")) {
+      return tokK + " (" + pct + "%)";
+    }
+    return pct + "% (~" + tokK + ")";
+  }
+
+  function replaceAllText(text, find, repl) {
+    if (!text || !find || find === repl || text.indexOf(find) === -1) return text;
+    return text.split(find).join(repl);
+  }
+
+  function draftPreviewEntry(tier, style, lang) {
+    var entry = tierPreviewEntry(tier, style, lang);
+    if (!entry) return null;
+    var derived = {};
+    Object.keys(entry).forEach(function (k) { derived[k] = entry[k]; });
+    var eff = (state.snapshot && state.snapshot.effectiveConfig) || {};
+    var d = state.draft || {};
+    var pairs = [];
+    ["sweetSpot", "hardCeiling", "coldMissMinTokens", "accountSwitchThreshold", "idleColdReadThreshold"].forEach(function (key) {
+      var oldLbl = serverThresholdLabel(eff[key] != null ? eff[key] : DEFAULT_CFG[key], SAMPLE_CAP);
+      var newLbl = serverThresholdLabel(d[key] != null ? d[key] : DEFAULT_CFG[key], SAMPLE_CAP);
+      if (oldLbl !== newLbl) pairs.push([oldLbl, newLbl]);
+    });
+    var oldMax = Number(eff.maxCompactionsBeforeHandoff == null ? DEFAULT_CFG.maxCompactionsBeforeHandoff : eff.maxCompactionsBeforeHandoff);
+    var newMax = Number(d.maxCompactionsBeforeHandoff == null ? DEFAULT_CFG.maxCompactionsBeforeHandoff : d.maxCompactionsBeforeHandoff);
+    if (isFinite(oldMax) && isFinite(newMax) && oldMax !== newMax) {
+      pairs.push(["`" + oldMax + "`-compaction", "`" + newMax + "`-compaction"]);
+      pairs.push(["`" + oldMax + "` 次压缩", "`" + newMax + "` 次压缩"]);
+    }
+    var draftIdleText = String(d.idleColdReadMinutes == null ? "" : d.idleColdReadMinutes).trim();
+    var draftIdle = Number(draftIdleText);
+    var baselineIdle = Number(state.baseline ? state.baseline.idleColdReadMinutes : NaN);
+    var sampleIdle = Number(entry.idleMinutes);
+    if (!isFinite(sampleIdle)) sampleIdle = 25;
+    var draftIdleReady = draftIdleText !== "" && isFinite(draftIdle) && draftIdle >= 0;
+    var idleForPreview = (draftIdleReady && (draftIdle > 0 || (isFinite(baselineIdle) && draftIdle !== baselineIdle)))
+      ? draftIdle
+      : sampleIdle;
+    var idleText = String(Math.round(idleForPreview * 10) / 10);
+    ["markdown", "headline", "metaLine", "body", "pillText"].forEach(function (field) {
+      var text = derived[field];
+      if (typeof text !== "string" || !text) return;
+      pairs.forEach(function (pair) { text = replaceAllText(text, pair[0], pair[1]); });
+      if (tier === "idle_cold_read") {
+        text = text.replace(/idle \d+(?:\.\d+)?m/g, "idle " + idleText + "m");
+        text = text.replace(/已闲置 \d+(?:\.\d+)? 分钟/g, "已闲置 " + idleText + " 分钟");
+      }
+      derived[field] = text;
+    });
+    return derived;
+  }
+
+  function previewSampleMetrics(tier) {
+    var local = PREVIEW_SAMPLE_METRICS[tier] || PREVIEW_SAMPLE_METRICS.sweet_spot;
+    var entry = tierPreviewEntry(tier, "card", "en") || tierPreviewEntry(tier, "card", "zh");
+    var used = entry && entry.usedTokens != null ? Number(entry.usedTokens) : local.usedTokens;
+    var cap = entry && entry.ctxCap != null ? Number(entry.ctxCap) : local.ctxCap;
+    var hit = entry && entry.cacheHitPct != null ? Number(entry.cacheHitPct) : local.cacheHitPct;
+    var comp = entry && entry.compactions != null ? Number(entry.compactions) : local.compactions;
+    var pct = entry && entry.pct != null ? Number(entry.pct) : local.pct;
+    var idleMin = entry && entry.idleMinutes != null ? Number(entry.idleMinutes) : local.idleMinutes;
+    var draftIdleText = String(state.draft && state.draft.idleColdReadMinutes != null ? state.draft.idleColdReadMinutes : "").trim();
+    var draftIdle = Number(draftIdleText);
+    var baselineIdle = Number(state.baseline ? state.baseline.idleColdReadMinutes : NaN);
+    if (!isFinite(used)) used = local.usedTokens;
+    if (!isFinite(cap)) cap = local.ctxCap;
+    if (!isFinite(hit)) hit = local.cacheHitPct;
+    if (!isFinite(comp)) comp = local.compactions;
+    if (!isFinite(pct)) pct = local.pct;
+    if (draftIdleText !== "" && isFinite(draftIdle) && draftIdle >= 0 &&
+        (draftIdle > 0 || (isFinite(baselineIdle) && draftIdle !== baselineIdle))) {
+      idleMin = draftIdle;
+    }
+    return {
+      usedTokens: used,
+      ctxCap: cap,
+      cacheHitPct: hit,
+      compactions: comp,
+      pct: pct,
+      idleMinutes: idleMin
+    };
+  }
+
+  function previewSampleText(tier, lang) {
+    var m = previewSampleMetrics(tier || "sweet_spot");
+    var zh = (lang || previewLang()) === "zh";
+    var usedK = (m.usedTokens / 1000).toFixed(1) + "k";
+    var capK = Math.round(m.ctxCap / 1000) + "k";
+    var pctText = Math.round(m.pct) + "%";
+    var hit = Number(m.cacheHitPct).toFixed(1) + "%";
+    if (zh) {
+      return "示例：" + usedK + " / " + capK + " (" + pctText + "%)，缓存命中 " + hit + "，已压 " + m.compactions + " 次" +
+        (tier === "idle_cold_read" ? "，闲置 " + Math.round(Number(m.idleMinutes)) + " 分钟" : "");
+    }
+    var compText = m.compactions + " compaction" + (Number(m.compactions) === 1 ? "" : "s");
+    return "Sample: " + usedK + " / " + capK + " (" + pctText + "%), cache hit " + hit + ", " + compText +
+      (tier === "idle_cold_read" ? ", idle " + Math.round(Number(m.idleMinutes)) + "m" : "");
+  }
+
   function previewHtml() {
     var style = state.draft.noticeStyle;
     var lang = previewLang();
@@ -2151,9 +2554,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var hardLbl = thresholdLabel(state.draft.hardCeiling);
     var metaStats = zh ? "命中 88.0% · 已压 1 次" : "hit 88.0% · 1 compaction";
     var foot = '<div class="preview-foot"><span>' + esc(t("previewSweetSpot")) + ': <code>' + esc(state.draft.sweetSpot || "off") + '</code> (' + esc(sweetLbl) + ')</span>' +
-      '<span>' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") + '</code> (' + esc(hardLbl) + ')</span></div>';
+      '<span>' + esc(t("previewHardCeiling")) + ': <code>' + esc(state.draft.hardCeiling || "off") + '</code> (' + esc(hardLbl) + ')</span>' +
+      '<span>' + esc(t("idleThresholdLabel")) + ': <code>' + esc(state.draft.idleColdReadThreshold || "off") + '</code> (' + esc(thresholdLabel(state.draft.idleColdReadThreshold)) + ')</span></div>';
 
-    var entry = tierPreviewEntry(tier, style, lang);
+    var entry = draftPreviewEntry(tier, style, lang);
     if (entry) {
       var md = typeof entry.markdown === "string" ? entry.markdown : "";
       if (style === "off" || !md) {
@@ -2284,20 +2688,26 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         ? t("resetting")
         : (state.resetArmed ? t("confirmReset") : t("resetDefaults"));
     }
+    syncTabDots();
   }
 
   function refreshLiveWidgets() {
+    var cap = rulerCap();
     THRESHOLD_FIELDS.forEach(function (key) {
       var badge = document.querySelector('[data-badge="' + key + '"]');
       if (badge) {
-        badge.textContent = tokenBadge(state.draft[key]);
-        badge.classList.toggle("off", parseThresholdLocal(state.draft[key], SAMPLE_CAP) === null);
+        badge.textContent = tokenBadge(state.draft[key], cap);
+        badge.classList.toggle("off", parseThresholdLocal(state.draft[key], cap) === null);
       }
     });
     var ruler = document.getElementById("rulerBox");
     if (ruler) ruler.innerHTML = renderRulerMarkup();
     var preview = document.getElementById("previewBody");
     if (preview) preview.innerHTML = previewHtml();
+    var previewSample = document.getElementById("previewSample");
+    if (previewSample) previewSample.textContent = previewSampleText(state.previewTier || "sweet_spot", previewLang());
+    var swFlowWrap = document.getElementById("swFlowWrap");
+    if (swFlowWrap) swFlowWrap.innerHTML = renderSwFlowMarkup(state.draft);
     var sumWin = document.getElementById("sumWinVal");
     if (sumWin) sumWin.textContent = (state.draft.sweetSpot || "off") + " / " + (state.draft.hardCeiling || "off");
     var sumWinSub = document.getElementById("sumWinSub");
@@ -2317,6 +2727,20 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swChips[i].classList.toggle("active", swActive);
       swChips[i].setAttribute("aria-pressed", swActive ? "true" : "false");
     }
+    var idleMinKey = numericFilterKey(state.draft.idleColdReadMinutes);
+    var idleMinChips = document.querySelectorAll('[data-action="idle-minutes-preset"]');
+    for (var j = 0; j < idleMinChips.length; j++) {
+      var imActive = numericFilterKey(idleMinChips[j].getAttribute("data-value")) === idleMinKey && idleMinKey !== "";
+      idleMinChips[j].classList.toggle("active", imActive);
+      idleMinChips[j].setAttribute("aria-pressed", imActive ? "true" : "false");
+    }
+    var idleThVal = String(state.draft.idleColdReadThreshold == null ? "" : state.draft.idleColdReadThreshold).trim();
+    var idleThChips = document.querySelectorAll('[data-action="idle-threshold-preset"]');
+    for (var k = 0; k < idleThChips.length; k++) {
+      var itActive = idleThChips[k].getAttribute("data-value") === idleThVal;
+      idleThChips[k].classList.toggle("active", itActive);
+      idleThChips[k].setAttribute("aria-pressed", itActive ? "true" : "false");
+    }
     updateFooter();
     reportSize();
   }
@@ -2331,30 +2755,51 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       '" aria-label="' + esc(label) + '" data-action="toggle-bool" data-field="' + esc(field) + '"></button>';
   }
 
-  function renderChrome() {
-    var modelCount = (state.draft.modelRows || []).length;
+  function diagnosticsHasWarn() {
     var doc = (state.snapshot && state.snapshot.doctor) || {};
     var envCount = ((state.snapshot && state.snapshot.sources && state.snapshot.sources.envOverrides) || []).length;
+    if (envCount > 0) return true;
+    if (doc.healthWarnings && doc.healthWarnings.length > 0) return true;
     var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
-    var mcRaw = mcText === "" ? NaN : Number(mcText);
+    var mcRaw = mcText === "" ? NaN : Number(state.draft.maxCompactionsBeforeHandoff);
     var maxComp = isFinite(mcRaw) ? mcRaw : 4;
-    var hasWarn = envCount > 0 || (doc.recentConversations || []).some(function (c) {
+    return (doc.recentConversations || []).some(function (c) {
       return maxComp > 0 && (c.compactionCount || 0) >= maxComp;
     });
+  }
+
+  function syncTabDots() {
+    if (!state.draft) return;
+    var dirtyMap = tabDirtyMap();
+    var diagWarn = diagnosticsHasWarn();
+    TABS.forEach(function (id) {
+      var dot = document.querySelector('[data-tab-dot="' + id + '"]');
+      if (!dot) return;
+      var show = !!dirtyMap[id] || (id === "diagnostics" && diagWarn);
+      dot.classList.toggle("hidden", !show);
+    });
+  }
+
+  function renderChrome() {
+    var modelCount = (state.draft.modelRows || []).length;
+    var dirtyMap = tabDirtyMap();
+    var diagWarn = diagnosticsHasWarn();
 
     var tabItems = [
       { id: "overview", label: t("tabOverview") },
       { id: "thresholds", label: t("tabThresholds") },
       { id: "models", label: t("tabModels"), count: modelCount },
-      { id: "diagnostics", label: t("tabDiagnostics"), dot: hasWarn }
+      { id: "diagnostics", label: t("tabDiagnostics") }
     ].map(function (tab) {
       var sel = state.activeTab === tab.id;
+      var dotShow = !!dirtyMap[tab.id] || (tab.id === "diagnostics" && diagWarn);
       return '<button type="button" class="tab-btn" role="tab" id="tab-' + tab.id + '" data-action="select-tab" data-tab="' + tab.id + '"' +
         ' aria-controls="panel-' + tab.id + '"' +
         ' aria-selected="' + (sel ? "true" : "false") + '" tabindex="' + (sel ? "0" : "-1") + '">' +
         '<span>' + esc(tab.label) + '</span>' +
         (tab.count ? '<span class="tab-count">' + tab.count + '</span>' : '') +
-        (tab.dot ? '<span class="tab-dot" aria-hidden="true"></span>' : '') +
+        '<span class="tab-dot tab-dot-dirty' + (dotShow ? "" : " hidden") + '" data-tab-dot="' + tab.id + '" title="' +
+          esc(t("unsavedTabNote")) + '" aria-hidden="true"></span>' +
       '</button>';
     }).join("");
 
@@ -2375,7 +2820,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '" id="resetBtn" data-action="reset"' + (state.busy ? " disabled" : "") + '>' + esc(state.busy === "resetting" ? t("resetting") : (state.resetArmed ? t("confirmReset") : t("resetDefaults"))) + '</button>' +
           '</div>' +
         '</div>' +
-        '<div class="tablist" role="tablist" aria-label="' + esc(t("ariaSections")) + '">' + tabItems + '</div>' +
+        '<div class="tablist" id="tablist" role="tablist" aria-label="' + esc(t("ariaSections")) + '">' + tabItems + '</div>' +
       '</header>'
     );
   }
@@ -2446,7 +2891,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           '<div class="preview-stage">' +
             '<div class="preview-bar"><strong>' + esc(t("previewTitle")) + '</strong>' +
               '<div class="preview-tiers" role="group" aria-label="' + esc(t("tierGroupAria")) + '">' + tierChips + '</div></div>' +
-            '<div class="preview-sample">' + esc(t("previewSample")) + '</div>' +
+            '<div class="preview-sample" id="previewSample">' + esc(previewSampleText(state.previewTier || "sweet_spot", previewLang())) + '</div>' +
             '<div class="preview-canvas" id="previewBody">' + previewHtml() + '</div>' +
           '</div>' +
         '</div>' +
@@ -2485,6 +2930,118 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="field-error" id="err-' + key + '"></div>' +
         (descKey ? '<span class="field-hint">' + esc(t(descKey)) + '</span>' : '') +
       '</div>'
+    );
+  }
+
+  function swFlowState(d) {
+    var mode = d.accountSwitchGuard === "advise" || d.accountSwitchGuard === "off" ? d.accountSwitchGuard : "guard";
+    var threshold = pctOf(d.accountSwitchThreshold, SAMPLE_CAP);
+    var hard = pctOf(d.hardCeiling, SAMPLE_CAP);
+    var maxComp = Number(d.maxCompactionsBeforeHandoff);
+    var steps = [false, false, false];
+    if (mode === "guard") {
+      steps[0] = threshold !== null;
+      steps[1] = threshold !== null && (hard === null || threshold <= hard);
+      steps[2] = hard !== null || (isFinite(maxComp) && maxComp > 0);
+    } else if (mode === "advise") {
+      steps[0] = threshold !== null;
+      steps[1] = false;
+      steps[2] = hard !== null || (isFinite(maxComp) && maxComp > 0);
+    }
+    return { mode: mode, threshold: threshold, hard: hard, steps: steps };
+  }
+
+  function renderSwFlowMarkup(d) {
+    var st = swFlowState(d);
+    var defs = [
+      { k: "swStep1K", title: "swStep1T", desc: "swStep1D", warn: false },
+      { k: "swStep2K", title: "swStep2T", desc: "swStep2D", warn: true },
+      { k: "swStep3K", title: "swStep3T", desc: "swStep3D", warn: true }
+    ];
+    var stepsHtml = defs.map(function (def, idx) {
+      var active = !!st.steps[idx];
+      return '<div class="sw-step' + (active ? " active" : "") + (active && def.warn ? " warn" : "") +
+        '" data-sw-step="' + (idx + 1) + '" data-active="' + (active ? "true" : "false") + '">' +
+        '<div class="sw-step-k">' + esc(t(def.k)) + '</div>' +
+        '<div class="sw-step-t">' + esc(t(def.title)) + '</div>' +
+        '<div class="sw-step-d">' + esc(t(def.desc)) + '</div>' +
+      '</div>';
+    }).join("");
+    return '<div class="sw-flow" role="group" aria-label="' + esc(t("swFlowAria")) + '">' + stepsHtml + '</div>' +
+      '<div class="sw-flow-foot"><span class="sw-exempt' + (st.mode === "off" ? " muted" : "") + '">' + esc(t("swExemptBadge")) + '</span></div>';
+  }
+
+  function numericFilterKey(value) {
+    var text = String(value == null ? "" : value).trim();
+    if (text === "") return "";
+    var num = Number(text);
+    return isFinite(num) ? String(num) : text;
+  }
+
+  function renderIdleColdReadSection(d) {
+    var mode = d.idleColdReadMode === "guard" || d.idleColdReadMode === "off" ? d.idleColdReadMode : "advise";
+    var hintKey = mode === "guard" ? "idleModeHintGuard" : (mode === "off" ? "idleModeHintOff" : "idleModeHintAdvise");
+    var modeChips = [
+      { id: "advise", labelKey: "idleModeAdvise" },
+      { id: "guard", labelKey: "idleModeGuard" },
+      { id: "off", labelKey: "idleModeOff" }
+    ].map(function (m) {
+      var active = mode === m.id;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="set-idle-mode" data-mode="' + m.id +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(t(m.labelKey)) + '</button>';
+    }).join("");
+    var minsText = String(d.idleColdReadMinutes == null ? "" : d.idleColdReadMinutes).trim();
+    var minsNum = Number(minsText);
+    var minsZero = minsText !== "" && isFinite(minsNum) && minsNum === 0;
+    var minutesPresets = [
+      { value: "0", label: t("idlePresetOff") },
+      { value: "5", label: "5" + t("idleMinutesUnit") },
+      { value: "10", label: "10" + t("idleMinutesUnit") },
+      { value: "30", label: "30" + t("idleMinutesUnit") }
+    ].map(function (p) {
+      var active = numericFilterKey(d.idleColdReadMinutes) === numericFilterKey(p.value);
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="idle-minutes-preset" data-value="' + p.value +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(p.label) + '</button>';
+    }).join("");
+    var idleThresholdValue = String(d.idleColdReadThreshold == null ? "" : d.idleColdReadThreshold).trim();
+    var thresholdPresets = ["30%", "35%", "40%", "180K"].map(function (val) {
+      var active = idleThresholdValue === val;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="idle-threshold-preset" data-value="' + val +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(val) + '</button>';
+    }).join("");
+    return (
+      '<section class="panel-group">' +
+        '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionIdleColdRead")) + '</h2>' +
+          '<p class="group-desc">' + esc(t("sectionIdleColdReadDesc")) + '</p></div></div>' +
+        '<div class="group-body">' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("idleModeLabel")) + '</div>' +
+              '<div class="row-desc">' + esc(t(hintKey)) + '</div></div>' +
+            '<div class="row-right"><div class="preset-chips" role="group" aria-label="' + esc(t("idleModeAria")) + '">' + modeChips + '</div></div>' +
+          '</div>' +
+          '<div class="sub-block' + (mode === "off" ? " dimmed" : "") + '">' +
+            '<div class="field-grid">' +
+              '<div class="field">' +
+                '<div class="field-head"><label class="field-label" for="f-idleColdReadMinutes">' + esc(t("idleMinutesLabel")) + '</label>' +
+                  '<span class="token-pill' + (minsZero ? " off" : "") + '">' + esc(minsZero ? t("disabled") : (d.idleColdReadMinutes + " " + t("idleMinutesUnit"))) + '</span></div>' +
+                '<input class="input num" id="f-idleColdReadMinutes" type="number" min="0" max="1440" step="1" data-field="idleColdReadMinutes" data-err-key="idleColdReadMinutes" value="' + esc(d.idleColdReadMinutes) + '">' +
+                '<div class="field-error" id="err-idleColdReadMinutes"></div>' +
+                '<span class="field-hint">' + esc(t("idleMinutesDesc")) + '</span>' +
+                '<div class="preset-chips" role="group" aria-label="' + esc(t("idleMinutesAria")) + '" style="margin-top:6px">' + minutesPresets + '</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<div class="field-head"><label class="field-label" for="f-idleColdReadThreshold">' + esc(t("idleThresholdLabel")) + '</label>' +
+                  '<span class="token-pill' + (parseThresholdLocal(d.idleColdReadThreshold, rulerCap()) === null ? " off" : "") + '" data-badge="idleColdReadThreshold">' + esc(tokenBadge(d.idleColdReadThreshold, rulerCap())) + '</span></div>' +
+                '<input class="input mono" id="f-idleColdReadThreshold" type="text" data-field="idleColdReadThreshold" data-err-key="idleColdReadThreshold" value="' + esc(d.idleColdReadThreshold) + '" placeholder="35%" spellcheck="false">' +
+                '<div class="field-error" id="err-idleColdReadThreshold"></div>' +
+                '<span class="field-hint">' + esc(t("idleThresholdDesc")) + '</span>' +
+                '<div class="preset-chips" role="group" aria-label="' + esc(t("idleThresholdPresetAria")) + '" style="margin-top:6px">' + thresholdPresets + '</div>' +
+              '</div>' +
+            '</div>' +
+            (minsZero ? '<div class="field-hint idle-mode-note">' + esc(t("idleZeroNote")) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+      '</section>'
     );
   }
 
@@ -2529,6 +3086,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionAccountSwitch")) + '</h2>' +
           '<p class="group-desc">' + esc(t("sectionAccountSwitchDesc")) + '</p></div></div>' +
         '<div class="group-body">' +
+          '<div id="swFlowWrap">' + renderSwFlowMarkup(d) + '</div>' +
           '<div class="row">' +
             '<div class="row-text"><div class="row-title">' + esc(t("swModeLabel")) + '</div>' +
               '<div class="row-desc">' + esc(t(swHintKey)) + '</div></div>' +
@@ -2541,6 +3099,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           '</div>' +
         '</div>' +
       '</section>' +
+      renderIdleColdReadSection(d) +
       '<section class="panel-group">' +
         '<div class="group-head"><h2 class="group-title">' + esc(t("sectionGuards")) + '</h2></div>' +
         '<div class="group-body">' +
@@ -2668,6 +3227,47 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       '<div class="probe-cell"><div class="probe-label">' + esc(t("probeSwitchMode")) + '</div>' +
         '<div class="probe-val">' + swPillHtml + '</div></div>' +
     '</div>';
+    var uiZh = state.uiLang === "zh";
+    var healthWarnings = doc.healthWarnings || snap.healthWarnings || [];
+    var healthHtml = (healthWarnings && healthWarnings.length)
+      ? '<div class="health-banner" role="alert"><div class="health-banner-title">' + esc(t("sectionDiagHealth")) + '</div>' +
+        '<ul class="health-list">' + healthWarnings.map(function (w) {
+          var msg = w && typeof w === "object" ? (uiZh ? (w.zh || w.en || "") : (w.en || w.zh || "")) : String(w || "");
+          return msg ? '<li>' + esc(msg) + '</li>' : '';
+        }).join("") + '</ul></div>'
+      : '';
+    var histSummary = doc.historySummary || snap.historySummary || {};
+    var histEvents = doc.recentHistory || snap.recentHistory || [];
+    var histPctNum = function (n) { return (n < 10 ? "0" : "") + n; };
+    var historyListHtml = histEvents.length
+      ? '<div class="history-list">' + histEvents.slice(0, 6).map(function (ev) {
+          var evTs = ev && ev.ts != null && isFinite(Number(ev.ts)) ? new Date(Number(ev.ts) * 1000) : null;
+          var evTsText = evTs
+            ? histPctNum(evTs.getMonth() + 1) + "-" + histPctNum(evTs.getDate()) + " " +
+              histPctNum(evTs.getHours()) + ":" + histPctNum(evTs.getMinutes()) + ":" + histPctNum(evTs.getSeconds())
+            : "";
+          var evPct = ev && ev.pct != null && isFinite(Number(ev.pct)) ? Number(ev.pct).toFixed(1) + "%" : "";
+          var evHit = ev && ev.cacheHitPct != null && isFinite(Number(ev.cacheHitPct)) ? Number(ev.cacheHitPct).toFixed(1) + "%" : "";
+          return '<div class="history-item">' +
+            '<div class="history-item-main">' +
+              (ev && ev.cidPrefix ? '<span class="session-id">' + esc(ev.cidPrefix) + '</span>' : '') +
+              (ev && ev.action ? '<span class="pill pill-muted">' + esc(ev.action) + '</span>' : '') +
+              (ev && ev.tier ? '<span class="pill pill-info">' + esc(tierLabel(ev.tier)) + '</span>' : '') +
+            '</div>' +
+            '<div class="history-item-main">' +
+              (evPct ? '<span>' + esc(t("historyPct")) + ' ' + esc(evPct) + '</span>' : '') +
+              (evHit ? '<span>' + esc(t("historyCache")) + ' ' + esc(evHit) + '</span>' : '') +
+              (evTsText ? '<span class="history-time">' + esc(evTsText) + '</span>' : '') +
+            '</div>' +
+          '</div>';
+        }).join("") + '</div>'
+      : '<div class="history-empty">' + esc(t("historyEmpty")) + '</div>';
+    var historyHtml = '<div class="history-strip"><strong>' +
+      esc(t("historySummaryFmt", {
+        a: Number(histSummary.advisories || 0),
+        b: Number(histSummary.coldReadsGuarded || 0),
+        c: Number(histSummary.handoffs || 0)
+      })) + '</strong></div>' + historyListHtml;
     var sweetP = pctOf(state.draft.sweetSpot, SAMPLE_CAP);
     var hardP = pctOf(state.draft.hardCeiling, SAMPLE_CAP);
     var sweetPct = sweetP === null ? 48 : sweetP;
@@ -2685,9 +3285,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var layerHtml = layerDefs.map(function (pair) {
       var info = pair[1] && typeof pair[1] === "object" ? pair[1] : { loaded: false, exists: false, path: "" };
       var lbl = info.loaded ? t("stateLoaded") : (info.exists ? t("stateExists") : t("stateMissing"));
+      var openBtn = (!state.standalone && info.loaded && info.path)
+        ? '<button type="button" class="btn btn-ghost btn-sm" data-action="open-config" data-path="' + esc(info.path) + '">' + esc(t("openConfig")) + '</button>'
+        : '';
       return '<div class="layer-item"><div class="layer-main"><div class="layer-name">' + esc(t(pair[0])) + '</div>' +
         (info.path ? '<div class="layer-path">' + esc(info.path) + '</div>' : '') + '</div>' +
-        '<span class="pill ' + (info.loaded ? "pill-ok" : "pill-muted") + '">' + esc(lbl) + '</span></div>';
+        '<div class="diag-head-actions">' + openBtn +
+        '<span class="pill ' + (info.loaded ? "pill-ok" : "pill-muted") + '">' + esc(lbl) + '</span></div></div>';
     }).join("");
 
     var envList = (src.envOverrides && src.envOverrides.length) ? src.envOverrides : (src.env || []);
@@ -2719,6 +3323,17 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               (subParts.length ? '<div class="session-sub">' + subParts.join("") + '</div>' : '');
           var tok = c.totalInput == null ? "--" : (c.totalInput / 1000).toFixed(1) + "k / " + (c.ctxCap ? Math.round(c.ctxCap / 1000) + "k" : "512k");
           var cache = c.cacheHitPct == null ? "--" : Number(c.cacheHitPct).toFixed(1) + "%";
+          var hitNum = c.cacheHitPct == null ? null : Number(c.cacheHitPct);
+          var hasHit = hitNum !== null && isFinite(hitNum);
+          var cacheBadge = "";
+          if (hasHit && hitNum >= 70) {
+            cacheBadge = '<span class="pill pill-ok">' + esc(t("cacheWarm")) + ' ' + esc(Math.round(hitNum) + "%") + '</span>';
+          } else if (hasHit && hitNum < 20) {
+            cacheBadge = '<span class="pill pill-danger">' + esc(t("cacheCold")) + ' ' + esc(Math.round(hitNum) + "%") + '</span>';
+          }
+          var tierBadge = c.lastNotifiedTier
+            ? '<span class="pill pill-info">' + esc(tierLabel(c.lastNotifiedTier)) + '</span>'
+            : "";
           var comp = c.compactionCount == null ? 0 : c.compactionCount;
           var swAction = c.accountSwitchLastAction ? String(c.accountSwitchLastAction) : "";
           var swBadge = "";
@@ -2732,6 +3347,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<div class="session-head">' + headHtml + '</div>' +
               '<div class="session-badges">' +
                 swBadge +
+                cacheBadge +
+                tierBadge +
                 '<span class="pill ' + (compWarn ? "pill-warn" : (cls === "danger" ? "pill-danger" : "pill-muted")) + '">' +
                   esc(hasPct ? pct.toFixed(1) + "%" : "--") + '</span>' +
               '</div>' +
@@ -2741,18 +3358,25 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<span>' + esc(tok) + '</span>' +
               '<span>' + esc(t("cacheHit")) + ' ' + esc(cache) + '</span>' +
               '<span>' + esc(comp) + ' ' + esc(t("compactions")) + '</span>' +
-              (c.lastNotifiedTier ? '<span>' + esc(t("lastTier")) + ': ' + esc(tierLabel(c.lastNotifiedTier)) + '</span>' : '') +
             '</div>' +
           '</div>';
         }).join("") + '</div>';
 
     return (
+      healthHtml +
       '<section class="panel-group">' +
         '<div class="group-head">' +
           '<h2 class="group-title">' + esc(t("sectionDiagStatus")) + '</h2>' +
-          '<span class="pill ' + (sibling ? "pill-ok" : "pill-muted") + '">' + esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
+          '<div class="diag-head-actions">' +
+            '<button type="button" class="btn btn-sm" data-action="copy-diagnostics">' + esc(t("copyDiagnostics")) + '</button>' +
+            '<span class="pill ' + (sibling ? "pill-ok" : "pill-muted") + '">' + esc(sibling ? t("siblingDetected") : t("siblingNotDetected")) + '</span>' +
+          '</div>' +
         '</div>' +
         '<div class="group-body">' + probeHtml + '<div class="layer-list">' + layerHtml + '</div></div>' +
+      '</section>' +
+      '<section class="panel-group">' +
+        '<div class="group-head"><h2 class="group-title">' + esc(t("historyTitle")) + '</h2></div>' +
+        '<div class="group-body">' + historyHtml + '</div>' +
       '</section>' +
       '<section class="panel-group">' +
         '<div class="group-head"><h2 class="group-title">' + esc(t("sectionDiagSessions")) + '</h2></div>' +
@@ -2787,7 +3411,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var action = el.getAttribute && el.getAttribute("data-action");
     if (action) {
       var selector = '[data-action="' + action + '"]';
-      ["data-field", "data-style", "data-tier", "data-mode", "data-value", "data-preset", "data-lang", "data-tab"].forEach(function (name) {
+      ["data-field", "data-style", "data-tier", "data-mode", "data-value", "data-preset", "data-lang", "data-tab", "data-scale"].forEach(function (name) {
         var val = el.getAttribute(name);
         if (val !== null) selector += '[' + name + '="' + String(val).replace(/"/g, '\\"') + '"]';
       });
@@ -2996,11 +3620,90 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       if (sc) applySnapshot(sc);
       else renderAll();
       showToast(t("saved"), "ok");
+      focusFooterStatusIfSaveDisabled();
     }).catch(function (err) {
       if (seq !== state.reqSeq) return;
       finishRequest(seq);
       updateFooter();
       showToast((err && err.message) || t("saveFailed"), "err");
+    });
+  }
+
+  function focusFooterStatusIfSaveDisabled() {
+    var saveBtn = document.getElementById("saveBtn");
+    if (saveBtn && saveBtn.disabled) {
+      var footerStatus = document.getElementById("footerStatus");
+      if (footerStatus && footerStatus.focus) footerStatus.focus();
+    }
+  }
+
+  function buildDiagnosticsSummary() {
+    var snap = state.snapshot || {};
+    var doc = snap.doctor || {};
+    var eff = snap.effectiveConfig || state.draft || {};
+    var zh = state.uiLang === "zh";
+    var lines = [];
+    lines.push("Compact Guard Settings v" + APP_VERSION + " diagnostics");
+    lines.push("noticeStyle=" + String(eff.noticeStyle || "") + " desktopToast=" + (eff.desktopToast ? "on" : "off") + " language=" + String(eff.language || "auto"));
+    lines.push("sweetSpot=" + String(eff.sweetSpot || "off") + " hardCeiling=" + String(eff.hardCeiling || "off") + " resetBelow=" + String(eff.resetBelow || "off") + " hardBrake=" + (eff.hardBrake ? "on" : "off") + " hardBrakeAt=" + String(eff.hardBrakeAt || "off"));
+    lines.push("coldMissEnabled=" + (eff.coldMissEnabled ? "on" : "off") + " coldMissMinTokens=" + String(eff.coldMissMinTokens || "off") + " coldMissMaxHitPct=" + String(eff.coldMissMaxHitPct == null ? "" : eff.coldMissMaxHitPct));
+    lines.push("accountSwitchGuard=" + String(eff.accountSwitchGuard || "guard") + " accountSwitchThreshold=" + String(eff.accountSwitchThreshold || "off"));
+    lines.push("idleColdReadMode=" + String(eff.idleColdReadMode || "advise") + " idleColdReadMinutes=" + String(eff.idleColdReadMinutes == null ? 0 : eff.idleColdReadMinutes) + " idleColdReadThreshold=" + String(eff.idleColdReadThreshold || "off"));
+    lines.push("maxCompactionsBeforeHandoff=" + String(eff.maxCompactionsBeforeHandoff == null ? 4 : eff.maxCompactionsBeforeHandoff) + " thresholdsByModel=" + Object.keys(eff.thresholdsByModel || {}).length);
+    var warns = doc.healthWarnings || snap.healthWarnings || [];
+    lines.push("healthWarnings=" + warns.length);
+    warns.forEach(function (w) {
+      var msg = w && typeof w === "object" ? (zh ? (w.zh || w.en || "") : (w.en || w.zh || "")) : String(w || "");
+      lines.push("- [" + String((w && w.code) || "warn") + "] " + msg);
+    });
+    var hs = doc.historySummary || snap.historySummary || {};
+    lines.push("history: totalEvents=" + Number(hs.totalEvents || 0) + " advisories=" + Number(hs.advisories || 0) + " coldReadsGuarded=" + Number(hs.coldReadsGuarded || 0) + " handoffs=" + Number(hs.handoffs || 0));
+    var recent = doc.recentConversations || [];
+    lines.push("recentConversations=" + recent.length);
+    recent.forEach(function (c) {
+      lines.push("- " + String(c.conversationIdPrefix || "--") +
+        " pct=" + (c.pct == null ? "--" : Number(c.pct).toFixed(1)) +
+        " cacheHit=" + (c.cacheHitPct == null ? "--" : Number(c.cacheHitPct).toFixed(1)) +
+        " compactions=" + (c.compactionCount == null ? 0 : c.compactionCount) +
+        (c.lastNotifiedTier ? " tier=" + String(c.lastNotifiedTier) : ""));
+    });
+    return lines.join("\n");
+  }
+
+  function handleCopyDiagnostics() {
+    var text = buildDiagnosticsSummary();
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          showToast(t("copiedDiagnostics"), "ok");
+        }, function () {
+          showToast(t("copyFailed"), "err");
+        });
+        return;
+      }
+    } catch (err) {}
+    showToast(t("copyFailed"), "err");
+  }
+
+  function pathToFileUri(path) {
+    var p = String(path == null ? "" : path).trim();
+    if (!p) return "";
+    p = p.replace(/\\/g, "/");
+    var uri;
+    if (/^[a-zA-Z]:\//.test(p)) uri = "file:///" + p;
+    else if (p.charAt(0) === "/") uri = "file://" + p;
+    else uri = "file:///" + p;
+    return encodeURI(uri).replace(/#/g, "%23").replace(/\?/g, "%3F");
+  }
+
+  function handleOpenConfig(path) {
+    if (state.standalone) { showToast(t("standaloneAction"), "info"); return; }
+    var uri = pathToFileUri(path);
+    if (!uri) { showToast(t("openConfigFailed"), "err"); return; }
+    sendRequest("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri: uri }, 4000).then(function () {
+      return;
+    }).catch(function () {
+      showToast(t("openConfigFailed"), "err");
     });
   }
 
@@ -3086,6 +3789,45 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       }
       return;
     }
+    if (action === "set-ruler-scale") {
+      var scaleId = target.getAttribute("data-scale");
+      var scaleOk = RULER_SCALES.some(function (s) { return s.id === scaleId; });
+      if (scaleOk) {
+        state.rulerScale = scaleId;
+        renderAll();
+        focusSelector('[data-action="set-ruler-scale"][data-scale="' + scaleId + '"]');
+      }
+      return;
+    }
+    if (action === "set-idle-mode") {
+      var idleMode = target.getAttribute("data-mode");
+      if (idleMode === "guard" || idleMode === "advise" || idleMode === "off") {
+        state.draft.idleColdReadMode = idleMode;
+        renderAll();
+        focusSelector('[data-action="set-idle-mode"][data-mode="' + idleMode + '"]');
+      }
+      return;
+    }
+    if (action === "idle-minutes-preset") {
+      var idleMinVal = target.getAttribute("data-value");
+      if (idleMinVal !== null) {
+        state.draft.idleColdReadMinutes = Number(idleMinVal);
+        renderAll();
+        focusSelector('[data-action="idle-minutes-preset"][data-value="' + idleMinVal + '"]');
+      }
+      return;
+    }
+    if (action === "idle-threshold-preset") {
+      var idleThVal = target.getAttribute("data-value");
+      if (idleThVal) {
+        state.draft.idleColdReadThreshold = idleThVal;
+        renderAll();
+        focusSelector('[data-action="idle-threshold-preset"][data-value="' + idleThVal + '"]');
+      }
+      return;
+    }
+    if (action === "copy-diagnostics") { handleCopyDiagnostics(); return; }
+    if (action === "open-config") { handleOpenConfig(target.getAttribute("data-path")); return; }
     if (action === "set-sw-mode") {
       var swMode = target.getAttribute("data-mode");
       if (swMode === "guard" || swMode === "advise" || swMode === "off") {
