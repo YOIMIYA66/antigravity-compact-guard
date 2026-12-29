@@ -3,8 +3,9 @@ name: compact-guard
 description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
   notice styles (card/compact/detailed/off), optional desktop toasts,
-  per-model overrides, workspace overrides, and cold-cache-miss alerts for
-  Antigravity (Desktop, Web, and Mobile Remote Control).
+  per-model overrides, workspace overrides, cold-cache-miss alerts, and the
+  v1.4.0 visual MCP App settings panel for Antigravity (Desktop, Web, and
+  Mobile Remote Control).
 ---
 
 # Compact Guard
@@ -13,6 +14,20 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 `/compact` and session-aging cards without adding tokens to model prompts or
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
+
+## Visual Settings Panel (MCP App, v1.4.0)
+
+Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
+
+- **Left Sidebar > Plugins** full-page view (`global` entrypoint)
+- **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint)
+
+The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, deduplication, `skipSubagents`, per-model `thresholdsByModel` rows, and live `--doctor` diagnostics with recent conversations.
+
+- `open_settings` is visible to the model and Antigravity UI entrypoints.
+- `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so only the settings UI calls them and the model does not see them in Antigravity App.
+- Saving writes validated overrides atomically to `~/.gemini/config/compact-guard.json`; Reset removes that user override file.
+- To run with zero MCP processes, disable only the settings server with `agy mcp disable compact-guard_settings`; 100% of hook functionality (`hooks.json` + `scripts/compact_guard.py`) keeps working unchanged.
 
 ## Diagnostic & Config CLI
 

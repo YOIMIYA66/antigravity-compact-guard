@@ -9,7 +9,8 @@
     <a href="#empirical-defaults-512k-replay">Empirical Defaults</a> ·
     <a href="#compact-guard-vs-auto-compact">Plugin Matrix</a> ·
     <a href="#quick-install">Quick Install</a> ·
-    <a href="#configuration-4-persistent-layers">Configuration</a>
+    <a href="#configuration-4-persistent-layers">Configuration</a> ·
+    <a href="#visual-settings-panel-mcp-app-v140">Visual Settings Panel</a>
   </p>
 
   <p>
@@ -32,7 +33,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.3** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, or **high-context cold cache miss (`>= 180K`, `< 20%` hit)**.
+**Compact Guard v1.4** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, or **high-context cold cache miss (`>= 180K`, `< 20%` hit)**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -57,6 +58,27 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
   - **`off`**: Silent inline mode (0 injected steps, while still updating state and optional desktop toasts).
 - **Optional Detached Desktop Toast Notifications (`desktopToast`, default `false`)**: Pure Python stdlib, strictly non-blocking native OS alerts on **Windows** (`ToastNotificationManager`), **macOS** (`osascript`), and **Linux** (`notify-send`). Pair `noticeStyle=off` with `desktopToast=true` for zero-clutter toast-only alerts.
 - **Built on v1.2 Foundations**: UTF-8 / ASCII-safe hook I/O (Windows `cp936` & Web/Mobile Remote Control safe), high-context cold-cache-miss diagnostics, 4-layer config + `thresholdsByModel`, dual-plugin deduplication with **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**, bundled Skill, and `--doctor` diagnostics.
+
+---
+
+## Visual Settings Panel (MCP App, v1.4.0)
+
+Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
+
+- **Open it from**:
+  1. **Left Sidebar > Plugins** full-page view (`global` entrypoint),
+  2. **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint), or
+  3. The plugin detail page's **Suggested Prompts** chip: **Open Compact Guard visual settings panel** (`open_settings`).
+- **What it configures**:
+  - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **live notice preview**,
+  - `desktopToast` toggle with one-click **Send Test Toast**,
+  - `language` (`auto` / `zh` / `en`),
+  - All context thresholds (`sweetSpot`, `hardCeiling`, `resetBelow`, `maxCompactionsBeforeHandoff`, `hardBrake` / `hardBrakeAt`, `coldMiss*`) with live resolved 512K badges,
+  - Per-model `thresholdsByModel` rules,
+  - Live `--doctor` diagnostics (sibling Auto-Compact detection, active config layers, recent conversations).
+- **App-only tools**: `open_settings` is visible to the model and UI entrypoints; `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so they stay hidden from the model in Antigravity App. Saving validates every value and atomically writes to `~/.gemini/config/compact-guard.json`.
+- **Zero external dependencies**: the UI is a single self-contained HTML file, the MCP server is pure Python 3 stdlib (reusing `compact_guard.py` config/threshold logic), and `scripts/mcp_launcher.mjs` uses Node.js built-ins only (Antigravity falls back to its bundled Node runtime).
+- **Prefer zero MCP processes?** Disable only the settings server with `agy mcp disable compact-guard_settings` — 100% of hook functionality (`hooks.json` + `scripts/compact_guard.py`) keeps working unchanged.
 
 ---
 
@@ -105,6 +127,7 @@ Every default is 100% overridable!
 
 - **Google Antigravity** (App, CLI, or IDE with plugin/hook support)
 - **Python 3.9+** available as `python`, `python3`, or `py -3` on your `PATH` (stdlib only — no `pip install` needed)
+- **Node.js** (Antigravity's bundled runtime works; only used to launch the optional visual settings MCP App via `scripts/mcp_launcher.mjs`)
 
 ### macOS / Linux
 

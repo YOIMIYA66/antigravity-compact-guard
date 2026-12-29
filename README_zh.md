@@ -9,7 +9,8 @@
     <a href="#实测默认阈值说明">实测默认值</a> ·
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
-    <a href="#自定义配置4-层持久优先级">自定义配置</a>
+    <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
+    <a href="#可视化设置面板mcp-app-v140">可视化设置面板</a>
   </p>
 
   <p>
@@ -32,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.3** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）** 与 **高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**。
+**Compact Guard v1.4** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）** 与 **高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -57,6 +58,27 @@
   - **`off`**：静默关闭聊天内联卡片（不注入步骤，但仍更新状态并可照常触发系统桌面 Toast）。
 - **可选系统原生桌面 Toast 通知（`desktopToast`，默认 `false`）**：100% Python 标准库异步非阻塞派发，原生支持 **Windows**（`ToastNotificationManager`）、**macOS**（`osascript`）与 **Linux**（`notify-send`）；可搭配 `noticeStyle=off` 实现零干扰纯弹窗提醒。
 - **延续 v1.2 核心基建**：UTF-8 / ASCII 安全编解码（彻底兼容 Windows `cp936` 与 Web/Mobile Remote Control）、高上下文冷读诊断、4 层配置 + `thresholdsByModel`、与 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** 双插件自动去重、内置 Skill 与 `--doctor` 一键体检。
+
+---
+
+## 可视化设置面板（MCP App v1.4.0）
+
+无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
+
+- **打开方式**：
+  1. 左侧栏 **Plugins** 全屏视图（`global` 入口），
+  2. 侧边面板 **`+` 菜单** / **Overview > Plugins**（`aux_pane` 入口），
+  3. 插件详情页 **Suggested Prompts** 快捷指令：**Open Compact Guard visual settings panel**（`open_settings`）。
+- **可配置内容**：
+  - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**实时提醒预览**；
+  - `desktopToast` 开关与一键**发送测试通知**；
+  - `language`（`auto` / `zh` / `en`）；
+  - 全部上下文阈值（`sweetSpot`、`hardCeiling`、`resetBelow`、`maxCompactionsBeforeHandoff`、`hardBrake` / `hardBrakeAt`、`coldMiss*`），输入时实时显示 512K 窗口下的换算徽章；
+  - 按模型覆盖 `thresholdsByModel`；
+  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标）。
+- **仅应用可见工具**：`open_settings` 对模型与 UI 入口可见；`get_settings`、`save_settings`、`reset_settings`、`test_toast` 均使用 `"visibility": ["app"]`，在 Antigravity App 中对模型隐藏。保存时会严格校验所有值并原子写入 `~/.gemini/config/compact-guard.json`。
+- **零外部依赖**：UI 为单个自包含 HTML 文件，MCP 服务端仅用 Python 3 标准库（复用 `compact_guard.py` 的配置与阈值解析逻辑），`scripts/mcp_launcher.mjs` 仅用 Node.js 内置模块（自动回退到 Antigravity 内置 Node 运行时）。
+- **希望完全不启动 MCP 进程？** 仅禁用设置服务即可：`agy mcp disable compact-guard_settings`，`hooks.json` + `scripts/compact_guard.py` 的 Hook 功能 100% 保持原样。
 
 ---
 
