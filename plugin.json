@@ -1,8 +1,8 @@
 {
   "name": "compact-guard",
   "displayName": "Compact Guard",
-  "version": "1.2.0",
-  "description": "Zero-injection, ban-safe context window advisor for Antigravity (Desktop, Web & Mobile): customizable percentage/token/per-model thresholds, cold-cache-miss diagnostics, workspace overrides, and dual-plugin deduplication that add 0 tokens to the model and never break KV cache.",
+  "version": "1.3.0",
+  "description": "Zero-injection, ban-safe context window advisor for Antigravity (Desktop, Web & Mobile): customizable notice styles (card/compact/detailed/off) with progress bar, optional native desktop toasts, percentage/token/per-model thresholds, cold-cache-miss diagnostics, workspace overrides, and dual-plugin deduplication that add 0 tokens to the model and never break KV cache.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "YOIMIYA66",

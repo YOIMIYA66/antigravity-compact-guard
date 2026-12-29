@@ -32,7 +32,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.2** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出零注入提醒卡片——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）** 与 **高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**。
+**Compact Guard v1.3** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）** 与 **高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -43,18 +43,20 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.2 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.3 零注入架构图" width="100%" />
 </picture>
 
 ---
 
-## v1.2.0 重点升级
+## v1.3.0 重点升级
 
-- **彻底修复 Windows 中文代码页（`cp936`）导致提醒不弹出的问题（桌面端 / 网页端 / 手机端全端生效）**：Hook 输入严格按 UTF-8 字节解码，输出严格采用 ASCII 转义 JSON（`ensure_ascii=True`），彻底消除 Go `protojson` 的 `invalid UTF-8 in string` 静默丢弃问题。
-- **高上下文冷读诊断（`coldMissEnabled`）**：在 `>= 180K` 且缓存命中率 `< 20%`（自动排除刚压缩后的摘要重建）时发出 0-Token 诊断提醒，提示未来长停顿 / 换号前先 `/compact`。
-- **4 层配置 + 按模型差异化阈值（`thresholdsByModel`）**：新增项目级 `.agents/compact-guard.json` 以及按模型名子串匹配阈值（例如为 `Claude` 与 `Gemini` 分别设定不同甜品点）。
-- **双插件智能去重**：与 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** 同装时自动协同，绝不重复弹出两张 `handoff` 或红线卡片。
-- **内置 Skill 与 `--doctor` 一键体检**：安装即可在对话中直接查看/调整配置，支持 `--doctor` 一次性检查配置层级、姊妹插件状态与所有近期活跃会话指标。
+- **4 种可自定义提醒样式（`noticeStyle`，默认 `"card"`）**：
+  - **`card`** *（默认）*：基于原生 GitHub Alert Callout（`[!TIP]` / `[!WARNING]` / `[!IMPORTANT]` / `[!NOTE]`）的 2 行彩色边框卡片，自带 10 格 Unicode 进度条（`▰▰▰▰▰▱▱▱▱▱`），在 Antigravity 桌面端、网页端和手机端均清晰醒目。
+  - **`compact`**：超精简 1 行引用胶囊（`> 🟢 ...`），最适合 CLI TUI 或极简偏好用户。
+  - **`detailed`**：经典多行详细说明格式。
+  - **`off`**：静默关闭聊天内联卡片（不注入步骤，但仍更新状态并可照常触发系统桌面 Toast）。
+- **可选系统原生桌面 Toast 通知（`desktopToast`，默认 `false`）**：100% Python 标准库异步非阻塞派发，原生支持 **Windows**（`ToastNotificationManager`）、**macOS**（`osascript`）与 **Linux**（`notify-send`）；可搭配 `noticeStyle=off` 实现零干扰纯弹窗提醒。
+- **延续 v1.2 核心基建**：UTF-8 / ASCII 安全编解码（彻底兼容 Windows `cp936` 与 Web/Mobile Remote Control）、高上下文冷读诊断、4 层配置 + `thresholdsByModel`、与 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** 双插件自动去重、内置 Skill 与 `--doctor` 一键体检。
 
 ---
 
@@ -131,6 +133,10 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --doctor
 # 查看当前生效配置（及 512K 窗口下的换算值）
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --show
 
+# 切换提醒样式（card | compact | detailed | off）或开启原生桌面 Toast 弹窗
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set noticeStyle=compact
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set noticeStyle=off --set desktopToast=true
+
 # 自由使用百分比或具体 Token 数修改（自动保存到 ~/.gemini/config/compact-guard.json）
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=330K
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set coldMissMinTokens=200K --set maxCompactionsBeforeHandoff=5
@@ -153,6 +159,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
   "maxCompactionsBeforeHandoff": 4,
   "skipSubagents": true,
   "language": "auto",
+  "noticeStyle": "card",
+  "desktopToast": false,
   "hardBrake": false,
   "hardBrakeAt": "70%",
   "deduplicateWithAutoCompact": true,
@@ -172,10 +180,12 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `coldMissEnabled` | `COMPACT_GUARD_COLD_MISS_ENABLED` | `true` | `true` / `false` |
 | `coldMissMinTokens` | `COMPACT_GUARD_COLD_MISS_MIN_TOKENS` | `"180K"` | 百分比、Token 数或 `null`/`"off"` |
 | `coldMissMaxHitPct` | `COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT` | `20` | 数值（`0–100`） |
-| `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE` | `true` | `true` / `false` |
-| `thresholdsByModel` | — | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象） |
+| `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
+| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象） |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
 | `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` / `"zh"` / `"en"` |
+| `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"` / `"compact"` / `"detailed"` / `"off"` |
+| `desktopToast` | `COMPACT_GUARD_DESKTOP_TOAST` | `false` | `true` / `false`（系统原生桌面 Toast 通知） |
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选单次硬刹车开关 |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | 百分比、Token 数或 `null`/`"off"` |
 

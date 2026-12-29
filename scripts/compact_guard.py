@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.2.0: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.3.0: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -7,6 +7,9 @@ Official Antigravity PreInvocation lifecycle hook:
 - Emits inline UI reminders via `systemMessage.metadata.user_markdown` with an
   empty `systemMessage` string so 0 tokens are injected into the model prompt
   and KV prompt cache stays 100% intact.
+- Supports 4 customizable notice styles (`card` default GFM callout with Unicode
+  progress bar, `compact` 1-line pill, `detailed` multi-line, `off` silent) plus
+  optional non-blocking native desktop toast notifications (`desktopToast`).
 - Reads hook stdin as raw UTF-8 bytes and writes ASCII-escaped JSON UTF-8 bytes
   to stdout so Windows CJK locales (cp936), Desktop, Web, and Mobile Remote
   Control always parse reminders cleanly via Go protojson.
@@ -23,14 +26,18 @@ import json
 import os
 import platform
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from xml.sax.saxutils import escape as xml_escape
 
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
+VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "sweetSpot": "48%",
@@ -39,6 +46,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "maxCompactionsBeforeHandoff": 4,
     "skipSubagents": True,
     "language": "auto",
+    "noticeStyle": "card",
+    "desktopToast": False,
     "hardBrake": False,
     "hardBrakeAt": "70%",
     "deduplicateWithAutoCompact": True,
@@ -188,6 +197,29 @@ def _coerce_hit_pct(value: Any, default: float = 20) -> Any:
         return default
     num = max(0.0, min(100.0, num))
     return int(num) if num.is_integer() else round(num, 2)
+
+
+def _coerce_notice_style(value: Any, default: str = "card") -> str:
+    if value is None or isinstance(value, bool):
+        return default
+    text = str(value).strip().lower()
+    return text if text in VALID_NOTICE_STYLES else default
+
+
+def render_progress_bar(pct: float, width: int = 10) -> str:
+    """Render a clamped Unicode progress bar using ▰ and ▱."""
+    if width <= 0:
+        return ""
+    try:
+        val = float(pct)
+    except (TypeError, ValueError):
+        val = 0.0
+    if val != val:  # NaN
+        val = 0.0
+    clamped = max(0.0, min(100.0, val))
+    filled = int(round((clamped / 100.0) * width))
+    filled = max(0, min(width, filled))
+    return ("▰" * filled) + ("▱" * (width - filled))
 
 
 # ---------------------------------------------------------------------------
@@ -467,6 +499,12 @@ def _load_config_with_sources(
     if os.environ.get("COMPACT_GUARD_LANG"):
         cfg["language"] = os.environ["COMPACT_GUARD_LANG"].strip().lower()
         applied_envs.append("COMPACT_GUARD_LANG")
+    if os.environ.get("COMPACT_GUARD_NOTICE_STYLE"):
+        cfg["noticeStyle"] = os.environ["COMPACT_GUARD_NOTICE_STYLE"].strip().lower()
+        applied_envs.append("COMPACT_GUARD_NOTICE_STYLE")
+    if os.environ.get("COMPACT_GUARD_DESKTOP_TOAST"):
+        cfg["desktopToast"] = _parse_bool(os.environ["COMPACT_GUARD_DESKTOP_TOAST"])
+        applied_envs.append("COMPACT_GUARD_DESKTOP_TOAST")
     if os.environ.get("COMPACT_GUARD_THRESHOLDS_BY_MODEL"):
         try:
             parsed_models = json.loads(os.environ["COMPACT_GUARD_THRESHOLDS_BY_MODEL"])
@@ -487,6 +525,8 @@ def _load_config_with_sources(
     cfg["coldMissEnabled"] = bool(cfg.get("coldMissEnabled", True))
     cfg["coldMissMaxHitPct"] = _coerce_hit_pct(cfg.get("coldMissMaxHitPct", 20), 20)
     cfg["language"] = str(cfg.get("language", "auto")).strip().lower() or "auto"
+    cfg["noticeStyle"] = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
+    cfg["desktopToast"] = bool(cfg.get("desktopToast", False))
     if not isinstance(cfg.get("thresholdsByModel"), dict):
         cfg["thresholdsByModel"] = {}
 
@@ -736,6 +776,10 @@ def build_notice_markdown(
     cfg: Dict[str, Any],
     resolved: Dict[str, Optional[int]],
 ) -> str:
+    style = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
+    if style == "off":
+        return ""
+
     ctx_cap = int(metrics["ctxCap"])
     used_k = _fmt_k(metrics["totalInput"])
     cap_k = f"{ctx_cap // 1000}k"
@@ -743,6 +787,7 @@ def build_notice_markdown(
     compactions = int(metrics["compactionCount"])
     pct_i = int(round(pct))
     max_comp = int(cfg["maxCompactionsBeforeHandoff"])
+    bar = render_progress_bar(pct, width=10)
     sweet_lbl = format_threshold_label(cfg["sweetSpot"], resolved["sweetSpot"], ctx_cap)
     hard_lbl = format_threshold_label(cfg["hardCeiling"], resolved["hardCeiling"], ctx_cap)
     cold_lbl = format_threshold_label(
@@ -750,7 +795,89 @@ def build_notice_markdown(
     )
     max_hit_val = cfg.get("coldMissMaxHitPct", 20)
     max_hit_lbl = f"{float(max_hit_val):g}%"
+    over_max_comp = max_comp > 0 and compactions >= max_comp
 
+    if style == "card":
+        if lang == "zh":
+            if tier == "handoff":
+                return (
+                    f"> [!IMPORTANT]\n"
+                    f"> **Compact Guard · 建议交接** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                    f"> 已达 `{max_comp}` 次压缩上限，摘要底座偏厚，建议本里程碑后 `handoff` 开新对话"
+                )
+            if tier == "hard_ceiling":
+                extra_concise = (
+                    f"已压 `{compactions}` 次，建议直接 `handoff` 开新对话"
+                    if over_max_comp
+                    else "建议本轮后立即 `/compact <下一步>`"
+                )
+                return (
+                    f"> [!WARNING]\n"
+                    f"> **Compact Guard · 硬上限** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 命中 `{hit}` · 已压 `{compactions}` 次  \n"
+                    f"> 已触及硬上限（`{hard_lbl}`），{extra_concise}"
+                )
+            if tier == "cold_miss":
+                return (
+                    f"> [!NOTE]\n"
+                    f"> **Compact Guard · 冷缓存提醒** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 命中 `{hit}`  \n"
+                    f"> 高上下文冷读开销较大；若将停顿 `5–10+` 分钟或换号，建议先 `/compact <下一步>`"
+                )
+            return (
+                f"> [!TIP]\n"
+                f"> **Compact Guard · 甜品区** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 命中 `{hit}` · 已压 `{compactions}` 次  \n"
+                f"> 建议节点完成后 `/compact <下一步>`（长停顿或换号前最省额度 · `0` Token 注入）"
+            )
+
+        if tier == "handoff":
+            return (
+                f"> [!IMPORTANT]\n"
+                f"> **Compact Guard · Handoff Recommended** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+                f"> Reached `{max_comp}`-compaction limit; prefer a fresh `handoff` + new conversation after this milestone"
+            )
+        if tier == "hard_ceiling":
+            extra_concise = (
+                f"`{compactions}` compactions so far, consider a fresh `handoff`"
+                if over_max_comp
+                else "run `/compact <next-step>` after this turn"
+            )
+            return (
+                f"> [!WARNING]\n"
+                f"> **Compact Guard · Hard Ceiling** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · hit `{hit}` · compactions `{compactions}`  \n"
+                f"> Reached hard ceiling (`{hard_lbl}`), {extra_concise}"
+            )
+        if tier == "cold_miss":
+            return (
+                f"> [!NOTE]\n"
+                f"> **Compact Guard · Cold Cache Miss** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · hit `{hit}`  \n"
+                f"> High-context cold read is costly; run `/compact <next-step>` before any `5–10+ min` pause or account switch"
+            )
+        return (
+            f"> [!TIP]\n"
+            f"> **Compact Guard · Sweet Spot** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · hit `{hit}` · compactions `{compactions}`  \n"
+            f"> Run `/compact <next-step>` at your next milestone (saves most before pauses/switches · `0` tokens injected)"
+        )
+
+    if style == "compact":
+        if lang == "zh":
+            if tier == "handoff":
+                return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已压 `{compactions}` 次，建议 `handoff`"
+            if tier == "hard_ceiling":
+                action = "硬上限，建议 `handoff`" if over_max_comp else "硬上限，建议立即 `/compact`"
+                return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · {action}"
+            if tier == "cold_miss":
+                return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 命中 `{hit}`，停顿前建议 `/compact`"
+            return f"> 🟢 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 建议 `/compact`"
+
+        if tier == "handoff":
+            return f"> 🟣 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · `{compactions}` compactions, prefer `handoff`"
+        if tier == "hard_ceiling":
+            action = "ceiling, consider `handoff`" if over_max_comp else "ceiling, run `/compact`"
+            return f"> 🟠 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · {action}"
+        if tier == "cold_miss":
+            return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · hit `{hit}`, `/compact` before pauses"
+        return f"> 🟢 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · consider `/compact`"
+
+    # style == "detailed"
     if lang == "zh":
         stats = f"`{used_k} / {cap_k}`（**{pct_i}%**）· 缓存命中 `{hit}` · 已压缩 `{compactions}` 次"
         if tier == "handoff":
@@ -762,7 +889,7 @@ def build_notice_markdown(
         if tier == "hard_ceiling":
             extra = (
                 f"（已压缩 `{compactions}` 次，建议直接 `handoff` 开新对话）"
-                if max_comp > 0 and compactions >= max_comp
+                if over_max_comp
                 else "（建议本轮后立即 `/compact <下一步指令>`）"
             )
             return (
@@ -792,7 +919,7 @@ def build_notice_markdown(
     if tier == "hard_ceiling":
         extra = (
             f"(`{compactions}` compactions so far — consider a fresh handoff)"
-            if max_comp > 0 and compactions >= max_comp
+            if over_max_comp
             else "(run `/compact <next-step>` after this turn)"
         )
         return (
@@ -811,6 +938,167 @@ def build_notice_markdown(
         f"- Current context: {stats}\n"
         f"- Run `/compact <next-step>` at your next natural milestone — or before any `5–10+ min` pause to avoid cold-cache penalties. *(0 tokens injected into model context.)*"
     )
+
+
+# ---------------------------------------------------------------------------
+# Optional detached native desktop toast notifications (100% stdlib, fail-open)
+# ---------------------------------------------------------------------------
+
+def _sanitize_single_line(text: str) -> str:
+    return " ".join(str(text).replace("\r", " ").replace("\n", " ").split())
+
+
+def _escape_toast_xml(text: str) -> str:
+    return xml_escape(_sanitize_single_line(text), {'"': "&quot;", "'": "&apos;"})
+
+
+def _escape_applescript_string(text: str) -> str:
+    cleaned = _sanitize_single_line(text)
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _build_windows_toast_command(title: str, body: str) -> List[str]:
+    safe_title = _escape_toast_xml(title).replace("'", "''")
+    safe_body = _escape_toast_xml(body).replace("'", "''")
+    toast_xml = (
+        f'<toast><visual><binding template="ToastText02">'
+        f'<text id="1">{safe_title}</text>'
+        f'<text id="2">{safe_body}</text>'
+        f"</binding></visual></toast>"
+    )
+    app_id = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+    ps_script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; "
+        "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+        f"$xml.LoadXml('{toast_xml}'); "
+        "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; "
+        f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
+    )
+    return [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        ps_script,
+    ]
+
+
+def _build_macos_toast_command(title: str, body: str) -> List[str]:
+    safe_title = _escape_applescript_string(title)
+    safe_body = _escape_applescript_string(body)
+    return [
+        "osascript",
+        "-e",
+        f'display notification "{safe_body}" with title "{safe_title}"',
+    ]
+
+
+def build_toast_content(
+    tier: str,
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    cfg: Dict[str, Any],
+) -> Tuple[str, str]:
+    ctx_cap = int(metrics["ctxCap"])
+    used_k = _fmt_k(metrics["totalInput"])
+    cap_k = f"{ctx_cap // 1000}k"
+    hit = f"{metrics['cacheHitPct']:.1f}%"
+    compactions = int(metrics["compactionCount"])
+    pct_i = int(round(pct))
+    max_comp = int(cfg.get("maxCompactionsBeforeHandoff", 4))
+    over_max_comp = max_comp > 0 and compactions >= max_comp
+
+    if lang == "zh":
+        if tier == "handoff":
+            return (
+                f"Compact Guard · 建议交接 ({compactions} 次压缩)",
+                f"{used_k} / {cap_k} ({pct_i}%) · 建议本里程碑后 handoff 开新对话",
+            )
+        if tier == "hard_ceiling":
+            body = (
+                f"{used_k} / {cap_k} · 已压 {compactions} 次 · 建议直接 handoff 开新对话"
+                if over_max_comp
+                else f"{used_k} / {cap_k} · 命中 {hit} · 建议立即 /compact"
+            )
+            return (f"Compact Guard · 硬上限 ({pct_i}%)", body)
+        if tier == "cold_miss":
+            return (
+                f"Compact Guard · 冷缓存提醒 ({pct_i}%)",
+                f"{used_k} / {cap_k} · 命中 {hit} · 停顿或换号前建议 /compact",
+            )
+        return (
+            f"Compact Guard · 甜品区 ({pct_i}%)",
+            f"{used_k} / {cap_k} · 命中 {hit} · 建议节点完成后 /compact",
+        )
+
+    if tier == "handoff":
+        return (
+            f"Compact Guard · Handoff Recommended ({compactions} compactions)",
+            f"{used_k} / {cap_k} ({pct_i}%) · prefer a fresh handoff after this milestone",
+        )
+    if tier == "hard_ceiling":
+        body = (
+            f"{used_k} / {cap_k} · {compactions} compactions · consider a fresh handoff"
+            if over_max_comp
+            else f"{used_k} / {cap_k} · hit {hit} · run /compact after this turn"
+        )
+        return (f"Compact Guard · Hard Ceiling ({pct_i}%)", body)
+    if tier == "cold_miss":
+        return (
+            f"Compact Guard · Cold Cache Miss ({pct_i}%)",
+            f"{used_k} / {cap_k} · hit {hit} · run /compact before pauses",
+        )
+    return (
+        f"Compact Guard · Sweet Spot ({pct_i}%)",
+        f"{used_k} / {cap_k} · hit {hit} · consider /compact at next milestone",
+    )
+
+
+def send_desktop_toast(title: str, body: str) -> bool:
+    """Dispatch a detached, non-blocking OS toast notification (stdlib only, fail-open)."""
+    try:
+        if sys.platform == "win32":
+            cmd = _build_windows_toast_command(title, body)
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+            )
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+            )
+            return True
+        if sys.platform == "darwin":
+            if not shutil.which("osascript"):
+                return False
+            cmd = _build_macos_toast_command(title, body)
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return True
+        notify_bin = shutil.which("notify-send")
+        if not notify_bin:
+            return False
+        subprocess.Popen(
+            [notify_bin, _sanitize_single_line(title), _sanitize_single_line(body)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def build_hard_brake_message(metrics: Dict[str, Any], pct: float, lang: str) -> str:
@@ -837,6 +1125,7 @@ def evaluate_hook(
     payload: Dict[str, Any],
     cfg: Optional[Dict[str, Any]] = None,
     app_data_dir: Optional[Path] = None,
+    toast_sender: Optional[Callable[[str, str], Any]] = None,
 ) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("invocationNum", 0) != 0:
         return {}
@@ -991,7 +1280,20 @@ def evaluate_hook(
     if tier_to_emit is None:
         return {}
 
+    if eff_cfg.get("desktopToast", False):
+        toast_title, toast_body = build_toast_content(tier_to_emit, metrics, pct, lang, eff_cfg)
+        sender = toast_sender if toast_sender is not None else send_desktop_toast
+        try:
+            sender(toast_title, toast_body)
+        except Exception:
+            pass
+
+    if _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card") == "off":
+        return {}
+
     markdown = build_notice_markdown(tier_to_emit, metrics, pct, lang, eff_cfg, resolved)
+    if not markdown:
+        return {}
     return {
         "injectSteps": [
             {
@@ -1110,6 +1412,8 @@ def build_doctor_report(
         "pythonVersion": platform.python_version(),
         "stdoutEncoding": getattr(sys.stdout, "encoding", None) or "unknown",
         "platform": platform.platform(),
+        "noticeStyle": cfg.get("noticeStyle", "card"),
+        "desktopToast": bool(cfg.get("desktopToast", False)),
         "configSources": sources,
         "effectiveConfig": cfg,
         "resolvedOn512k": _resolve_preview_map(cfg, 512_000),
@@ -1141,6 +1445,16 @@ def _coerce_cli_value(key: str, raw: str) -> Any:
             raise ValueError("thresholdsByModel must be a JSON object")
         return parsed
     low = raw.strip().lower()
+    if key == "noticeStyle":
+        if low not in VALID_NOTICE_STYLES:
+            raise ValueError(f"must be one of: {', '.join(VALID_NOTICE_STYLES)}")
+        return low
+    if key == "desktopToast":
+        if low in ("1", "true", "yes", "on"):
+            return True
+        if low in ("0", "false", "no", "off"):
+            return False
+        raise ValueError("must be true or false")
     if low in ("null", "none", "off"):
         return None
     if key in ("skipSubagents", "hardBrake", "deduplicateWithAutoCompact", "coldMissEnabled"):
@@ -1257,6 +1571,8 @@ def run_cli_config(
                     "version": VERSION,
                     "userConfigPath": str(ufile),
                     "userConfigExists": ufile.is_file(),
+                    "noticeStyle": cfg.get("noticeStyle", "card"),
+                    "desktopToast": bool(cfg.get("desktopToast", False)),
                     "effective": cfg,
                     "resolvedOn512k": _resolve_preview_map(cfg, 512_000),
                     "resolvedOn200k": _resolve_preview_map(cfg, 200_000),

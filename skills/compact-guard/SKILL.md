@@ -2,6 +2,7 @@
 name: compact-guard
 description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
+  notice styles (card/compact/detailed/off), optional desktop toasts,
   per-model overrides, workspace overrides, and cold-cache-miss alerts for
   Antigravity (Desktop, Web, and Mobile Remote Control).
 ---
@@ -18,13 +19,22 @@ render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Cont
 Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
 
 - **Diagnostics**: `python scripts/compact_guard.py --doctor [--cwd <workspace>]`
-  Reports Python/encoding info, 4-layer config sources, resolved 512k/200k
-  thresholds, sibling `auto-compact` detection, and up to 8 recent conversations
-  with live read-only SQLite metrics.
+  Reports Python/encoding info, active `noticeStyle`/`desktopToast`, 4-layer config
+  sources, resolved 512k/200k thresholds, sibling `auto-compact` detection, and
+  up to 8 recent conversations with live read-only SQLite metrics.
 - **Show active config**: `python scripts/compact_guard.py --show [--cwd <workspace>]`
 - **Customize thresholds**:
   `python scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=320K`
   Accepts `%` (`"48%"`), tokens (`"260K"`, `"0.3M"`), or `off`/`null` to disable.
+- **Notice style (`card | compact | detailed | off`)**:
+  `python scripts/compact_guard.py --set noticeStyle=card`
+  - `card` *(default)*: 2-line GFM colored alert callout (`[!TIP]`/`[!WARNING]`/`[!IMPORTANT]`/`[!NOTE]`) with 10-segment progress bar (`▰▰▰▰▰▱▱▱▱▱`).
+  - `compact`: ultra-minimal 1-line blockquote pill (great for CLI TUI).
+  - `detailed`: classic multi-line explanatory format.
+  - `off`: suppress inline chat cards (still updates state and optional desktop toast).
+- **Optional native desktop toast (`true | false`, default `false`)**:
+  `python scripts/compact_guard.py --set desktopToast=true`
+  Detached, non-blocking OS notification (Windows WinRT Toast, macOS `osascript`, Linux `notify-send`). Combine with `noticeStyle=off` for toast-only alerts.
 - **Cold-cache-miss alert**:
   `--set coldMissEnabled=true --set coldMissMinTokens=180K --set coldMissMaxHitPct=20`
 - **Per-model overrides (`thresholdsByModel`)**:

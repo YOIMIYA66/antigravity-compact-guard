@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.2.0 PreInvocation hook and CLI."""
+"""Unit tests for Compact Guard v1.3.0 PreInvocation hook and CLI."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Optional
 from unittest import mock
@@ -175,9 +175,9 @@ class CompactGuardTests(unittest.TestCase):
 
             # New turn past 62% (330k / 512k = 64.5%) -> hard ceiling once
             res2 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
-            self.assertIn(
-                "硬上限阈值", res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            )
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("> [!WARNING]", md2)
+            self.assertIn("硬上限", md2)
             self.assertEqual(cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir), {})
 
             # After /compact drops context to 45k -> resets
@@ -211,7 +211,8 @@ class CompactGuardTests(unittest.TestCase):
             create_mock_env(tmp, cid, 10_000, 350_000, compactions=6)
             res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            self.assertIn("350k", md)
+            self.assertIn("Sweet Spot", md)
+            self.assertIn("360.0k / 512k", md)
 
     def test_user_override_config_and_cli_set_reset(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -337,8 +338,11 @@ class CompactGuardTests(unittest.TestCase):
             sm = parsed["injectSteps"][0]["systemMessage"]
             self.assertEqual(sm["systemMessage"], "")
             md = sm["metadata"]["user_markdown"]
+            self.assertIn("> [!TIP]", md)
             self.assertIn("甜品区", md)
             self.assertIn("250.0k / 512k", md)
+            self.assertIn("▰", md)
+            self.assertIn("▱", md)
 
             # CLI --show under cp936 must also emit valid UTF-8 without crashing
             show_proc = subprocess.run(
@@ -351,6 +355,8 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(show_proc.returncode, 0, msg=f"stderr={show_proc.stderr!r}")
             show_json = json.loads(show_proc.stdout.decode("utf-8"))
             self.assertEqual(show_json["version"], cg.VERSION)
+            self.assertEqual(show_json["noticeStyle"], "card")
+            self.assertFalse(show_json["desktopToast"])
 
     def test_dual_plugin_handoff_deduplication_with_auto_compact(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -400,7 +406,8 @@ class CompactGuardTests(unittest.TestCase):
                 app_data_dir=app_dir2,
             )
             md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            self.assertIn("Session aging", md2)
+            self.assertIn("> [!IMPORTANT]", md2)
+            self.assertIn("Handoff Recommended", md2)
             state2 = json.loads((scratch2 / ".compact_guard_state.json").read_text(encoding="utf-8"))
             self.assertEqual(state2[cid2]["lastNotifiedTier"], "handoff")
 
@@ -445,7 +452,8 @@ class CompactGuardTests(unittest.TestCase):
             }
             res1 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             md1 = res1["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            self.assertIn("冷缓存未命中", md1)
+            self.assertIn("> [!NOTE]", md1)
+            self.assertIn("冷缓存提醒", md1)
             self.assertEqual(res1["injectSteps"][0]["systemMessage"]["systemMessage"], "")
 
             # Second turn -> anti-nag silent
@@ -473,7 +481,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             res2 = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir)
             self.assertIn(
-                "冷缓存未命中", res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                "冷缓存提醒", res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
             )
 
     def test_four_layer_config_precedence_bundled_workspace_user_env(self) -> None:
@@ -566,7 +574,8 @@ class CompactGuardTests(unittest.TestCase):
             ):
                 res = cg.evaluate_hook(payload, app_data_dir=app_dir)
                 md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-                self.assertIn("44%", md)
+                self.assertIn("Sweet Spot", md)
+                self.assertIn("230.0k / 512k", md)
 
     def test_thresholds_by_model_longest_substring_and_payload_fallback(self) -> None:
         base_cfg = dict(
@@ -605,7 +614,8 @@ class CompactGuardTests(unittest.TestCase):
             }
             res = cg.evaluate_hook(payload, cfg=base_cfg, app_data_dir=app_dir)
             md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
-            self.assertIn("35%", md)
+            self.assertIn("Sweet Spot", md)
+            self.assertIn("190.0k / 512k", md)
 
     def test_doctor_cli_report_structure_and_exit_zero(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -660,7 +670,9 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.2.0")
+            self.assertEqual(report["version"], "1.3.0")
+            self.assertEqual(report["noticeStyle"], "card")
+            self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
             self.assertIn("stdoutEncoding", report)
             self.assertIn("platform", report)
@@ -687,7 +699,253 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.2.0")
+            self.assertEqual(sub_report["version"], "1.3.0")
+
+    def test_render_progress_bar_edge_cases(self) -> None:
+        self.assertEqual(cg.render_progress_bar(0), "▱▱▱▱▱▱▱▱▱▱")
+        self.assertEqual(cg.render_progress_bar(-15), "▱▱▱▱▱▱▱▱▱▱")
+        self.assertEqual(cg.render_progress_bar(48), "▰▰▰▰▰▱▱▱▱▱")
+        self.assertEqual(cg.render_progress_bar(62), "▰▰▰▰▰▰▱▱▱▱")
+        self.assertEqual(cg.render_progress_bar(100), "▰▰▰▰▰▰▰▰▰▰")
+        self.assertEqual(cg.render_progress_bar(145), "▰▰▰▰▰▰▰▰▰▰")
+        self.assertEqual(cg.render_progress_bar(float("nan")), "▱▱▱▱▱▱▱▱▱▱")
+        self.assertEqual(cg.render_progress_bar(50, width=0), "")
+
+    def test_all_four_notice_styles_zh_and_en(self) -> None:
+        metrics = {
+            "totalInput": 250_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 88.5,
+            "compactionCount": 2,
+        }
+        resolved = {
+            "sweetSpot": 245_760,
+            "hardCeiling": 317_440,
+            "resetBelow": 128_000,
+            "hardBrakeAt": 358_400,
+            "coldMissMinTokens": 180_000,
+        }
+        expected_alert_tags = {
+            "sweet_spot": "> [!TIP]\n",
+            "hard_ceiling": "> [!WARNING]\n",
+            "handoff": "> [!IMPORTANT]\n",
+            "cold_miss": "> [!NOTE]\n",
+        }
+        expected_compact_badges = {
+            "sweet_spot": "> 🟢 ",
+            "hard_ceiling": "> 🟠 ",
+            "handoff": "> 🟣 ",
+            "cold_miss": "> 🔵 ",
+        }
+
+        for lang in ("zh", "en"):
+            for tier, alert_tag in expected_alert_tags.items():
+                # 1. card style (default): GFM alert callout + hard line break + progress bar
+                card_cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="card")
+                card_md = cg.build_notice_markdown(tier, metrics, 48.8, lang, card_cfg, resolved)
+                self.assertTrue(card_md.startswith(alert_tag), msg=f"card {lang}/{tier}: {card_md!r}")
+                self.assertIn("  \n> ", card_md)
+                self.assertIn("▰▰▰▰▰▱▱▱▱▱", card_md)
+                self.assertIn("250.0k / 512k", card_md)
+
+                # 2. compact style: strictly 1-line blockquote pill with badge + progress bar
+                compact_cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="compact")
+                compact_md = cg.build_notice_markdown(tier, metrics, 48.8, lang, compact_cfg, resolved)
+                self.assertNotIn("\n", compact_md)
+                self.assertTrue(
+                    compact_md.startswith(expected_compact_badges[tier]),
+                    msg=f"compact {lang}/{tier}: {compact_md!r}",
+                )
+                self.assertNotIn("[!", compact_md)
+                self.assertIn("▰▰▰▰▰▱▱▱▱▱", compact_md)
+                self.assertIn("250.0k/512k", compact_md)
+
+                # 3. detailed style: classic multi-line explanatory format
+                detailed_cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="detailed")
+                detailed_md = cg.build_notice_markdown(tier, metrics, 48.8, lang, detailed_cfg, resolved)
+                self.assertIn("**[Compact Guard]", detailed_md)
+                self.assertGreaterEqual(len(detailed_md.splitlines()), 3)
+
+                # 4. off style: empty string
+                off_cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="off")
+                off_md = cg.build_notice_markdown(tier, metrics, 48.8, lang, off_cfg, resolved)
+                self.assertEqual(off_md, "")
+
+        # Invalid noticeStyle in direct dict safely coerces to "card"
+        bad_cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="neon-rainbow")
+        fallback_md = cg.build_notice_markdown("sweet_spot", metrics, 48.8, "en", bad_cfg, resolved)
+        self.assertTrue(fallback_md.startswith("> [!TIP]\n"))
+
+    def test_notice_style_off_with_desktop_toast_fires_toast_and_updates_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cid = "dddddddd-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000, compactions=1)
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "检查一下上下文",
+            }
+            sent: list[tuple[str, str]] = []
+
+            def fake_toast(title: str, body: str) -> bool:
+                sent.append((title, body))
+                return True
+
+            cfg = dict(cg.DEFAULT_CONFIG, noticeStyle="off", desktopToast=True)
+            res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir, toast_sender=fake_toast)
+            # Zero injected steps when noticeStyle == "off"
+            self.assertEqual(res, {})
+            # Toast fired exactly once with ZH sweet_spot content
+            self.assertEqual(len(sent), 1)
+            self.assertIn("甜品区", sent[0][0])
+            self.assertIn("250.0k / 512k", sent[0][1])
+
+            # State was still persisted and prevents repeat toast on next turn
+            state = json.loads((art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state[cid]["lastNotifiedTier"], "sweet_spot")
+            self.assertIn("sweet_spot", state[cid]["notified"])
+
+            res_again = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir, toast_sender=fake_toast)
+            self.assertEqual(res_again, {})
+            self.assertEqual(len(sent), 1)
+
+            # With desktopToast=False (default), toast_sender is never called
+            cid2 = "dddddddd-2222-2222-2222-222222222222"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 10_000, 240_000, compactions=1)
+            payload2 = {
+                "conversationId": cid2,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir2),
+                "lastUserInput": "Check context",
+            }
+            sent2: list[tuple[str, str]] = []
+            res2 = cg.evaluate_hook(
+                payload2,
+                cfg=dict(cg.DEFAULT_CONFIG, noticeStyle="card", desktopToast=False),
+                app_data_dir=app_dir2,
+                toast_sender=lambda t, b: sent2.append((t, b)),
+            )
+            self.assertIn("injectSteps", res2)
+            self.assertEqual(sent2, [])
+
+    def test_notice_style_and_desktop_toast_cli_env_and_coercion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ufile = Path(td) / "compact-guard.json"
+
+            # Valid CLI --set noticeStyle=off and desktopToast=true
+            with redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    ["--set", "noticeStyle=off", "--set", "desktopToast=true"],
+                    user_cfg_file=ufile,
+                    workspace_dir=Path(td),
+                )
+            self.assertEqual(rc, 0)
+            loaded = cg.load_config(plugin_root=ROOT, workspace_dir=Path(td), user_cfg_file=ufile)
+            self.assertEqual(loaded["noticeStyle"], "off")
+            self.assertTrue(loaded["desktopToast"])
+
+            # Invalid noticeStyle rejected cleanly by CLI --set
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_bad_style = cg.run_cli_config(
+                    ["--set", "noticeStyle=invalid_style"],
+                    user_cfg_file=ufile,
+                    workspace_dir=Path(td),
+                )
+            self.assertEqual(rc_bad_style, 2)
+            self.assertIn("noticeStyle", err_buf.getvalue())
+
+            # Invalid desktopToast rejected cleanly by CLI --set
+            err_buf2 = io.StringIO()
+            with redirect_stderr(err_buf2):
+                rc_bad_toast = cg.run_cli_config(
+                    ["--set", "desktopToast=maybe"],
+                    user_cfg_file=ufile,
+                    workspace_dir=Path(td),
+                )
+            self.assertEqual(rc_bad_toast, 2)
+            self.assertIn("desktopToast", err_buf2.getvalue())
+
+            # Invalid noticeStyle inside config file coerces safely to "card"
+            ufile.write_text(json.dumps({"noticeStyle": "bogus"}), encoding="utf-8")
+            coerced = cg.load_config(plugin_root=ROOT, workspace_dir=Path(td), user_cfg_file=ufile)
+            self.assertEqual(coerced["noticeStyle"], "card")
+
+            # Env var overrides for COMPACT_GUARD_NOTICE_STYLE and COMPACT_GUARD_DESKTOP_TOAST
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "COMPACT_GUARD_NOTICE_STYLE": "COMPACT",
+                    "COMPACT_GUARD_DESKTOP_TOAST": "true",
+                },
+                clear=False,
+            ):
+                env_cfg = cg.load_config(plugin_root=ROOT, workspace_dir=Path(td), user_cfg_file=ufile)
+                self.assertEqual(env_cfg["noticeStyle"], "compact")
+                self.assertTrue(env_cfg["desktopToast"])
+
+            with mock.patch.dict(
+                os.environ,
+                {"COMPACT_GUARD_NOTICE_STYLE": "not-a-style"},
+                clear=False,
+            ):
+                env_bad = cg.load_config(plugin_root=ROOT, workspace_dir=Path(td), user_cfg_file=ufile)
+                self.assertEqual(env_bad["noticeStyle"], "card")
+
+    def test_toast_escaping_and_mocked_cross_platform_dispatch(self) -> None:
+        # XML escaping & single-line sanitization
+        escaped_xml = cg._escape_toast_xml('A & B <tag> "q" \'s\'\nnext')
+        self.assertEqual(escaped_xml, "A &amp; B &lt;tag&gt; &quot;q&quot; &apos;s&apos; next")
+
+        # AppleScript escaping
+        escaped_as = cg._escape_applescript_string('Path C:\\tmp "hello"\nworld')
+        self.assertEqual(escaped_as, 'Path C:\\\\tmp \\"hello\\" world')
+
+        # Windows command builder uses powershell.exe + ToastNotificationManager + XML escaping
+        win_cmd = cg._build_windows_toast_command("Compact Guard <50%>", "Hit '10%' & \"ok\"")
+        self.assertEqual(win_cmd[:5], ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden"])
+        self.assertEqual(win_cmd[5], "-Command")
+        self.assertIn("Windows.UI.Notifications.ToastNotificationManager", win_cmd[6])
+        self.assertIn("&lt;50%&gt;", win_cmd[6])
+        self.assertIn("&apos;10%&apos;", win_cmd[6])
+
+        # macOS command builder uses osascript + safe escaping
+        mac_cmd = cg._build_macos_toast_command('Title "A"', 'Body \\ "B"')
+        self.assertEqual(mac_cmd[:2], ["osascript", "-e"])
+        self.assertIn('display notification "Body \\\\ \\"B\\"" with title "Title \\"A\\""', mac_cmd[2])
+
+        # Mocked dispatch never spawns real processes
+        with mock.patch.object(cg.sys, "platform", "win32"), mock.patch.object(
+            cg.subprocess, "Popen"
+        ) as mock_popen:
+            self.assertTrue(cg.send_desktop_toast("T", "B"))
+            mock_popen.assert_called_once()
+            _, kwargs = mock_popen.call_args
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertTrue(kwargs["creationflags"] & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+
+        with mock.patch.object(cg.sys, "platform", "darwin"), mock.patch.object(
+            cg.shutil, "which", return_value="/usr/bin/osascript"
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
+            self.assertTrue(cg.send_desktop_toast("T", "B"))
+            mock_popen.assert_called_once()
+            self.assertEqual(mock_popen.call_args[0][0][0], "osascript")
+
+        with mock.patch.object(cg.sys, "platform", "linux"), mock.patch.object(
+            cg.shutil, "which", return_value="/usr/bin/notify-send"
+        ), mock.patch.object(cg.subprocess, "Popen") as mock_popen:
+            self.assertTrue(cg.send_desktop_toast("T", "B"))
+            mock_popen.assert_called_once()
+            self.assertEqual(mock_popen.call_args[0][0], ["/usr/bin/notify-send", "T", "B"])
+
+        with mock.patch.object(cg.sys, "platform", "linux"), mock.patch.object(
+            cg.shutil, "which", return_value=None
+        ):
+            self.assertFalse(cg.send_desktop_toast("T", "B"))
 
 
 if __name__ == "__main__":

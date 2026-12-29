@@ -32,7 +32,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.2** monitors your active session locally and renders crisp, non-repeating inline cards across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, or **high-context cold cache miss (`>= 180K`, `< 20%` hit)**.
+**Compact Guard v1.3** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, or **high-context cold cache miss (`>= 180K`, `< 20%` hit)**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -43,18 +43,20 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.2 Zero-Injection Pipeline" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.3 Zero-Injection Pipeline" width="100%" />
 </picture>
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Cross-Locale & Remote Control (Web / Mobile) Fix**: Hook stdin is decoded strictly as UTF-8 bytes and hook stdout emits pure ASCII-escaped JSON (`ensure_ascii=True`), eliminating Windows `cp936`/CJK `protojson` UTF-8 rejections so inline cards render reliably across **Desktop App, Web Remote Control, and Antigravity Mobile**.
-- **High-Context Cold-Cache-Miss Diagnostic**: Detects sudden KV cache drops (`< 20%` hit at `>= 180K` tokens, excluding post-compaction summary rebuilds) and advises compacting before future `5–10+ min` pauses.
-- **4-Layer Configuration & Per-Model Overrides (`thresholdsByModel`)**: Supports workspace-level `.agents/compact-guard.json` plus per-model substring overrides (e.g., separate thresholds for `"claude"` vs `"gemini"`).
-- **Dual-Plugin Deduplication**: Automatically coordinates with **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** so you never see stacked duplicate handoff or redline cards.
-- **Bundled Skill (`skills/compact-guard/SKILL.md`) & `--doctor` CLI**: Out-of-the-box chat prompts plus one-command diagnostics across config layers and live active sessions.
+- **4 Customizable Notice Styles (`noticeStyle`, default `"card"`)**:
+  - **`card`** *(default)*: 2-line native GitHub Alert Callout (`[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`, `[!NOTE]`) with colored accent border and a 10-segment Unicode progress bar (`▰▰▰▰▰▱▱▱▱▱`) across Antigravity Desktop, Web, and Mobile.
+  - **`compact`**: Ultra-minimal 1-line blockquote pill (`> 🟢 ...`) with progress bar — ideal for Antigravity CLI TUI or minimalists.
+  - **`detailed`**: Classic multi-line explanatory reminder format.
+  - **`off`**: Silent inline mode (0 injected steps, while still updating state and optional desktop toasts).
+- **Optional Detached Desktop Toast Notifications (`desktopToast`, default `false`)**: Pure Python stdlib, strictly non-blocking native OS alerts on **Windows** (`ToastNotificationManager`), **macOS** (`osascript`), and **Linux** (`notify-send`). Pair `noticeStyle=off` with `desktopToast=true` for zero-clutter toast-only alerts.
+- **Built on v1.2 Foundations**: UTF-8 / ASCII-safe hook I/O (Windows `cp936` & Web/Mobile Remote Control safe), high-context cold-cache-miss diagnostics, 4-layer config + `thresholdsByModel`, dual-plugin deduplication with **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**, bundled Skill, and `--doctor` diagnostics.
 
 ---
 
@@ -137,6 +139,10 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --doctor
 # View effective config and resolved token counts on 512K
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --show
 
+# Switch notice style (card | compact | detailed | off) or enable native OS desktop toasts
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set noticeStyle=compact
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set noticeStyle=off --set desktopToast=true
+
 # Customize with percentages OR exact tokens (saved to ~/.gemini/config/compact-guard.json)
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=330K
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set coldMissMinTokens=200K --set maxCompactionsBeforeHandoff=5
@@ -159,6 +165,8 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
   "maxCompactionsBeforeHandoff": 4,
   "skipSubagents": true,
   "language": "auto",
+  "noticeStyle": "card",
+  "desktopToast": false,
   "hardBrake": false,
   "hardBrakeAt": "70%",
   "deduplicateWithAutoCompact": true,
@@ -178,10 +186,12 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `coldMissEnabled` | `COMPACT_GUARD_COLD_MISS_ENABLED` | `true` | `true` / `false` |
 | `coldMissMinTokens` | `COMPACT_GUARD_COLD_MISS_MIN_TOKENS` | `"180K"` | `%`, tokens, or `null`/`"off"` |
 | `coldMissMaxHitPct` | `COMPACT_GUARD_COLD_MISS_MAX_HIT_PCT` | `20` | Number (`0–100`) |
-| `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE` | `true` | `true` / `false` |
-| `thresholdsByModel` | — | `{}` | JSON map of model substring → threshold overrides |
+| `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
+| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | JSON map of model substring → threshold overrides |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
 | `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"`, `"en"`, or `"zh"` |
+| `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"`, `"compact"`, `"detailed"`, or `"off"` |
+| `desktopToast` | `COMPACT_GUARD_DESKTOP_TOAST` | `false` | `true` / `false` (detached OS toast notification) |
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | Opt-in once-per-cycle pre-turn pause |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | `%`, tokens, or `null`/`"off"` |
 

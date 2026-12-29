@@ -5,6 +5,8 @@
   "maxCompactionsBeforeHandoff": 4,
   "skipSubagents": true,
   "language": "auto",
+  "noticeStyle": "card",
+  "desktopToast": false,
   "hardBrake": false,
   "hardBrakeAt": "70%",
   "deduplicateWithAutoCompact": true,
