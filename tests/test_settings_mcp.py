@@ -162,6 +162,13 @@ class SettingsMcpTests(unittest.TestCase):
             snap_env = self.call_tool("get_settings")["result"]["structuredContent"]
             self.assertIn("COMPACT_GUARD_SWEET_SPOT", snap_env["sources"]["envOverrides"])
 
+        ws = self.tmp / "ws-cwd"
+        (ws / ".agents").mkdir(parents=True)
+        (ws / ".agents" / "compact-guard.json").write_text(json.dumps({"sweetSpot": "42%"}), encoding="utf-8")
+        snap_ws = self.call_tool("open_settings", {"cwd": str(ws)})["result"]["structuredContent"]
+        self.assertEqual(snap_ws["cwd"], str(ws))
+        self.assertEqual(snap_ws["effectiveConfig"]["sweetSpot"], "42%")
+
     def test_save_settings_atomic_persistence_thresholds_and_remove_keys(self) -> None:
         save = self.call_tool(
             "save_settings",
@@ -238,6 +245,15 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(remove["effectiveConfig"]["language"], "auto")
         self.assertFalse(remove["effectiveConfig"]["desktopToast"])
 
+        # "0" threshold disables tier; empty thresholdsByModel deletes all model rules
+        zero_res = self.call_tool(
+            "save_settings",
+            {"updates": {"sweetSpot": "0"}, "thresholdsByModel": {}},
+        )["result"]["structuredContent"]
+        self.assertTrue(zero_res["ok"])
+        self.assertIsNone(zero_res["effectiveConfig"]["sweetSpot"])
+        self.assertEqual(zero_res["effectiveConfig"]["thresholdsByModel"], {})
+
     def test_save_settings_validation_rejections(self) -> None:
         invalid_cases = [
             {"updates": {"noticeStyle": "neon-rainbow"}},
@@ -253,6 +269,7 @@ class SettingsMcpTests(unittest.TestCase):
             {"updates": {"maxCompactionsBeforeHandoff": 1.5}},
             {"thresholdsByModel": {"claude": {"badKey": "x"}}},
             {"thresholdsByModel": {"": {"sweetSpot": "40%"}}},
+            {"thresholdsByModel": {"claude": {"sweetSpot": "40%"}, "Claude": {"sweetSpot": "45%"}}},
             {"thresholdsByModel": {"claude": "not-an-object"}},
             {"removeKeys": ["notAKey"]},
             {"updates": ["not", "an", "object"]},
@@ -265,6 +282,12 @@ class SettingsMcpTests(unittest.TestCase):
                 self.assertTrue(res["structuredContent"]["error"])
         self.assertFalse(self.ufile.exists())
 
+        # Corrupted existing user config must not be silently overwritten
+        self.ufile.write_text("{corrupt-json", encoding="utf-8")
+        bad_file_res = self.call_tool("save_settings", {"updates": {"desktopToast": True}})["result"]
+        self.assertTrue(bad_file_res.get("isError") is True)
+        self.assertEqual(self.ufile.read_text(encoding="utf-8"), "{corrupt-json")
+
     def test_reset_settings_removes_user_config_file(self) -> None:
         self.call_tool("save_settings", {"updates": {"noticeStyle": "off", "desktopToast": True}})
         self.assertTrue(self.ufile.is_file())
@@ -274,6 +297,12 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertTrue(sc["ok"])
         self.assertTrue(sc["reset"])
         self.assertFalse(self.ufile.exists())
+
+        # Corrupted existing user config must not be silently overwritten
+        self.ufile.write_text("{corrupt-json", encoding="utf-8")
+        bad_file_res = self.call_tool("save_settings", {"updates": {"desktopToast": True}})["result"]
+        self.assertTrue(bad_file_res.get("isError") is True)
+        self.assertEqual(self.ufile.read_text(encoding="utf-8"), "{corrupt-json")
         self.assertEqual(sc["effectiveConfig"]["noticeStyle"], "card")
         self.assertFalse(sc["effectiveConfig"]["desktopToast"])
 

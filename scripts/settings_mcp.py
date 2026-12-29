@@ -288,10 +288,18 @@ def _validate_thresholds_by_model(mapping: Any) -> Dict[str, Dict[str, Any]]:
     if not isinstance(mapping, dict):
         raise ToolValidationError("'thresholdsByModel' must be an object mapping model patterns to overrides.")
     out: Dict[str, Dict[str, Any]] = {}
+    seen_lower: Dict[str, str] = {}
     for pattern, overrides in mapping.items():
         if not isinstance(pattern, str) or not pattern.strip():
             raise ToolValidationError("Model pattern keys in thresholdsByModel must be non-empty strings.")
-        out[pattern.strip()] = _validate_model_overrides(pattern, overrides)
+        norm = pattern.strip()
+        low = norm.lower()
+        if low in seen_lower:
+            raise ToolValidationError(
+                f"Duplicate model pattern '{norm}' conflicts with '{seen_lower[low]}' (matching is case-insensitive)."
+            )
+        seen_lower[low] = norm
+        out[norm] = _validate_model_overrides(norm, overrides)
     return out
 
 
@@ -299,13 +307,23 @@ def _validate_thresholds_by_model(mapping: Any) -> Dict[str, Dict[str, Any]]:
 # User config persistence
 # ---------------------------------------------------------------------------
 
-def _read_user_config(path: Path) -> Dict[str, Any]:
+def _read_user_config(path: Path, strict: bool = False) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
+        if isinstance(data, dict):
+            return data
+        if strict:
+            raise ToolValidationError(f"User config file '{path}' must contain a JSON object; fix or reset it first.")
+        return {}
+    except ToolValidationError:
+        raise
+    except Exception as exc:
+        if strict:
+            raise ToolValidationError(
+                f"User config file '{path}' contains invalid JSON ({exc}); fix or reset it before saving."
+            ) from exc
         return {}
 
 
@@ -469,6 +487,7 @@ def build_state_snapshot(cwd: Optional[str] = None) -> Dict[str, Any]:
     defaults["thresholdsByModel"] = {}
     return {
         "version": APP_VERSION,
+        "cwd": str(workspace_dir) if workspace_dir is not None else None,
         "effectiveConfig": cfg,
         "defaults": defaults,
         "userConfig": _read_user_config(ufile),
@@ -543,7 +562,7 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         cleaned_remove.append(key)
 
     ufile = cg.user_config_path()
-    existing = _read_user_config(ufile)
+    existing = _read_user_config(ufile, strict=True)
     existing.update(validated)
     for key in cleaned_remove:
         existing.pop(key, None)

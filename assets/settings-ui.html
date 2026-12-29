@@ -797,10 +797,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
 .status-dot.dirty { background: var(--warn); }
+.status-dot.info { background: var(--info); }
 .status-dot.err { background: var(--danger); }
 .footer-msg { font-weight: 600; }
 .footer-msg.ok { color: var(--ok); }
+.footer-msg.info { color: var(--info); }
 .footer-msg.err { color: var(--danger); }
+.load-error {
+  padding: 32px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.load-error strong { color: var(--text); font-size: 14px; }
 .footer-actions { display: flex; align-items: center; gap: 6px; }
 .kbd-hint {
   font-family: var(--mono);
@@ -1025,7 +1037,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       errInt: "Enter a whole number 0 or higher.",
       errPct: "Enter a number between 0 and 100.",
       errDupPattern: "Duplicate model pattern.",
-      errEmptyPattern: "Enter a model substring or remove this rule."
+      errEmptyPattern: "Enter a model substring or remove this rule.",
+      inheritedRule: "Inherited",
+      draftKept: "Refreshed live state; your unsaved edits were kept.",
+      refreshConfirm: "Discard & refresh?",
+      loadErrorTitle: "Could not load Compact Guard settings",
+      retry: "Retry",
+      ariaLang: "Display language",
+      ariaSections: "Settings sections"
     },
     zh: {
       appTitle: "Compact Guard",
@@ -1163,7 +1182,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       errInt: "请输入大于等于 0 的整数。",
       errPct: "请输入 0 到 100 之间的数字。",
       errDupPattern: "存在重复的模型匹配串。",
-      errEmptyPattern: "请输入模型匹配串，或移除此规则。"
+      errEmptyPattern: "请输入模型匹配串，或移除此规则。",
+      inheritedRule: "继承自配置层",
+      draftKept: "已同步最新状态，你的未保存修改已保留。",
+      refreshConfirm: "确认丢弃并刷新",
+      loadErrorTitle: "未能加载 Compact Guard 设置",
+      retry: "重试",
+      ariaLang: "界面语言",
+      ariaSections: "设置分类"
     }
   };
 
@@ -1179,6 +1205,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     nextId: 1,
     resetArmed: false,
     resetTimer: null,
+    refreshArmed: false,
+    refreshTimer: null,
+    loadError: "",
     toastMsg: "",
     toastKind: "info",
     toastTimer: null,
@@ -1340,6 +1369,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     }
   }
 
+  function focusSelector(sel) {
+    if (!sel) return;
+    var el = document.querySelector(sel);
+    if (el && el.focus) el.focus();
+  }
+
   function handleToolResultPayload(params) {
     if (!params || typeof params !== "object") return;
     var sc = params.structuredContent ||
@@ -1347,7 +1382,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       (params.content && params.content.structuredContent);
     if (sc && typeof sc === "object" && sc.effectiveConfig) {
       state.gotToolResult = true;
-      applySnapshot(sc);
+      var keepDraft = !!(state.draft && countDirtyChanges() > 0);
+      applySnapshot(sc, { preserveDraft: keepDraft });
+      if (keepDraft) showToast(t("draftKept"), "info");
     }
   }
 
@@ -1374,6 +1411,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (msg.method === "ui/notifications/host-context-changed") {
       var hp = msg.params || {};
       applyHostContext(hp.hostContext ? hp.hostContext : hp);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-input") {
+      var ip = msg.params || {};
+      var inArgs = (ip && ip.arguments) || ip;
+      if (inArgs && typeof inArgs.cwd === "string" && inArgs.cwd.trim()) {
+        state.cwd = inArgs.cwd.trim();
+      }
       return;
     }
     if (msg.method === "ui/notifications/tool-result") {
@@ -1405,9 +1450,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   // ------------------------------------------------------------------
 
   function isOffToken(raw) {
-    if (raw === null || raw === undefined || raw === false) return true;
+    if (raw === null || raw === undefined || raw === false || raw === 0) return true;
     var low = String(raw).trim().toLowerCase();
-    return low === "off" || low === "none" || low === "null" || low === "false";
+    return low === "off" || low === "none" || low === "null" || low === "false" || low === "0";
   }
 
   function validateThreshold(raw) {
@@ -1622,37 +1667,49 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     };
   }
 
-  function applySnapshot(snapshot) {
+  function applySnapshot(snapshot, opts) {
     if (!snapshot || typeof snapshot !== "object") return;
+    opts = opts || {};
     state.snapshot = snapshot;
-    state.draft = draftFromConfig(snapshot.effectiveConfig || DEFAULT_CFG);
-    state.baseline = clone(state.draft);
-    state.touched = {};
-    state.submitAttempted = false;
-    if (!state.uiLangUserSet) {
-      var cfgLang = (snapshot.effectiveConfig || {}).language || "auto";
-      if (cfgLang === "zh") state.uiLang = "zh";
-      else if (cfgLang === "en") state.uiLang = "en";
-      else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
+    state.loadError = "";
+    if (typeof snapshot.cwd === "string" && snapshot.cwd.trim()) {
+      state.cwd = snapshot.cwd.trim();
+    }
+    if (!opts.preserveDraft || !state.draft || !state.baseline) {
+      state.draft = draftFromConfig(snapshot.effectiveConfig || DEFAULT_CFG);
+      state.baseline = clone(state.draft);
+      state.touched = {};
+      state.submitAttempted = false;
+      if (!state.uiLangUserSet) {
+        var cfgLang = (snapshot.effectiveConfig || {}).language || "auto";
+        if (cfgLang === "zh") state.uiLang = "zh";
+        else if (cfgLang === "en") state.uiLang = "en";
+        else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
+      }
     }
     state.saving = false;
     renderAll();
   }
 
-  function loadSettings() {
+  function loadSettings(opts) {
+    opts = opts || {};
     var args = {};
     if (state.cwd) args.cwd = state.cwd;
+    state.loadError = "";
     return callServerTool("get_settings", args).then(function (res) {
       if (res && res.structuredContent && res.structuredContent.effectiveConfig) {
         state.gotToolResult = true;
-        applySnapshot(res.structuredContent);
+        applySnapshot(res.structuredContent, { preserveDraft: false });
+        if (opts.notify) showToast(t("allSaved"), "info");
       }
     }).catch(function (err) {
-      if (state.standalone || state.snapshot) return;
-      showToast(t("loadFailed") + (err && err.message ? err.message : ""), "err");
-      state.snapshot = buildMockSnapshot();
-      state.draft = draftFromConfig(DEFAULT_CFG);
-      state.baseline = clone(state.draft);
+      if (state.standalone) return;
+      var msg = (err && err.message) || "";
+      if (state.snapshot) {
+        showToast(t("loadFailed") + msg, "err");
+        return;
+      }
+      state.loadError = msg || t("loadErrorTitle");
       renderAll();
     });
   }
@@ -1722,7 +1779,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         String(d.hardCeiling).toLowerCase() === p.hardCeiling.toLowerCase() &&
         String(d.resetBelow).toLowerCase() === p.resetBelow.toLowerCase();
       return '<button type="button" class="chip' + (active ? " active" : "") +
-        '" data-action="apply-preset" data-preset="' + p.id + '">' + esc(t(p.labelKey)) + '</button>';
+        '" data-action="apply-preset" data-preset="' + p.id + '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(t(p.labelKey)) + '</button>';
     }).join("");
 
     return (
@@ -1799,7 +1856,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var statusEl = document.getElementById("footerStatus");
     if (statusEl) {
       if (state.toastMsg) {
-        statusEl.innerHTML = '<span class="status-dot' + (state.toastKind === "err" ? " err" : "") + '"></span>' +
+        var dotCls = state.toastKind === "err" ? " err" : (state.toastKind === "info" ? " info" : "");
+        statusEl.innerHTML = '<span class="status-dot' + dotCls + '"></span>' +
           '<span class="footer-msg ' + esc(state.toastKind) + '">' + esc(state.toastMsg) + '</span>';
       } else if (errCount > 0 && (state.submitAttempted || Object.keys(state.touched).length > 0)) {
         statusEl.innerHTML = '<span class="status-dot err"></span><span class="footer-msg err">' +
@@ -1879,16 +1937,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
             '<span class="ver-chip">v' + esc(APP_VERSION) + '</span>' +
           '</div>' +
           '<div class="topbar-actions">' +
-            '<div class="seg" role="group" aria-label="Language">' +
-              '<button type="button" data-action="ui-lang" data-lang="zh" class="' + (state.uiLang === "zh" ? "active" : "") + '">中</button>' +
-              '<button type="button" data-action="ui-lang" data-lang="en" class="' + (state.uiLang === "en" ? "active" : "") + '">EN</button>' +
+            '<div class="seg" role="group" aria-label="' + esc(t("ariaLang")) + '">' +
+              '<button type="button" data-action="ui-lang" data-lang="zh" aria-pressed="' + (state.uiLang === "zh" ? "true" : "false") + '" class="' + (state.uiLang === "zh" ? "active" : "") + '">中</button>' +
+              '<button type="button" data-action="ui-lang" data-lang="en" aria-pressed="' + (state.uiLang === "en" ? "true" : "false") + '" class="' + (state.uiLang === "en" ? "active" : "") + '">EN</button>' +
             '</div>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-action="refresh">' + esc(t("refresh")) + '</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm' + (state.refreshArmed ? " btn-danger-ghost armed" : "") + '" id="refreshBtn" data-action="refresh">' + esc(state.refreshArmed ? t("refreshConfirm") : t("refresh")) + '</button>' +
             '<button type="button" class="btn btn-danger-ghost btn-sm' + (state.resetArmed ? " armed" : "") +
               '" id="resetBtn" data-action="reset">' + esc(state.resetArmed ? t("confirmReset") : t("resetDefaults")) + '</button>' +
           '</div>' +
         '</div>' +
-        '<div class="tablist" role="tablist" aria-label="Settings sections">' + tabItems + '</div>' +
+        '<div class="tablist" role="tablist" aria-label="' + esc(t("ariaSections")) + '">' + tabItems + '</div>' +
       '</header>'
     );
   }
@@ -2054,15 +2112,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function renderModelsPanel() {
     var rows = state.draft.modelRows || [];
+    var userModels = (state.snapshot && state.snapshot.userConfig && state.snapshot.userConfig.thresholdsByModel) || {};
+    var userLower = {};
+    Object.keys(userModels).forEach(function (k) { userLower[k.toLowerCase()] = true; });
     var body = rows.length === 0
       ? '<div class="empty-state">' + esc(t("noModels")) + '</div>'
       : '<div class="model-list">' + rows.map(function (row, idx) {
           var patErrKey = "m-" + idx + "-pattern";
+          var patId = "f-" + patErrKey;
+          var patTrim = String(row.pattern || "").trim();
+          var inherited = !!(patTrim && state.baseline && (state.baseline.modelRows || []).some(function (b) { return String(b.pattern || "").trim().toLowerCase() === patTrim.toLowerCase(); }) && !userLower[patTrim.toLowerCase()]);
           var fields = MODEL_FIELDS.map(function (def) {
             var ek = "m-" + idx + "-" + def.key;
+            var fid = "f-" + ek;
             return '<div class="field">' +
-              '<label class="field-label">' + esc(t(def.labelKey)) + '</label>' +
-              '<input class="input mono" type="' + (def.type === "number" ? "number" : "text") + '"' +
+              '<label class="field-label" for="' + fid + '">' + esc(t(def.labelKey)) + '</label>' +
+              '<input class="input mono" id="' + fid + '" type="' + (def.type === "number" ? "number" : "text") + '"' +
                 (def.type === "number" ? ' min="0"' + (def.key === "coldMissMaxHitPct" ? ' max="100"' : '') : '') +
                 ' data-model-index="' + idx + '" data-model-field="' + def.key + '" data-err-key="' + ek + '"' +
                 ' value="' + esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder) + '" spellcheck="false">' +
@@ -2071,8 +2136,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           }).join("");
           return '<div class="model-card">' +
             '<div class="model-head">' +
-              '<div class="field"><label class="field-label">' + esc(t("modelPattern")) + '</label>' +
-                '<input class="input mono" type="text" data-model-index="' + idx + '" data-model-field="pattern" data-err-key="' + patErrKey + '"' +
+              '<div class="field"><div class="field-head"><label class="field-label" for="' + patId + '">' + esc(t("modelPattern")) + '</label>' +
+                (inherited ? '<span class="pill pill-muted">' + esc(t("inheritedRule")) + '</span>' : '') + '</div>' +
+                '<input class="input mono" id="' + patId + '" type="text" data-model-index="' + idx + '" data-model-field="pattern" data-err-key="' + patErrKey + '"' +
                 ' value="' + esc(row.pattern || "") + '" placeholder="claude" spellcheck="false">' +
                 '<div class="field-error" id="err-' + patErrKey + '"></div></div>' +
               '<button type="button" class="btn btn-danger-ghost btn-sm" data-action="remove-model" data-index="' + idx + '">' + esc(t("remove")) + '</button>' +
@@ -2187,7 +2253,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var app = document.getElementById("app");
     if (!app) return;
     if (!state.snapshot || !state.draft) {
-      app.innerHTML = '<div class="loading">' + esc(t("loading")) + '</div>';
+      if (state.loadError) {
+        app.innerHTML = '<div class="load-error"><strong>' + esc(t("loadErrorTitle")) + '</strong>' +
+          '<span>' + esc(state.loadError) + '</span>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="retry-load">' + esc(t("retry")) + '</button></div>';
+      } else {
+        app.innerHTML = '<div class="loading">' + esc(t("loading")) + '</div>';
+      }
+      reportSize();
       return;
     }
     document.title = t("appTitle");
@@ -2276,12 +2349,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       state.toastTestKind = ok ? "success" : "error";
       state.toastTestFeedback = ok ? t("toastSent") : t("toastUnsent");
       renderAll();
+      focusSelector('[data-action="test-toast"]');
       announce(state.toastTestFeedback);
     }).catch(function (err) {
       state.toastTestPending = false;
       state.toastTestKind = "error";
       state.toastTestFeedback = (err && err.message) || t("toastUnsent");
       renderAll();
+      focusSelector('[data-action="test-toast"]');
     });
   }
 
@@ -2358,16 +2433,45 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (!target) return;
     var action = target.getAttribute("data-action");
     if (action === "select-tab") { selectTab(target.getAttribute("data-tab"), false); return; }
+    if (action === "retry-load") { state.loadError = ""; renderAll(); loadSettings(); return; }
     if (action === "ui-lang") {
       var lang = target.getAttribute("data-lang");
-      if (lang === "zh" || lang === "en") { state.uiLang = lang; state.uiLangUserSet = true; renderAll(); }
+      if (lang === "zh" || lang === "en") {
+        state.uiLang = lang;
+        state.uiLangUserSet = true;
+        renderAll();
+        focusSelector('[data-action="ui-lang"][data-lang="' + lang + '"]');
+      }
       return;
     }
-    if (action === "refresh") { if (state.standalone) renderAll(); else loadSettings(); return; }
+    if (action === "refresh") {
+      if (state.standalone) { renderAll(); return; }
+      if (countDirtyChanges() > 0 && !state.refreshArmed) {
+        state.refreshArmed = true;
+        if (state.refreshTimer) clearTimeout(state.refreshTimer);
+        state.refreshTimer = setTimeout(function () {
+          state.refreshTimer = null;
+          state.refreshArmed = false;
+          var rb = document.getElementById("refreshBtn");
+          if (rb) { rb.className = "btn btn-ghost btn-sm"; rb.textContent = t("refresh"); }
+        }, 3500);
+        var rbtn = document.getElementById("refreshBtn");
+        if (rbtn) { rbtn.className = "btn btn-danger-ghost btn-sm armed"; rbtn.textContent = t("refreshConfirm"); }
+        return;
+      }
+      state.refreshArmed = false;
+      if (state.refreshTimer) clearTimeout(state.refreshTimer);
+      loadSettings({ notify: true });
+      return;
+    }
     if (action === "reset") { handleReset(); return; }
     if (action === "pick-style") {
       var style = target.getAttribute("data-style");
-      if (style) { state.draft.noticeStyle = style; renderAll(); }
+      if (style) {
+        state.draft.noticeStyle = style;
+        renderAll();
+        focusSelector('[data-action="pick-style"][data-style="' + style + '"]');
+      }
       return;
     }
     if (action === "toggle-bool") {
@@ -2375,8 +2479,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       if (field) {
         state.draft[field] = !state.draft[field];
         renderAll();
-        var nextBtn = document.querySelector('[data-action="toggle-bool"][data-field="' + field + '"]');
-        if (nextBtn && nextBtn.focus) nextBtn.focus();
+        focusSelector('[data-action="toggle-bool"][data-field="' + field + '"]');
       }
       return;
     }
@@ -2388,6 +2491,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         state.draft.hardCeiling = found.hardCeiling;
         state.draft.resetBelow = found.resetBelow;
         renderAll();
+        focusSelector('[data-action="apply-preset"][data-preset="' + pid + '"]');
       }
       return;
     }
@@ -2396,7 +2500,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (action === "add-model-preset") { addModelPreset(target.getAttribute("data-preset")); return; }
     if (action === "remove-model") {
       var idx = Number(target.getAttribute("data-index"));
-      if (isFinite(idx)) { state.draft.modelRows.splice(idx, 1); renderAll(); }
+      if (isFinite(idx)) {
+        state.draft.modelRows.splice(idx, 1);
+        renderAll();
+        focusSelector('[data-action="add-model"]');
+      }
       return;
     }
     if (action === "discard") {
@@ -2459,11 +2567,19 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "s") {
       event.preventDefault();
       handleSave();
-    } else if (event.key === "Escape" && state.resetArmed) {
-      state.resetArmed = false;
-      if (state.resetTimer) clearTimeout(state.resetTimer);
-      var b = document.getElementById("resetBtn");
-      if (b) { b.classList.remove("armed"); b.textContent = t("resetDefaults"); }
+    } else if (event.key === "Escape") {
+      if (state.resetArmed) {
+        state.resetArmed = false;
+        if (state.resetTimer) clearTimeout(state.resetTimer);
+        var b = document.getElementById("resetBtn");
+        if (b) { b.classList.remove("armed"); b.textContent = t("resetDefaults"); }
+      }
+      if (state.refreshArmed) {
+        state.refreshArmed = false;
+        if (state.refreshTimer) clearTimeout(state.refreshTimer);
+        var rb = document.getElementById("refreshBtn");
+        if (rb) { rb.className = "btn btn-ghost btn-sm"; rb.textContent = t("refresh"); }
+      }
     }
   });
 
