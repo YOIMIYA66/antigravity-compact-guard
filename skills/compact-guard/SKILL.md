@@ -23,7 +23,7 @@ Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guar
 - **Left Sidebar > Plugins** full-page view (`global` entrypoint)
 - **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint)
 
-The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
+The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), the long-idle KV-cache TTL cold-read guard (`idleColdRead*`), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
 
 - v1.6.0 UI upgrades: 6-tier interactive live draft-interpolated preview (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`), `200K | 512K | 1M` ruler scale toggle, 3-step account-switch explainer strip, long-idle cold-read controls (`idleColdRead*`), dirty-tab dots, health warnings banner, sanitized 20-event history ROI summary, per-session `Warm`/`Cold` cache health badges, one-click Copy Diagnostics, and host-aware Open Config (`toggle-aux-pane`).
 - `open_settings` is visible to the model and Antigravity UI entrypoints.
@@ -45,14 +45,30 @@ Tiered `PreInvocation` protection (`accountSwitchGuard`, default `"guard"`; `acc
 - Per-model override: `thresholdsByModel` accepts `accountSwitchThreshold`.
 - Dual-plugin coordination: an atomic `O_CREAT | O_EXCL` claim file coordinates with Auto-Compact so the two plugins never double-block or double-notify the same switch.
 
+## Long-Idle / KV-Cache TTL Cold-Read Guard
+
+Returning to a high-context session after a long pause can trigger an expensive cold KV prompt cache read once the server TTL expires (for example `5` minutes on Claude). Compact Guard's opt-in `PreInvocation` idle cold-read guard fires when a conversation has been idle longer than `idleColdReadMinutes` at or above `idleColdReadThreshold`.
+
+- **Opt-in by default**: `idleColdReadMinutes` defaults to `0` (off); valid range is `0–1440` minutes.
+- **Modes** (`idleColdReadMode`, default `"advise"`): `advise` (inline card only), `guard` (one-shot soft-block before the costly send), or `off` (disabled).
+- **Threshold** (`idleColdReadThreshold`, default `"35%"`): accepts `%`, exact tokens, or `off`/`null`.
+- **`/compact` is always exempt**, and a one-shot atomic `.agy_idle_cold_*.claim` file coordinates with Auto-Compact so the two plugins never double-block or double-notify the same idle return.
+- **Per-model override**: `thresholdsByModel` accepts `idleColdReadMinutes`, `idleColdReadThreshold`, and `idleColdReadMode`.
+- **CLI examples**:
+  ```bash
+  python scripts/compact_guard.py --set idleColdReadMinutes=15 --set idleColdReadMode=advise --set idleColdReadThreshold=35%
+  python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"idleColdReadMinutes":5,"idleColdReadThreshold":"40%","idleColdReadMode":"guard"}}'
+  ```
+
 ## Diagnostic & Config CLI
 
 Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
 
 - **Diagnostics**: `python scripts/compact_guard.py --doctor [--cwd <workspace>]`
   Reports Python/encoding info, active `noticeStyle`/`desktopToast`, 4-layer config
-  sources, resolved 512k/200k thresholds, sibling `auto-compact` detection, and
-  up to 8 recent conversations with live read-only SQLite metrics.
+  sources, resolved 512k/200k thresholds, `idleColdReadStatus`, sibling `auto-compact`
+  detection, up to 8 recent conversations with live read-only SQLite metrics,
+  sanitized 20-event `recentHistory`, and actionable `healthWarnings`.
 - **Show active config**: `python scripts/compact_guard.py --show [--cwd <workspace>]`
 - **Customize thresholds**:
   `python scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=320K`
@@ -69,10 +85,13 @@ Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
 - **Account-switch cold-read guard**:
   `python scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%`
   Accepts `guard`, `advise`, or `off` for the mode; `accountSwitchThreshold` accepts any threshold format or `off`.
+- **Long-idle cold-read guard**:
+  `python scripts/compact_guard.py --set idleColdReadMinutes=15 --set idleColdReadMode=advise --set idleColdReadThreshold=35%`
+  Accepts `advise`, `guard`, or `off` for the mode; `idleColdReadMinutes=0` or `off` disables the guard.
 - **Cold-cache-miss alert**:
   `--set coldMissEnabled=true --set coldMissMinTokens=180K --set coldMissMaxHitPct=20`
 - **Per-model overrides (`thresholdsByModel`)**:
-  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%"},"gemini":{"sweetSpot":"50%","accountSwitchThreshold":"28%"}}'`
+  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%","idleColdReadMinutes":5,"idleColdReadMode":"guard"},"gemini":{"sweetSpot":"50%","accountSwitchThreshold":"28%"}}'`
   Matches case-insensitive substrings of the active model name (longest match wins).
 - **Atomic persistence**: runtime state files and CLI `--set` / `--reset` writes (plus MCP saves) use temp-file + atomic replace so concurrent hooks or sibling plugins never observe partial JSON.
 - **Reset user overrides**: `python scripts/compact_guard.py --reset`

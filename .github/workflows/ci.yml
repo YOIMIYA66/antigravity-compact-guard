@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
@@ -24,6 +28,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Validate JSON manifests and configs
         run: >-
           python -c "import json, pathlib;
@@ -31,11 +40,12 @@ jobs:
           for p in ('plugin.json', 'hooks.json', 'config.json', 'mcp_config.json')];
           print('JSON validation passed')"
 
-      - name: Check inline settings UI JavaScript syntax
+      - name: Check JavaScript syntax (launcher + inline settings UI)
         run: |
+          node --check scripts/mcp_launcher.mjs
           python -c "import pathlib, re, subprocess, tempfile
           html = pathlib.Path('assets/settings-ui.html').read_text(encoding='utf-8')
-          blocks = re.findall(r'<script>([\s\S]*?)</script>', html)
+          blocks = re.findall(r'<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>', html, flags=re.DOTALL)
           assert blocks, 'no inline <script> block found'
           for src in blocks:
               with tempfile.NamedTemporaryFile('w', suffix='.js', encoding='utf-8', delete=False) as fh:
@@ -45,12 +55,91 @@ jobs:
                   subprocess.run(['node', '--check', tmp_path], check=True)
               finally:
                   pathlib.Path(tmp_path).unlink(missing_ok=True)
-          print('Inline JS syntax check passed')"
+          print('JavaScript syntax checks passed')"
+
+      - name: Repository hygiene gate
+        run: |
+          python -c "import json, pathlib, re, sys
+          root = pathlib.Path('.')
+          sys.path.insert(0, str(root / 'scripts'))
+          import compact_guard, settings_mcp
+          plugin = json.loads((root / 'plugin.json').read_text(encoding='utf-8'))
+          config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
+          hooks = json.loads((root / 'hooks.json').read_text(encoding='utf-8'))
+          mcp = json.loads((root / 'mcp_config.json').read_text(encoding='utf-8'))
+          assert plugin['version'] == compact_guard.VERSION == settings_mcp.VERSION, 'manifest version parity failed'
+          assert set(config) == set(compact_guard.DEFAULT_CONFIG), 'config.json keys drift from DEFAULT_CONFIG'
+          for entries in hooks.values():
+              for hook in entries.get('PreInvocation', []):
+                  for token in re.findall(r'\S+\.py', hook['command']):
+                      assert (root / token).is_file(), 'missing hook script: ' + token
+          for server in mcp.get('mcpServers', {}).values():
+              for arg in server.get('args', []):
+                  if arg.endswith(('.mjs', '.js', '.py')):
+                      rel = arg.rsplit('}', 1)[-1].lstrip('/')
+                      assert (root / rel).is_file(), 'missing MCP script: ' + rel
+          for path in sorted((root / 'scripts').glob('*.py')) + [root / 'scripts' / 'mcp_launcher.mjs']:
+              raw = path.read_bytes()
+              assert b'\r\n' not in raw and b'\r' not in raw, 'CRLF detected: ' + str(path)
+          html = (root / 'assets' / 'settings-ui.html').read_text(encoding='utf-8')
+          lines = html.splitlines()
+          def i18n_keys(lang):
+              start = next(i for i, line in enumerate(lines) if line.strip() == lang + ': {')
+              keys = set()
+              for line in lines[start + 1:]:
+                  if line.strip() in ('},', '}'):
+                      break
+                  match = re.match(r'^\s{6}([A-Za-z0-9_]+)\s*:', line)
+                  if match:
+                      keys.add(match.group(1))
+              return keys
+          en_keys = i18n_keys('en')
+          zh_keys = i18n_keys('zh')
+          assert en_keys and en_keys == zh_keys, 'I18N key drift: ' + str(sorted(en_keys ^ zh_keys))
+          tick = chr(96)
+          def slug(text):
+              text = text.replace(tick, '').strip().lower()
+              text = re.sub(r'[^\w\s-]', '', text)
+              return re.sub(r'\s+', '-', text)
+          quote_chars = chr(34) + chr(39)
+          for name in ('README.md', 'README_zh.md'):
+              md = (root / name).read_text(encoding='utf-8')
+              md_no_code = re.sub(tick * 3 + r'.*?' + tick * 3, '', md, flags=re.DOTALL)
+              anchors = set()
+              for line in md_no_code.splitlines():
+                  match = re.match(r'^#{1,6}\s+(.+?)\s*#*\s*$', line)
+                  if match:
+                      anchors.add(slug(match.group(1)))
+              links = re.findall(r'(?:href|src|srcset)=[' + quote_chars + r']([^' + quote_chars + r']+)[' + quote_chars + r']', md_no_code)
+              links += re.findall(r'\]\(([^)]+)\)', md_no_code)
+              for link in links:
+                  link = link.strip()
+                  if not link or link.startswith(('http://', 'https://', 'mailto:')):
+                      continue
+                  if link.startswith('#'):
+                      assert link[1:] in anchors, name + ': broken anchor ' + link
+                      continue
+                  target = link.split('#', 1)[0].split('?', 1)[0]
+                  assert (root / target).exists(), name + ': broken local link ' + link
+          print('Repository hygiene gate passed')"
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Smoke test CLI --show and --doctor
+      - name: Smoke test CLI, hook and MCP stdio
         run: |
           python scripts/compact_guard.py --show
           python scripts/compact_guard.py --doctor
+          python -c "import json, subprocess, sys
+          hook_input = json.dumps({'conversationId': 'ci-smoke', 'invocationNum': 0})
+          hook = subprocess.run([sys.executable, 'scripts/compact_guard.py'], input=hook_input, text=True, capture_output=True, timeout=30)
+          assert hook.returncode == 0, hook.stderr
+          parsed = json.loads(hook.stdout)
+          assert isinstance(parsed, dict), 'hook stdout must be a JSON object'
+          print('Hook stdin/stdout JSON smoke passed')
+          req = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-03-26', 'capabilities': {}, 'clientInfo': {'name': 'ci-smoke', 'version': '1.0'}}}
+          proc = subprocess.run([sys.executable, 'scripts/settings_mcp.py'], input=json.dumps(req) + '\n', text=True, capture_output=True, timeout=30)
+          assert proc.returncode == 0, proc.stderr
+          resp = json.loads(proc.stdout.strip().splitlines()[0])
+          assert resp['result']['serverInfo']['version'] == '1.6.0', resp
+          print('MCP initialize smoke passed')"

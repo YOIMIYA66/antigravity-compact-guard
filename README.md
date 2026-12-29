@@ -10,7 +10,7 @@
     <a href="#compact-guard-vs-auto-compact">Plugin Matrix</a> ·
     <a href="#quick-install">Quick Install</a> ·
     <a href="#configuration-4-persistent-layers">Configuration</a> ·
-    <a href="#visual-settings-panel-mcp-app-v150">Visual Settings Panel</a>
+    <a href="#visual-settings-panel-mcp-app-v160">Visual Settings Panel</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.5** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
+**Compact Guard v1.6** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -44,7 +44,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.5 Zero-Injection Pipeline" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6 Zero-Injection Pipeline" width="100%" />
 </picture>
 
 ---
@@ -91,13 +91,14 @@ Configure everything visually inside Antigravity App — no terminal required. C
   2. **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint), or
   3. The plugin detail page's **Suggested Prompts** chip: **Open Compact Guard visual settings panel** (`open_settings`).
 - **What it configures**:
-  - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **5-tier interactive live preview** (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`) aligned with backend output,
+  - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **6-tier interactive live preview** (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`) and live `guard` / `advise` mode switching aligned with backend output,
   - `desktopToast` toggle with one-click **Send Test Toast**,
   - `language` (`auto` / `zh` / `en`),
   - All context thresholds (`sweetSpot`, `hardCeiling`, `resetBelow`, `maxCompactionsBeforeHandoff`, `hardBrake` / `hardBrakeAt`, `coldMiss*`) with live resolved 512K badges and staggered ruler pins,
   - **Account-Switch Cold-Read Guard** (`accountSwitchGuard` mode chips, `accountSwitchThreshold` with quick presets),
-  - Per-model `thresholdsByModel` rules (including `accountSwitchThreshold`),
-  - Live `--doctor` diagnostics (sibling Auto-Compact detection, active config layers, recent conversations, last account-switch probe and per-session switch action badges).
+  - **Long-Idle / KV-Cache TTL Cold-Read Guard** (`idleColdReadMinutes`, `idleColdReadMode`, `idleColdReadThreshold`),
+  - Per-model `thresholdsByModel` rules (including `accountSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`),
+  - Live `--doctor` diagnostics (sibling Auto-Compact detection, active config layers, recent conversations, last account-switch probe, per-session switch action badges, `idleColdReadStatus`, 20-event `recentHistory`, and `healthWarnings`).
 - **App-only tools**: `open_settings` is visible to the model and UI entrypoints; `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so they stay hidden from the model in Antigravity App. Saving validates every value and atomically writes to `~/.gemini/config/compact-guard.json`.
 - **Zero external dependencies**: the UI is a single self-contained HTML file, the MCP server is pure Python 3 stdlib (reusing `compact_guard.py` config/threshold logic), and `scripts/mcp_launcher.mjs` uses Node.js built-ins only (Antigravity falls back to its bundled Node runtime).
 - **Prefer zero MCP processes?** Disable only the settings server with `agy mcp disable compact-guard_settings` — 100% of hook functionality (`hooks.json` + `scripts/compact_guard.py`) keeps working unchanged.
@@ -179,7 +180,7 @@ Per-model overrides in `thresholdsByModel` apply on top using longest case-insen
 ### One-Command CLI Customization & Diagnostics
 
 ```bash
-# Run full diagnostics (config layers, resolved thresholds, sibling plugin, live sessions)
+# Run full diagnostics (config layers, resolved thresholds, sibling plugin, live sessions, idleColdReadStatus, recentHistory, healthWarnings)
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --doctor
 
 # View effective config and resolved token counts on 512K
@@ -196,8 +197,11 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set col
 # Account-switch cold-read guard
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%
 
+# Long-idle / KV-cache TTL cold-read guard (0 minutes disables; per-model overridable)
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set idleColdReadMinutes=15 --set idleColdReadMode=advise --set idleColdReadThreshold=35%
+
 # Set per-model threshold overrides
-python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%"},"gemini":{"accountSwitchThreshold":"28%"}}'
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%","idleColdReadMinutes":5,"idleColdReadMode":"guard"},"gemini":{"accountSwitchThreshold":"28%","idleColdReadThreshold":"40%"}}'
 
 # Disable any tier with off / null, or reset to empirical defaults
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set hardCeiling=off
@@ -246,7 +250,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `idleColdReadMode` | `COMPACT_GUARD_IDLE_COLD_READ_MODE` | `"advise"` | `"advise"`, `"guard"`, or `"off"` |
 | `idleColdReadThreshold` | `COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD` | `"35%"` | `%`, tokens, or `null`/`"off"` |
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
-| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | JSON map of model substring → threshold overrides |
+| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | JSON map of model substring → threshold overrides (including `idleColdReadMinutes`, `idleColdReadThreshold`, and `idleColdReadMode`) |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
 | `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"`, `"en"`, or `"zh"` |
 | `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"`, `"compact"`, `"detailed"`, or `"off"` |
@@ -254,7 +258,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | Opt-in once-per-cycle pre-turn pause |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | `%`, tokens, or `null`/`"off"` |
 
-> **Runtime & path overrides:** `COMPACT_GUARD_CONFIG` (custom user config JSON path), `COMPACT_GUARD_LS_LOG_PATH` (custom `language_server.log` path), `COMPACT_GUARD_PYTHON` (Python binary for `mcp_launcher.mjs`), and optional `PLUGIN_DATA/config.json` (layer between workspace `.agents/compact-guard.json` and user `~/.gemini/config/compact-guard.json`).
+> **Runtime & path overrides:** `COMPACT_GUARD_CONFIG` (custom user config JSON path), `COMPACT_GUARD_LS_LOG_PATH` (custom `language_server.log` path), `COMPACT_GUARD_PYTHON` (Python binary for `mcp_launcher.mjs`), `COMPACT_GUARD_UI_HTML` (custom settings UI HTML path for `settings_mcp.py`), and optional `PLUGIN_DATA/config.json` (layer between workspace `.agents/compact-guard.json` and user `~/.gemini/config/compact-guard.json`).
 >
 > **Using Antigravity CLI (`agy` v1.5.15+)?** Pair Compact Guard (App) with Google's official CLI env var: `export AGY_CLI_AUTO_COMPACT_OVERRIDE=280K` (or `55%`).
 

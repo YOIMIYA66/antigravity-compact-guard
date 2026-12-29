@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v150">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v160">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.5** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
+**Compact Guard v1.6** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,7 +44,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.5 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6 零注入架构图" width="100%" />
 </picture>
 
 ---
@@ -90,13 +90,14 @@
   2. 侧边面板 **`+` 菜单** / **Overview > Plugins**（`aux_pane` 入口），
   3. 插件详情页 **Suggested Prompts** 快捷指令：**Open Compact Guard visual settings panel**（`open_settings`）。
 - **可配置内容**：
-  - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**五档交互式实时预览**（`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch`），与后端实际输出保持一致；
+  - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**六档交互式实时预览**（`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`）与实时 `guard` / `advise` 模式切换，与后端实际输出保持一致；
   - `desktopToast` 开关与一键**发送测试通知**；
   - `language`（`auto` / `zh` / `en`）；
   - 全部上下文阈值（`sweetSpot`、`hardCeiling`、`resetBelow`、`maxCompactionsBeforeHandoff`、`hardBrake` / `hardBrakeAt`、`coldMiss*`），输入时实时显示 512K 窗口下的换算徽章与防重叠错位标尺；
   - **切号冷读智能保护**（`accountSwitchGuard` 模式切换、`accountSwitchThreshold` 快捷预设）；
-  - 按模型覆盖 `thresholdsByModel`（含 `accountSwitchThreshold`）；
-  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标、最近切号探针与切号动作徽章）。
+  - **长时闲置 / KV 缓存 TTL 冷读守卫**（`idleColdReadMinutes`、`idleColdReadMode`、`idleColdReadThreshold`）；
+  - 按模型覆盖 `thresholdsByModel`（含 `accountSwitchThreshold`、`idleColdReadMinutes`、`idleColdReadMode`、`idleColdReadThreshold`）；
+  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标、最近切号探针、切号动作徽章、`idleColdReadStatus`、20 条 `recentHistory` 与 `healthWarnings`）。
 - **仅应用可见工具**：`open_settings` 对模型与 UI 入口可见；`get_settings`、`save_settings`、`reset_settings`、`test_toast` 均使用 `"visibility": ["app"]`，在 Antigravity App 中对模型隐藏。保存时会严格校验所有值并原子写入 `~/.gemini/config/compact-guard.json`。
 - **零外部依赖**：UI 为单个自包含 HTML 文件，MCP 服务端仅用 Python 3 标准库（复用 `compact_guard.py` 的配置与阈值解析逻辑），`scripts/mcp_launcher.mjs` 仅用 Node.js 内置模块（自动回退到 Antigravity 内置 Node 运行时）。
 - **希望完全不启动 MCP 进程？** 仅禁用设置服务即可：`agy mcp disable compact-guard_settings`，`hooks.json` + `scripts/compact_guard.py` 的 Hook 功能 100% 保持原样。
@@ -171,7 +172,7 @@ git clone https://github.com/YOIMIYA66/antigravity-compact-guard.git ~/.gemini/c
 ### 一条命令体检 / 查看 / 修改 / 重置配置
 
 ```bash
-# 一键全面体检（配置层级、换算阈值、姊妹插件检测、近期活跃会话实时指标）
+# 一键全面体检（配置层级、换算阈值、姊妹插件检测、近期活跃会话指标、idleColdReadStatus、recentHistory、healthWarnings）
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --doctor
 
 # 查看当前生效配置（及 512K 窗口下的换算值）
@@ -188,8 +189,11 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set col
 # 切号冷读智能保护
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%
 
+# 长时闲置 / KV 缓存 TTL 冷读守卫（0 分钟为关闭，支持按模型覆盖）
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set idleColdReadMinutes=15 --set idleColdReadMode=advise --set idleColdReadThreshold=35%
+
 # 按模型设置差异化阈值
-python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%"},"gemini":{"accountSwitchThreshold":"28%"}}'
+python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"55%","hardCeiling":"72%","idleColdReadMinutes":5,"idleColdReadMode":"guard"},"gemini":{"accountSwitchThreshold":"28%","idleColdReadThreshold":"40%"}}'
 
 # 关闭某一档提醒，或一键恢复实测默认
 python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --set hardCeiling=off
@@ -238,7 +242,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `idleColdReadMode` | `COMPACT_GUARD_IDLE_COLD_READ_MODE` | `"advise"` | `"advise"` / `"guard"` / `"off"` |
 | `idleColdReadThreshold` | `COMPACT_GUARD_IDLE_COLD_READ_THRESHOLD` | `"35%"` | 百分比、Token 数或 `null`/`"off"` |
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
-| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象） |
+| `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象，支持 `idleColdReadMinutes`、`idleColdReadThreshold` 与 `idleColdReadMode`） |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
 | `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` / `"zh"` / `"en"` |
 | `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"` / `"compact"` / `"detailed"` / `"off"` |
@@ -246,7 +250,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选单次硬刹车开关 |
 | `hardBrakeAt` | `COMPACT_GUARD_HARD_BRAKE_AT` | `"70%"` | 百分比、Token 数或 `null`/`"off"` |
 
-> **运行时与路径环境变量**：`COMPACT_GUARD_CONFIG`（自定义用户配置 JSON 路径）、`COMPACT_GUARD_LS_LOG_PATH`（自定义 `language_server.log` 路径）、`COMPACT_GUARD_PYTHON`（`mcp_launcher.mjs` 指定 Python 解释器），以及可选的 `PLUGIN_DATA/config.json`（位于项目 `.agents/compact-guard.json` 与用户 `~/.gemini/config/compact-guard.json` 之间）。
+> **运行时与路径环境变量**：`COMPACT_GUARD_CONFIG`（自定义用户配置 JSON 路径）、`COMPACT_GUARD_LS_LOG_PATH`（自定义 `language_server.log` 路径）、`COMPACT_GUARD_PYTHON`（`mcp_launcher.mjs` 指定 Python 解释器）、`COMPACT_GUARD_UI_HTML`（`settings_mcp.py` 自定义设置面板 HTML 路径），以及可选的 `PLUGIN_DATA/config.json`（位于项目 `.agents/compact-guard.json` 与用户 `~/.gemini/config/compact-guard.json` 之间）。
 
 ---
 
