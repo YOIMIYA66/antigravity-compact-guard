@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v161">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v162">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.6.1** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
+**Compact Guard v1.6.2** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,8 +44,14 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.1 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.2 零注入架构图" width="100%" />
 </picture>
+
+---
+
+## v1.6.2 重点升级
+
+- **补丁发布**：修复可视化设置面板侧边栏中隐藏标签页仍拦截点击的问题，并将 Antigravity 插件页元信息/徽章栏压缩为紧凑单行（同步 Auto-Compact v1.7.1 双插件协同）。
 
 ---
 
@@ -89,7 +95,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.6.1）
+## 可视化设置面板（MCP App v1.6.2）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 
