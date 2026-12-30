@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.6.0: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.6.1: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -56,7 +56,7 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
 VALID_IDLE_COLD_READ_MODES = ("advise", "guard", "off")

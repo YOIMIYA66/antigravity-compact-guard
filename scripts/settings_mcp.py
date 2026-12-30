@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.6.0).
+"""Compact Guard Settings MCP App server (v1.6.1).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -26,7 +26,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -100,7 +100,7 @@ _PREVIEW_TIER_METRICS = {
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.6.0",
+    "description": "Visual settings panel for Compact Guard v1.6.1",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }

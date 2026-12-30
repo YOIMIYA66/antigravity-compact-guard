@@ -745,7 +745,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.6.0")
+            self.assertEqual(report["version"], "1.6.1")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -776,7 +776,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.6.0")
+            self.assertEqual(sub_report["version"], "1.6.1")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1088,7 +1088,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.6.0")
+        self.assertEqual(cg.VERSION, "1.6.1")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1097,7 +1097,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.6.0")
+        self.assertEqual(plugin["version"], "1.6.1")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -2117,7 +2117,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.6.0")
+            self.assertEqual(report["version"], "1.6.1")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")

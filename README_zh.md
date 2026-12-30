@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v160">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v161">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.6** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
+**Compact Guard v1.6.1** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,12 +44,20 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.1 零注入架构图" width="100%" />
 </picture>
 
 ---
 
-## v1.6.0 重点升级
+## v1.6.1 重点升级
+
+- **核心加固**：`_FileLock` 增加令牌校验（获取时关闭文件描述符，彻底消除 Windows 残留锁的忙等循环）、只读 SQLite `sqlite_master` 探测与 `immutable=1` 回退、日志轮转 `logHeaderHash` 配合 1 MiB 增量读取上限与 72 小时 TTL。
+- **UI 与无障碍**：修复闲置冷读徽章状态（`idle_blocked` / `idle_advised` / `suppressed_by_switch`）以及深色模式危险按钮的 WCAG AA 对比度。
+- **与 Auto-Compact v1.7.0 全面协同**：共享 `.agy_handoff_*` 原子抢占、共享 `.agy_toast_dedup.json`（`\x00` 哈希一致）、双向 5 秒通知去重、`PLUGIN_DATA` 墓碑标记、`idleMinutes` 历史遥测，以及双插件守卫冲突 `--doctor` 健康告警。
+
+---
+
+## v1.6.0 重点回顾
 
 - **长时闲置 / KV 缓存 TTL 冷读守卫（`idleColdReadMinutes` / `idleColdReadMode` / `idleColdReadThreshold`）**：默认关闭（`0` 分钟，零侵入），开启后在离开高上下文会话超过设定分钟数返回时提前提醒或单次软拦截，支持按模型覆盖（例如给 Claude 设为 `5` 分钟）、`/compact` 永久豁免以及与 Auto-Compact 的 `.agy_idle_cold_*.claim` 原子互斥协同。
 - **轻量化事件历史统计 & `--doctor` 健康告警**：内置严格脱敏的 20 条本地事件环形记录（`.compact_guard_history.json`）与收益统计条（提醒/冷读拦截/交接次数），并在 `--doctor` 与诊断页展示 6 项可操作配置健康告警（`healthWarnings`）。
@@ -81,7 +89,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.6.0）
+## 可视化设置面板（MCP App v1.6.1）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 

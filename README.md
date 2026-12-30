@@ -10,7 +10,7 @@
     <a href="#compact-guard-vs-auto-compact">Plugin Matrix</a> ·
     <a href="#quick-install">Quick Install</a> ·
     <a href="#configuration-4-persistent-layers">Configuration</a> ·
-    <a href="#visual-settings-panel-mcp-app-v160">Visual Settings Panel</a>
+    <a href="#visual-settings-panel-mcp-app-v161">Visual Settings Panel</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.6** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
+**Compact Guard v1.6.1** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -44,12 +44,20 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6 Zero-Injection Pipeline" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.1 Zero-Injection Pipeline" width="100%" />
 </picture>
 
 ---
 
-## What's New in v1.6.0
+## What's New in v1.6.1
+
+- **Hardening**: Token-verified `_FileLock` (closes the fd on acquire, eliminating Windows stale-lock spin-loops), read-only SQLite `sqlite_master` probe with `immutable=1` fallback, and log-rotation `logHeaderHash` with a 1 MiB incremental cap and 72h TTL.
+- **UI & Accessibility**: Fixed cold-read idle badges (`idle_blocked` / `idle_advised` / `suppressed_by_switch`) and WCAG AA dark-mode danger contrast.
+- **Cross-Plugin Parity with Auto-Compact v1.7.0**: Shared `.agy_handoff_*` atomic claim, shared `.agy_toast_dedup.json` (`\x00` hash parity), bidirectional 5s notice deduplication, `PLUGIN_DATA` tombstones, `idleMinutes` history telemetry, and a dual-plugin guard conflict `--doctor` health warning.
+
+---
+
+## v1.6.0 Highlights
 
 - **Long-Idle / KV-Cache TTL Cold-Read Guard (`idleColdReadMinutes`, `idleColdReadMode`, `idleColdReadThreshold`)**: Opt-in (`0` = off by default) `PreInvocation` protection when returning to a high-context session after a long pause (per-model overridable via `thresholdsByModel`, e.g., `5m` for Claude), with 4 notice styles, `/compact` exemption, and atomic `.agy_idle_cold_*.claim` coordination with Auto-Compact.
 - **Event History Ring Buffer & Doctor Health Warnings**: Strictly sanitized 20-event local telemetry ring buffer (`.compact_guard_history.json`) with ROI summary chips (`advisories`, `coldReadsGuarded`, `handoffs`) and 6 actionable `healthWarnings` surfaced directly in `--doctor` and Diagnostics.
@@ -82,7 +90,7 @@ Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accou
 
 ---
 
-## Visual Settings Panel (MCP App, v1.6.0)
+## Visual Settings Panel (MCP App, v1.6.1)
 
 Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
 
