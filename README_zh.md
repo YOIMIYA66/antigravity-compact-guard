@@ -14,12 +14,12 @@
   </p>
 
   <p>
-    <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml"><img src="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <img src="./assets/badges/zh/token-0-tokens.svg" alt="0 Token 注入" />
-    <img src="./assets/badges/zh/hooks.svg" alt="零封号风险" />
-    <img src="./assets/badges/zh/app-cli-web-mobile.svg" alt="多端同步" />
-    <img src="./assets/badges/zh/python-3.svg" alt="零依赖" />
-    <img src="./assets/badges/zh/license-mit.svg" alt="MIT License" />
+    <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml">CI</a> ·
+    <code>0 Token 注入</code> ·
+    <code>零封号风险（官方 Hooks）</code> ·
+    <code>App · CLI · Web · Mobile</code> ·
+    <code>Python 3 零依赖</code> ·
+    <code>MIT</code>
   </p>
 </div>
 

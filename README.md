@@ -14,12 +14,12 @@
   </p>
 
   <p>
-    <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml"><img src="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <img src="./assets/badges/model-token-injection-0-tokens.svg" alt="0 Token Injection" />
-    <img src="./assets/badges/account-ban-risk-zero-official-hooks.svg" alt="Zero Ban Risk" />
-    <img src="./assets/badges/surfaces-app-cli-web-mobile.svg" alt="All Surfaces" />
-    <img src="./assets/badges/dependencies-python-3-stdlib-only.svg" alt="Zero Dependencies" />
-    <img src="./assets/badges/license-mit.svg" alt="MIT License" />
+    <a href="https://github.com/YOIMIYA66/antigravity-compact-guard/actions/workflows/ci.yml">CI</a> ·
+    <code>0-Token Injection</code> ·
+    <code>Zero Ban Risk (Official Hooks)</code> ·
+    <code>App · CLI · Web · Mobile</code> ·
+    <code>Python 3 Stdlib Only</code> ·
+    <code>MIT</code>
   </p>
 </div>
 

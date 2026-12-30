@@ -1525,6 +1525,17 @@ console.log("UI_BEHAVIOR_OK");
             self.assertIn("claude", persisted["thresholdsByModel"])
             self.assertIsNone(persisted["thresholdsByModel"]["claude"])
 
+    def test_hidden_tab_panels_do_not_intercept_pointer_events(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        self.assertIn(
+            ".tab-panels { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }",
+            html,
+        )
+        self.assertIn(
+            ".tab-panel[hidden] { pointer-events: none; z-index: -1; }",
+            html,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
