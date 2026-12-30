@@ -60,6 +60,7 @@ VERSION = "1.6.3"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
 VALID_IDLE_COLD_READ_MODES = ("advise", "guard", "off")
+VALID_AUTO_HANDOFF_MODES = ("off", "ask", "auto")
 VALID_LANGUAGES = ("auto", "zh", "en")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -1185,6 +1186,7 @@ _VISIBLE_COLD_READ_ACTIONS = frozenset(
         "idle_blocked",
         "idle_advised",
         "manual_compact",
+        "suppressed_by_switch",
     }
 )
 
@@ -1304,6 +1306,23 @@ def _read_text_with_retries(
                 raise
             time.sleep(base_delay * (attempt + 1))
     raise PermissionError(str(path))
+
+
+def _unlink_with_retry(
+    path: Path, *, attempts: int = 6, delay: float = 0.02
+) -> None:
+    """Unlink a file with a short retry loop for transient Windows sharing errors."""
+    last_err: Optional[BaseException] = None
+    for attempt in range(max(1, attempts)):
+        try:
+            Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError as exc:
+            last_err = exc
+            if attempt + 1 < max(1, attempts):
+                time.sleep(delay * (attempt + 1))
+    if last_err is not None:
+        raise last_err
 
 
 def _unlink_claim(path: Optional[Path]) -> None:
@@ -2033,6 +2052,7 @@ _TIER_SEVERITY: Dict[str, int] = {
     "high": 3,
     "hard_ceiling": 4,
     "handoff": 5,
+    "armed": 5,
     "hard_brake": 6,
 }
 
@@ -2256,6 +2276,7 @@ def detect_latest_account_switch(
     latest_attempt: int = 0
     log_size: Optional[int] = None
     log_mtime_ns: Optional[int] = None
+    log_ino: Optional[int] = None
     log_header_hash: Optional[str] = None
     if effective_path.is_file():
         try:
@@ -2272,6 +2293,10 @@ def detect_latest_account_switch(
                 mtime_ns = 0
             log_size = size
             log_mtime_ns = mtime_ns
+            try:
+                log_ino = int(getattr(st, "st_ino", 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                log_ino = 0
             log_header_hash = _log_header_fingerprint(effective_path)
             scanned_incrementally = False
             if effective_cache is not None:
@@ -2295,6 +2320,13 @@ def detect_latest_account_switch(
                             max_candidate_ts = min(
                                 now_ts + 300.0, float(st.st_mtime) + 300.0
                             )
+                            c_ino = _coerce_integer_value(cached.get("logIno"))
+                            ino_matches = (
+                                c_ino is None
+                                or not c_ino
+                                or not log_ino
+                                or c_ino == log_ino
+                            )
                             if (
                                 same_log
                                 and c_size == size
@@ -2302,33 +2334,34 @@ def detect_latest_account_switch(
                                 and hash_matches
                             ):
                                 cts = _finite_float(cached.get("timestamp"), float("nan"))
-                                if math.isfinite(cts):
-                                    if (
-                                        cts <= now_ts + 300.0
-                                        and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S
-                                    ):
-                                        return {
-                                            "timestamp": _clean_timestamp(round(cts, 6)),
-                                            "attempt": int(
-                                                _finite_float(cached.get("attempt", 0), 0.0)
-                                            ),
-                                            "fromCache": True,
-                                        }
-                                else:
-                                    return None
+                                if (
+                                    math.isfinite(cts)
+                                    and cts <= now_ts + 300.0
+                                    and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S
+                                ):
+                                    return {
+                                        "timestamp": _clean_timestamp(round(cts, 6)),
+                                        "attempt": int(
+                                            _finite_float(cached.get("attempt", 0), 0.0)
+                                        ),
+                                        "fromCache": True,
+                                    }
+                                return None
                             elif (
                                 same_log
                                 and hash_matches
+                                and ino_matches
                                 and c_size is not None
                                 and c_size >= 0
                                 and size > c_size
                                 and (size - c_size)
                                 <= _ACCOUNT_SWITCH_INCREMENTAL_MAX_BYTES
                             ):
+                                overlap_start = max(0, c_size - 256)
                                 try:
                                     with effective_path.open("rb") as fh:
-                                        fh.seek(c_size)
-                                        raw_inc = fh.read(size - c_size)
+                                        fh.seek(overlap_start)
+                                        raw_inc = fh.read(size - overlap_start)
                                 except Exception:
                                     raw_inc = None
                                 if raw_inc is not None:
@@ -2398,6 +2431,12 @@ def detect_latest_account_switch(
                         eattempt = _coerce_integer_value(existing.get("attempt", 0))
                         e_size = _coerce_integer_value(existing.get("logSize"))
                         e_mtime = _coerce_integer_value(existing.get("logMtimeNs"))
+                        e_ino_raw = existing.get("logIno")
+                        e_ino = (
+                            _coerce_integer_value(e_ino_raw)
+                            if e_ino_raw is not None
+                            else log_ino
+                        )
                         if (
                             math.isfinite(ets)
                             and abs(ets - float(cleaned_ts)) < 1e-6
@@ -2406,13 +2445,14 @@ def detect_latest_account_switch(
                             and e_size == log_size
                             and e_mtime == log_mtime_ns
                             and existing.get("logHeaderHash") == log_header_hash
+                            and (not log_ino or e_ino == log_ino)
                         ):
                             should_write = False
             except Exception:
                 should_write = True
             if should_write:
                 try:
-                    cache_payload = {
+                    cache_payload: Dict[str, Any] = {
                         "timestamp": cleaned_ts,
                         "attempt": int(latest_attempt),
                         "logPath": str(effective_path),
@@ -2422,6 +2462,8 @@ def detect_latest_account_switch(
                         "logHeaderHash": log_header_hash,
                         "lastScannedAt": int(now_ts),
                     }
+                    if log_ino:
+                        cache_payload["logIno"] = int(log_ino)
                     with _locked_file(effective_cache):
                         _atomic_write_json_file(effective_cache, cache_payload)
                 except Exception:
@@ -2441,6 +2483,7 @@ def detect_latest_account_switch(
             log_mtime_ns,
             now_ts,
             log_header_hash=log_header_hash,
+            log_ino=log_ino,
         )
     return _read_cached_account_switch(effective_cache, now_ts)
 
@@ -2453,6 +2496,7 @@ def _write_no_match_scan_cache(
     now_ts: float,
     *,
     log_header_hash: Optional[str] = None,
+    log_ino: Optional[int] = None,
 ) -> None:
     """Record that this exact (logPath, size, mtime_ns) was scanned with no match.
 
@@ -2472,7 +2516,7 @@ def _write_no_match_scan_cache(
                 if math.isfinite(ets):
                     prev_ts = _clean_timestamp(round(ets, 6))
                     prev_attempt = int(_coerce_integer_value(existing.get("attempt", 0)) or 0)
-        payload = {
+        payload: Dict[str, Any] = {
             "timestamp": prev_ts,
             "attempt": prev_attempt,
             "logPath": str(log_path),
@@ -2482,6 +2526,8 @@ def _write_no_match_scan_cache(
             "logHeaderHash": log_header_hash,
             "lastScannedAt": int(now_ts),
         }
+        if log_ino:
+            payload["logIno"] = int(log_ino)
         with _locked_file(cache_path):
             _atomic_write_json_file(cache_path, payload)
     except Exception:
@@ -3244,6 +3290,115 @@ def build_notice_markdown(
     )
 
 
+def build_armed_handoff_notice(
+    metrics: Dict[str, Any],
+    pct: float,
+    lang: str,
+    cfg: Dict[str, Any],
+    *,
+    mode: str = "auto",
+    trigger_tokens: Optional[int] = None,
+    trigger_pct: Optional[float] = None,
+) -> str:
+    """Calm informational note when the sibling auto-compact handoff is armed."""
+    style = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
+    if style == "off":
+        return ""
+    ctx_cap = max(1, int(metrics.get("ctxCap", DEFAULT_CTX_CAP)))
+    used_k = _fmt_k(int(metrics.get("totalInput", 0)))
+    cap_k = f"{ctx_cap // 1000}k"
+    compactions = int(metrics.get("compactionCount", 0))
+    pct_i = int(round(pct))
+    bar = render_progress_bar(pct, width=10)
+    eff_mode = "ask" if str(mode or "").strip().lower() == "ask" else "auto"
+    trigger_k = ""
+    if trigger_tokens is not None and int(trigger_tokens) > 0:
+        tok = int(trigger_tokens)
+        trigger_k = (
+            f"{tok / 1000.0:.0f}k" if tok % 1000 == 0 else f"{tok / 1000.0:.1f}k"
+        )
+    trig_parts: List[str] = []
+    if trigger_pct is not None:
+        trig_parts.append(f"`{int(round(float(trigger_pct)))}%`")
+    if trigger_k:
+        trig_parts.append(f"`{trigger_k}`")
+    trig_label = " / ".join(trig_parts)
+    trig_zh = f"（触发阈值 {trig_label}）" if trig_label else ""
+    trig_en = f" (trigger {trig_label})" if trig_label else ""
+    detail_zh = f"，触发阈值 {trig_label}" if trig_label else ""
+    detail_en = f", trigger {trig_label}" if trig_label else ""
+
+    if style == "card":
+        if lang == "zh":
+            if eff_mode == "ask":
+                head = "交接草案已就绪"
+                body = (
+                    f"Auto Compact 已进入交接草案模式{trig_zh}，将在回合结束生成交接文档并请你确认；"
+                    "本插件不再重复手动 `handoff` 提醒"
+                )
+            else:
+                head = "自动交接已就绪"
+                body = (
+                    f"Auto Compact 已进入自动交接模式{trig_zh}，将在回合结束自动生成交接文档并新开会话；"
+                    "本插件不再重复手动 `handoff` 提醒"
+                )
+            return (
+                f"> [!NOTE]\n"
+                f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · 已压 `{compactions}` 次  \n"
+                f"> {body}"
+            )
+        if eff_mode == "ask":
+            head = "Handoff Draft Armed"
+            body = (
+                f"Auto Compact is in handoff-draft mode{trig_en}; it will prepare a handoff draft "
+                "for your confirmation at turn end. This plugin will not repeat a manual handoff reminder"
+            )
+        else:
+            head = "Auto-Handoff Armed"
+            body = (
+                f"Auto Compact is in auto-handoff mode{trig_en}; it will write the handoff and "
+                "open a fresh session at turn end. This plugin will not repeat a manual handoff reminder"
+            )
+        return (
+            f"> [!NOTE]\n"
+            f"> **Compact Guard · {head}** · `{bar}` **{pct_i}%** (`{used_k} / {cap_k}`) · compactions `{compactions}`  \n"
+            f"> {body}"
+        )
+
+    if style == "compact":
+        if lang == "zh":
+            tail = (
+                "自动交接已就绪，由 Auto Compact 处理"
+                if eff_mode == "auto"
+                else "交接草案已就绪，由 Auto Compact 处理"
+            )
+            if trig_label:
+                tail = f"{tail}（达 {trig_label} 触发）"
+            return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · 已压 `{compactions}` 次 · {tail}"
+        tail = (
+            "auto-handoff armed, handled by Auto Compact"
+            if eff_mode == "auto"
+            else "handoff draft armed, handled by Auto Compact"
+        )
+        if trig_label:
+            tail = f"{tail} (fires at {trig_label})"
+        return f"> 🔵 **Compact Guard** · `{bar}` **{pct_i}%** (`{used_k}/{cap_k}`) · `{compactions}` compactions · {tail}"
+
+    if lang == "zh":
+        head = "自动交接已就绪" if eff_mode == "auto" else "交接草案已就绪"
+        return (
+            f"**[Compact Guard] {head}（Auto Compact `{eff_mode}` 模式{detail_zh}）**\n"
+            f"- 当前上下文：`{used_k} / {cap_k}`（**{pct_i}%**）· 已压缩 `{compactions}` 次\n"
+            "- Auto Compact 已接管本次交接，本插件不再重复手动 `handoff` 提醒。"
+        )
+    head = "auto-handoff armed" if eff_mode == "auto" else "handoff draft armed"
+    return (
+        f"**[Compact Guard] {head} (Auto Compact `{eff_mode}` mode{detail_en})**\n"
+        f"- Current context: `{used_k} / {cap_k}` (**{pct_i}%**) · compactions `{compactions}`\n"
+        "- Auto Compact owns this handoff; this plugin will not repeat a manual handoff reminder."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Optional detached native desktop toast notifications (100% stdlib, fail-open)
 # ---------------------------------------------------------------------------
@@ -3943,7 +4098,7 @@ def evaluate_hook(
             if sw_ts is not None and sw_ts > float(last_llm_call_ts) and handled_ts < sw_ts:
                 notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
                 desktop_toast = bool(eff_cfg.get("desktopToast", False))
-                silent_advise = sw_mode == "advise" and notice_style == "off" and not desktop_toast
+                silent_advise = sw_mode == "advise" and notice_style == "off"
                 silent_skipped = silent_advise and not hb_eligible
                 dedup_enabled = bool(eff_cfg.get("deduplicateWithAutoCompact", True))
                 claim_dir = _shared_claim_dir(state_path, app_dir, conversation_id)
@@ -4099,20 +4254,6 @@ def evaluate_hook(
                 )
 
                 tier_key = f"account_switch_{tier}"
-                if desktop_toast:
-                    toast_title, toast_body = build_toast_content(
-                        tier_key, metrics, pct, lang, eff_cfg
-                    )
-                    _send_toast(
-                        app_dir,
-                        conversation_id,
-                        tier_key,
-                        toast_title,
-                        toast_body,
-                        now=now_epoch,
-                        toast_sender=toast_sender,
-                        dry_run=dry_run,
-                    )
 
                 if should_block:
                     if notice_style == "off":
@@ -4195,9 +4336,7 @@ def evaluate_hook(
                 should_block = idle_mode == "guard"
                 notice_style = _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card")
                 desktop_toast = bool(eff_cfg.get("desktopToast", False))
-                silent_advise = (
-                    idle_mode == "advise" and notice_style == "off" and not desktop_toast
-                )
+                silent_advise = idle_mode == "advise" and notice_style == "off"
                 silent_skipped = silent_advise and not hb_eligible
                 dedup_enabled = bool(eff_cfg.get("deduplicateWithAutoCompact", True))
                 claim_dir = _shared_claim_dir(state_path, app_dir, conversation_id)
@@ -4345,30 +4484,6 @@ def evaluate_hook(
                 )
 
                 tier_key = f"idle_{tier}"
-                if desktop_toast:
-                    try:
-                        toast_title, toast_body = build_toast_content(
-                            tier_key,
-                            metrics,
-                            pct,
-                            lang,
-                            eff_cfg,
-                            idle_minutes=idle_elapsed_minutes,
-                            mode=idle_mode,
-                            at_handoff=at_handoff,
-                        )
-                        _send_toast(
-                            app_dir,
-                            conversation_id,
-                            tier_key,
-                            toast_title,
-                            toast_body,
-                            now=now_epoch,
-                            toast_sender=toast_sender,
-                            dry_run=dry_run,
-                        )
-                    except Exception:
-                        pass
 
                 if should_block:
                     if notice_style == "off":
@@ -4485,6 +4600,7 @@ def evaluate_hook(
 
     # Evaluate tiers in descending priority
     tier_to_emit: Optional[str] = None
+    handoff_armed_info: Optional[Dict[str, Any]] = None
     hard_ceiling_over_max = False
     hard_tok = resolved["hardCeiling"]
     sweet_tok = resolved["sweetSpot"]
@@ -4499,14 +4615,28 @@ def evaluate_hook(
         tier_to_emit = "sweet_spot"
     elif max_comp > 0 and compactions >= max_comp and "handoff" not in notified:
         handoff_deduped = False
-        if tier_dedup_enabled and _auto_compact_notified_handoff(
-            state_path,
-            conversation_id,
-            compactions,
-            app_data_dir=app_dir,
-            sibling_entry=_get_sibling_conv(),
-        ):
-            handoff_deduped = True
+        if tier_dedup_enabled:
+            if _auto_compact_notified_handoff(
+                state_path,
+                conversation_id,
+                compactions,
+                app_data_dir=app_dir,
+                sibling_entry=_get_sibling_conv(),
+            ):
+                handoff_deduped = True
+            else:
+                armed_info = _sibling_auto_handoff_state(
+                    state_path,
+                    conversation_id,
+                    app_dir,
+                    compactions=compactions,
+                    ctx_cap=ctx_cap,
+                    workspace_dir=workspace_dir,
+                    sibling_entry=_get_sibling_conv(),
+                )
+                if armed_info.get("armed"):
+                    handoff_armed_info = armed_info
+                    handoff_deduped = True
         if handoff_deduped:
             notified.append("handoff")
         else:
@@ -4577,13 +4707,29 @@ def evaluate_hook(
                 notified.append("sweet_spot")
             notified.append("hard_ceiling")
             if hard_ceiling_over_max and "handoff" not in notified:
-                if tier_dedup_enabled and not _auto_compact_notified_handoff(
-                    state_path,
-                    conversation_id,
-                    compactions,
-                    app_data_dir=app_dir,
-                    sibling_entry=_get_sibling_conv(),
-                ):
+                should_claim_handoff = tier_dedup_enabled
+                if should_claim_handoff:
+                    if _auto_compact_notified_handoff(
+                        state_path,
+                        conversation_id,
+                        compactions,
+                        app_data_dir=app_dir,
+                        sibling_entry=_get_sibling_conv(),
+                    ):
+                        should_claim_handoff = False
+                    else:
+                        armed_info = _sibling_auto_handoff_state(
+                            state_path,
+                            conversation_id,
+                            app_dir,
+                            compactions=compactions,
+                            ctx_cap=ctx_cap,
+                            workspace_dir=workspace_dir,
+                            sibling_entry=_get_sibling_conv(),
+                        )
+                        if armed_info.get("armed"):
+                            should_claim_handoff = False
+                if should_claim_handoff:
                     try:
                         _try_claim_handoff(
                             state_path,
@@ -4620,9 +4766,12 @@ def evaluate_hook(
         elif tier_to_emit == "cold_miss":
             notified.append("cold_miss")
 
+    armed_handoff_emitted = handoff_armed_info is not None
+
     if (
         tier_to_emit is not None
         or suppressed_by_sibling
+        or armed_handoff_emitted
         or last_compactions != compactions
         or conv_state.get("notified") != notified
         or conv_state.get("hardBrakeUsed") != brake_used
@@ -4643,9 +4792,47 @@ def evaluate_hook(
         if tier_to_emit is not None and not suppressed_by_sibling:
             tier_updates["lastNotifiedAt"] = now_ts
             tier_updates["lastNotifiedTier"] = tier_to_emit
+        elif armed_handoff_emitted:
+            tier_updates["lastNotifiedAt"] = now_ts
+            tier_updates["lastNotifiedTier"] = "armed"
         _commit_conversation_state(state_path, conversation_id, tier_updates)
 
     if tier_to_emit is None or suppressed_by_sibling:
+        if armed_handoff_emitted and handoff_armed_info is not None:
+            _record_history_event(
+                app_dir,
+                {
+                    "ts": now_epoch,
+                    "cidPrefix": conversation_id[:12],
+                    "action": "handoff",
+                    "tier": "armed",
+                    "pct": round(pct, 1),
+                    "totalInput": total_input,
+                    "ctxCap": ctx_cap,
+                    "cacheHitPct": round(cache_hit_pct, 1),
+                },
+            )
+            if _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card") != "off":
+                armed_markdown = build_armed_handoff_notice(
+                    metrics,
+                    pct,
+                    lang,
+                    eff_cfg,
+                    mode=str(handoff_armed_info.get("mode", "auto")),
+                    trigger_tokens=handoff_armed_info.get("triggerTokens"),
+                    trigger_pct=handoff_armed_info.get("triggerPct"),
+                )
+                if armed_markdown:
+                    return {
+                        "injectSteps": [
+                            {
+                                "systemMessage": {
+                                    "systemMessage": "",
+                                    "metadata": {"user_markdown": armed_markdown},
+                                }
+                            }
+                        ]
+                    }
         return {}
 
     _record_history_event(
@@ -4662,7 +4849,7 @@ def evaluate_hook(
         },
     )
 
-    if eff_cfg.get("desktopToast", False):
+    if eff_cfg.get("desktopToast", False) and tier_to_emit == "handoff":
         toast_title, toast_body = build_toast_content(tier_to_emit, metrics, pct, lang, eff_cfg)
         _send_toast(
             app_dir,
@@ -4773,49 +4960,12 @@ def _resolve_auto_compact_account_switch_guard(
     return None
 
 
-def _resolve_auto_compact_idle_cold_read(
+def _auto_compact_config_layer_files(
     app_data_dir: Optional[Path] = None,
     *,
     workspace_dir: Optional[Path] = None,
     plugin_root: Optional[Path] = None,
-) -> Dict[str, Any]:
-    resolved: Dict[str, Any] = {
-        "idleColdReadMode": None,
-        "idleColdReadMinutes": None,
-    }
-
-    def _parse_minutes(raw: Any) -> Optional[int]:
-        if raw is None or isinstance(raw, bool):
-            return None
-        if isinstance(raw, (int, float)):
-            if not math.isfinite(float(raw)):
-                return None
-            return _coerce_idle_cold_read_minutes(raw, 0)
-        text = str(raw).strip().lower()
-        if not text:
-            return None
-        if text in ("off", "false", "none", "null"):
-            return 0
-        try:
-            parsed = float(text)
-        except ValueError:
-            return None
-        if not math.isfinite(parsed):
-            return None
-        return _coerce_idle_cold_read_minutes(parsed, 0)
-
-    def _apply(data: Dict[str, Any]) -> None:
-        if not isinstance(data, dict):
-            return
-        if "idleColdReadMode" in data:
-            raw_mode = data.get("idleColdReadMode")
-            if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_IDLE_COLD_READ_MODES:
-                resolved["idleColdReadMode"] = raw_mode.strip().lower()
-        if "idleColdReadMinutes" in data:
-            parsed_min = _parse_minutes(data.get("idleColdReadMinutes"))
-            if parsed_min is not None:
-                resolved["idleColdReadMinutes"] = parsed_min
-
+) -> List[Path]:
     layer_files: List[Path] = []
     root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parent.parent
     bases: List[Path] = []
@@ -4860,12 +5010,63 @@ def _resolve_auto_compact_idle_cold_read(
 
     layer_files.append(Path.home() / ".gemini" / "config" / "auto-compact.json")
 
+    deduped: List[Path] = []
     seen_files: set[str] = set()
     for path in layer_files:
         key = str(path)
         if key in seen_files:
             continue
         seen_files.add(key)
+        deduped.append(path)
+    return deduped
+
+
+def _resolve_auto_compact_idle_cold_read(
+    app_data_dir: Optional[Path] = None,
+    *,
+    workspace_dir: Optional[Path] = None,
+    plugin_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    resolved: Dict[str, Any] = {
+        "idleColdReadMode": None,
+        "idleColdReadMinutes": None,
+    }
+
+    def _parse_minutes(raw: Any) -> Optional[int]:
+        if raw is None or isinstance(raw, bool):
+            return None
+        if isinstance(raw, (int, float)):
+            if not math.isfinite(float(raw)):
+                return None
+            return _coerce_idle_cold_read_minutes(raw, 0)
+        text = str(raw).strip().lower()
+        if not text:
+            return None
+        if text in ("off", "false", "none", "null"):
+            return 0
+        try:
+            parsed = float(text)
+        except ValueError:
+            return None
+        if not math.isfinite(parsed):
+            return None
+        return _coerce_idle_cold_read_minutes(parsed, 0)
+
+    def _apply(data: Dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        if "idleColdReadMode" in data:
+            raw_mode = data.get("idleColdReadMode")
+            if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_IDLE_COLD_READ_MODES:
+                resolved["idleColdReadMode"] = raw_mode.strip().lower()
+        if "idleColdReadMinutes" in data:
+            parsed_min = _parse_minutes(data.get("idleColdReadMinutes"))
+            if parsed_min is not None:
+                resolved["idleColdReadMinutes"] = parsed_min
+
+    for path in _auto_compact_config_layer_files(
+        app_data_dir, workspace_dir=workspace_dir, plugin_root=plugin_root
+    ):
         data = _load_json_dict(path)
         if data:
             _apply(data)
@@ -4881,6 +5082,136 @@ def _resolve_auto_compact_idle_cold_read(
         if env_minutes is not None:
             resolved["idleColdReadMinutes"] = env_minutes
     return resolved
+
+
+def _resolve_auto_compact_auto_handoff(
+    app_data_dir: Optional[Path] = None,
+    *,
+    workspace_dir: Optional[Path] = None,
+    plugin_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    resolved: Dict[str, Any] = {
+        "enabled": None,
+        "autoHandoffMode": None,
+        "maxAutoCompactions": None,
+        "trigger": None,
+    }
+
+    def _apply(data: Dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        if "enabled" in data and isinstance(data.get("enabled"), bool):
+            resolved["enabled"] = data["enabled"]
+        if "autoHandoffMode" in data:
+            raw_mode = data.get("autoHandoffMode")
+            if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_AUTO_HANDOFF_MODES:
+                resolved["autoHandoffMode"] = raw_mode.strip().lower()
+        if "maxAutoCompactions" in data:
+            parsed_max = _coerce_integer_value(data.get("maxAutoCompactions"))
+            if parsed_max is not None:
+                resolved["maxAutoCompactions"] = max(0, parsed_max)
+        if "trigger" in data:
+            raw_trigger = data.get("trigger")
+            if raw_trigger is not None and str(raw_trigger).strip() != "":
+                resolved["trigger"] = raw_trigger
+
+    for path in _auto_compact_config_layer_files(
+        app_data_dir, workspace_dir=workspace_dir, plugin_root=plugin_root
+    ):
+        data = _load_json_dict(path)
+        if data:
+            _apply(data)
+
+    raw_env_enabled = os.environ.get("AUTO_COMPACT_ENABLED")
+    if raw_env_enabled is not None and raw_env_enabled.strip() != "":
+        resolved["enabled"] = _parse_bool(raw_env_enabled)
+    raw_env_mode = os.environ.get("AUTO_COMPACT_AUTO_HANDOFF_MODE")
+    if raw_env_mode is not None and raw_env_mode.strip() != "":
+        env_mode = raw_env_mode.strip().lower()
+        if env_mode in VALID_AUTO_HANDOFF_MODES:
+            resolved["autoHandoffMode"] = env_mode
+    raw_env_max = os.environ.get("AUTO_COMPACT_MAX_COMPACTIONS")
+    if raw_env_max is not None and raw_env_max.strip() != "":
+        parsed_env_max = _coerce_integer_value(raw_env_max)
+        if parsed_env_max is not None:
+            resolved["maxAutoCompactions"] = max(0, parsed_env_max)
+    raw_env_trigger = os.environ.get("AUTO_COMPACT_TRIGGER")
+    if raw_env_trigger is not None and raw_env_trigger.strip() != "":
+        resolved["trigger"] = raw_env_trigger.strip()
+    return resolved
+
+
+def _sibling_auto_handoff_state(
+    state_path: Optional[Path],
+    conversation_id: str,
+    app_data_dir: Optional[Path],
+    *,
+    compactions: int,
+    ctx_cap: int = DEFAULT_CTX_CAP,
+    workspace_dir: Optional[Path] = None,
+    plugin_root: Optional[Path] = None,
+    sibling_entry: Optional[Dict[str, Any]] = None,
+    resolved_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Resolve whether the sibling Auto Compact plugin has an armed auto-handoff.
+
+    Mirrors auto-compact's ``auto_ho_armed`` gate: enabled + mode in {ask, auto}
+    + maxAutoCompactions > 0 + compactions >= maxAutoCompactions + resolvable
+    trigger + not already autoHandoffTriggered + no budget block.
+    """
+    resolved = (
+        resolved_cfg
+        if isinstance(resolved_cfg, dict)
+        else _resolve_auto_compact_auto_handoff(
+            app_data_dir, workspace_dir=workspace_dir, plugin_root=plugin_root
+        )
+    )
+    enabled_raw = resolved.get("enabled")
+    enabled = True if enabled_raw is None else bool(enabled_raw)
+    mode = str(resolved.get("autoHandoffMode") or "off").strip().lower()
+    if mode not in VALID_AUTO_HANDOFF_MODES:
+        mode = "off"
+    max_auto_raw = resolved.get("maxAutoCompactions")
+    max_auto = 4
+    if max_auto_raw is not None:
+        parsed_max = _coerce_integer_value(max_auto_raw)
+        if parsed_max is not None:
+            max_auto = max(0, parsed_max)
+    trigger_raw = resolved.get("trigger")
+    if trigger_raw is None:
+        trigger_raw = "55%"
+    cap = max(1, int(ctx_cap or DEFAULT_CTX_CAP))
+    trigger_tok = parse_threshold(trigger_raw, cap)
+    entry: Dict[str, Any] = {}
+    if isinstance(sibling_entry, dict):
+        entry = sibling_entry
+    elif state_path is not None and conversation_id:
+        entry = _load_sibling_auto_compact_conv(
+            state_path, conversation_id, app_data_dir=app_data_dir
+        )
+    budget_block = str(entry.get("autoHandoffBudgetBlockReason") or "").strip()
+    already_triggered = bool(entry.get("autoHandoffTriggered", False))
+    config_armed = (
+        enabled and mode in ("ask", "auto") and max_auto > 0 and trigger_tok is not None
+    )
+    armed = (
+        config_armed
+        and int(compactions) >= max_auto
+        and not already_triggered
+        and not bool(budget_block)
+    )
+    return {
+        "armed": armed,
+        "mode": mode,
+        "enabled": enabled,
+        "maxAutoCompactions": max_auto,
+        "trigger": trigger_raw,
+        "triggerTokens": trigger_tok,
+        "triggerPct": ((trigger_tok / cap) * 100.0) if trigger_tok is not None else None,
+        "alreadyTriggered": already_triggered,
+        "budgetBlocked": bool(budget_block),
+        "suppressesManualHandoff": config_armed,
+    }
 
 
 def detect_sibling_auto_compact(
@@ -5080,6 +5411,8 @@ def compute_health_warnings(
     sibling_account_switch_guard: Optional[str] = None,
     sibling_idle_cold_read_mode: Optional[str] = None,
     sibling_idle_cold_read_minutes: Optional[int] = None,
+    sibling_auto_handoff_mode: Optional[str] = None,
+    sibling_auto_handoff_suppresses_manual: bool = False,
 ) -> List[Dict[str, str]]:
     warnings: List[Dict[str, str]] = []
     if not isinstance(cfg, dict):
@@ -5177,6 +5510,19 @@ def compute_health_warnings(
                 f"compact-guard and auto-compact are both active but idle cold-read guard differs (compact-guard='{idle_mode}', {idle_minutes}m; auto-compact='{sibling_idle_mode}', {sibling_idle_minutes}m); auto-compact may block idle turns independently while compact-guard only advises or is off. Align both idleColdReadMode/idleColdReadMinutes settings to avoid surprising blocks.",
                 f"compact-guard 与 auto-compact 同时启用，但闲置冷读保护设置不一致（compact-guard='{idle_mode}'，{idle_minutes} 分钟；auto-compact='{sibling_idle_mode}'，{sibling_idle_minutes} 分钟）；auto-compact 会独立拦截闲置后的发送，而 compact-guard 仅提示或已关闭。请对齐两侧 idleColdReadMode/idleColdReadMinutes 设置，避免意外拦截。",
             )
+
+    if (
+        sibling_auto_compact_detected
+        and sibling_auto_handoff_suppresses_manual
+        and isinstance(sibling_auto_handoff_mode, str)
+        and sibling_auto_handoff_mode.strip().lower() in ("ask", "auto")
+    ):
+        ho_mode = sibling_auto_handoff_mode.strip().lower()
+        _add(
+            "dual_plugin_auto_handoff_suppression",
+            f"compact-guard and auto-compact are both active and auto-compact autoHandoffMode='{ho_mode}' suppresses compact-guard manual handoff notices; at the compaction limit compact-guard defers (no handoff claim, manual notice, or toast) so auto-compact's armed handoff takes over.",
+            f"compact-guard 与 auto-compact 同时启用，且 auto-compact 的 autoHandoffMode='{ho_mode}' 会抑制 compact-guard 的手动交接提醒；达到压缩上限时 compact-guard 让位（不抢占交接锁，也不再发出手动提醒或桌面通知），由 auto-compact 已就绪的自动交接接管。",
+        )
 
     def _check_idle_contradictions(
         minutes: int,
@@ -5370,6 +5716,40 @@ def build_doctor_report(
         if sibling_detected
         else {"idleColdReadMode": None, "idleColdReadMinutes": None}
     )
+    sibling_auto_handoff_status: Dict[str, Any] = {
+        "enabled": None,
+        "mode": None,
+        "maxAutoCompactions": None,
+        "trigger": None,
+        "triggerResolvedOn512k": None,
+        "triggerResolvedOn200k": None,
+        "suppressesManualHandoff": False,
+    }
+    if sibling_detected:
+        sibling_handoff_cfg = _resolve_auto_compact_auto_handoff(
+            app_dir, workspace_dir=workspace_dir, plugin_root=plugin_root
+        )
+        sibling_handoff_state = _sibling_auto_handoff_state(
+            None,
+            "",
+            app_dir,
+            compactions=0,
+            ctx_cap=DEFAULT_CTX_CAP,
+            plugin_root=plugin_root,
+            resolved_cfg=sibling_handoff_cfg,
+        )
+        sibling_trigger_raw = sibling_handoff_state.get("trigger")
+        sibling_auto_handoff_status = {
+            "enabled": bool(sibling_handoff_state.get("enabled", True)),
+            "mode": sibling_handoff_state.get("mode"),
+            "maxAutoCompactions": int(sibling_handoff_state.get("maxAutoCompactions", 4)),
+            "trigger": sibling_trigger_raw,
+            "triggerResolvedOn512k": parse_threshold(sibling_trigger_raw, 512_000),
+            "triggerResolvedOn200k": parse_threshold(sibling_trigger_raw, 200_000),
+            "suppressesManualHandoff": bool(
+                sibling_handoff_state.get("suppressesManualHandoff")
+            ),
+        }
     _prune_stale_claims_for_app(app_dir, now=now)
     recent_convs = collect_recent_conversations(app_dir, limit=8)
     return {
@@ -5429,6 +5809,10 @@ def build_doctor_report(
             sibling_account_switch_guard=sibling_sw_guard,
             sibling_idle_cold_read_mode=sibling_idle_cfg.get("idleColdReadMode"),
             sibling_idle_cold_read_minutes=sibling_idle_cfg.get("idleColdReadMinutes"),
+            sibling_auto_handoff_mode=sibling_auto_handoff_status.get("mode"),
+            sibling_auto_handoff_suppresses_manual=bool(
+                sibling_auto_handoff_status.get("suppressesManualHandoff")
+            ),
         ),
         "configSources": sources,
         "effectiveConfig": cfg,
@@ -5437,6 +5821,7 @@ def build_doctor_report(
         "recentHistory": history_events,
         "historySummary": summarize_history(history_events),
         "siblingAutoCompactDetected": sibling_detected,
+        "siblingAutoHandoff": sibling_auto_handoff_status,
         "lastCallTsProbe": _probe_last_call_ts(app_dir),
         "recentConversations": recent_convs,
     }
@@ -5641,14 +6026,7 @@ def run_cli_config(
     if "--reset" in argv:
         with _locked_file(ufile):
             if ufile.is_file():
-                for attempt in range(5):
-                    try:
-                        ufile.unlink()
-                        break
-                    except PermissionError:
-                        if attempt >= 4:
-                            raise
-                        time.sleep(0.02 * (attempt + 1))
+                _unlink_with_retry(ufile)
         _write_cli_output(
             json.dumps(
                 {

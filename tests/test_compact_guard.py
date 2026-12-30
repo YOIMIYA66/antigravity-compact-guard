@@ -895,7 +895,27 @@ class CompactGuardTests(unittest.TestCase):
         fallback_md = cg.build_notice_markdown("sweet_spot", metrics, 48.8, "en", bad_cfg, resolved)
         self.assertTrue(fallback_md.startswith("> [!TIP]\n"))
 
-    def test_notice_style_off_with_desktop_toast_fires_toast_and_updates_state(self) -> None:
+    def _isolate_auto_compact_layers(self, tmp: Path) -> None:
+        fake_home = tmp / "isolated-auto-compact-home"
+        fake_home.mkdir(parents=True, exist_ok=True)
+        home_patcher = mock.patch.object(Path, "home", return_value=fake_home)
+        home_patcher.start()
+        self.addCleanup(home_patcher.stop)
+        env_patcher = mock.patch.dict(
+            os.environ,
+            {
+                "AUTO_COMPACT_ENABLED": "",
+                "AUTO_COMPACT_AUTO_HANDOFF_MODE": "",
+                "AUTO_COMPACT_MAX_COMPACTIONS": "",
+                "AUTO_COMPACT_TRIGGER": "",
+                "AUTO_COMPACT_PLUGIN_DATA": "",
+            },
+            clear=False,
+        )
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
+    def test_notice_style_off_with_desktop_toast_suppresses_noncritical_toast_and_updates_state(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             cid = "dddddddd-1111-1111-1111-111111111111"
@@ -916,19 +936,17 @@ class CompactGuardTests(unittest.TestCase):
             res = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir, toast_sender=fake_toast)
             # Zero injected steps when noticeStyle == "off"
             self.assertEqual(res, {})
-            # Toast fired exactly once with ZH sweet_spot content
-            self.assertEqual(len(sent), 1)
-            self.assertIn("甜品区", sent[0][0])
-            self.assertIn("250.0k / 512k", sent[0][1])
+            # sweet_spot is non-critical: desktopToast must not fire for it
+            self.assertEqual(sent, [])
 
-            # State was still persisted and prevents repeat toast on next turn
+            # State was still persisted to keep anti-nag semantics on next turn
             state = json.loads((art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8"))
             self.assertEqual(state[cid]["lastNotifiedTier"], "sweet_spot")
             self.assertIn("sweet_spot", state[cid]["notified"])
 
             res_again = cg.evaluate_hook(payload, cfg=cfg, app_data_dir=app_dir, toast_sender=fake_toast)
             self.assertEqual(res_again, {})
-            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent, [])
 
             # With desktopToast=False (default), toast_sender is never called
             cid2 = "dddddddd-2222-2222-2222-222222222222"
@@ -1531,7 +1549,7 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(state_handoff[cid4]["accountSwitchLastTier"], "handoff")
             self.assertEqual(state_handoff[cid4]["lastNotifiedTier"], "account_switch_handoff")
 
-    def test_account_switch_notice_off_block_and_advise_toast(self) -> None:
+    def test_account_switch_notice_off_block_and_silent_advise_no_toast(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             last_llm = 1_700_000_000
@@ -1565,10 +1583,10 @@ class CompactGuardTests(unittest.TestCase):
             self.assertIn("errorMessage", step)
             self.assertNotIn("systemMessage", step)
             self.assertIn("换号冷读保护", step["errorMessage"]["userMessage"])
-            self.assertEqual(len(sent), 1)
-            self.assertIn("换号冷读保护", sent[0][0])
+            # Account-switch toasts are non-critical and must not fire, even when blocking
+            self.assertEqual(sent, [])
 
-            # advise + noticeStyle off + low tier: silent and no normal tier fallthrough
+            # advise + noticeStyle off + low tier: silent_skipped even with toast=on
             cid2 = "acacacac-2222-2222-2222-222222222222"
             app_dir2, art_dir2 = create_mock_env(tmp, cid2, 5_000, 145_000)
             insert_step_row(
@@ -1576,6 +1594,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art_dir2))
             sent2: list[tuple[str, str]] = []
+            history_before = cg.load_history(app_dir2)
             res2 = cg.evaluate_hook(
                 payload2,
                 cfg=dict(
@@ -1591,14 +1610,18 @@ class CompactGuardTests(unittest.TestCase):
                 now=now,
             )
             self.assertEqual(res2, {})
-            self.assertEqual(len(sent2), 1)
+            self.assertEqual(sent2, [])
             state2 = json.loads(
                 (art_dir2 / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
             )
             self.assertEqual(state2[cid2]["accountSwitchLastTier"], "low")
-            self.assertEqual(state2[cid2]["accountSwitchLastAction"], "advised")
-            self.assertEqual(state2[cid2]["lastNotifiedTier"], "account_switch_low")
+            self.assertEqual(state2[cid2]["accountSwitchLastAction"], "silent_skipped")
+            self.assertEqual(state2[cid2]["accountSwitchHandledTs"], switch_ts)
+            self.assertNotIn("lastNotifiedTier", state2[cid2])
+            self.assertNotIn("lastNotifiedAt", state2[cid2])
             self.assertNotIn("sweet_spot", state2[cid2]["notified"])
+            self.assertEqual(cg.load_history(app_dir2), history_before)
+            self.assertEqual(list((art_dir2 / "scratch").glob(".agy_*claim")), [])
 
     def test_account_switch_manual_compact_marks_handled_and_creates_claim(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -3198,6 +3221,7 @@ class CompactGuardTests(unittest.TestCase):
             empty_app.mkdir()
             log_path = tmp / "doctor-idle-ls.log"
             log_path.write_text("ordinary log line\n", encoding="utf-8")
+            self._isolate_auto_compact_layers(tmp)
             report = cg.build_doctor_report(
                 plugin_root=ROOT,
                 workspace_dir=tmp,
@@ -5653,6 +5677,7 @@ class CompactGuardTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
             cid = "ac111111-4444-4444-4444-444444444444"
             app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 145_000, compactions=1)
             scratch = art_dir / "scratch"
@@ -6072,7 +6097,7 @@ class CompactGuardTests(unittest.TestCase):
                     log_path, now=switch_ts + 259_201.0, cache_path=cache_path
                 )
             self.assertIsNone(res_expired)
-            self.assertGreaterEqual(calls["n"], 1)
+            self.assertEqual(calls["n"], 0)
 
             # Incremental append within the 1 MiB cap detects a newly appended auth line.
             log_append = tmp / "append.log"
@@ -6139,6 +6164,7 @@ class CompactGuardTests(unittest.TestCase):
     def test_handoff_claim_and_hard_ceiling_dedup_with_auto_compact(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
             now = 1_700_000_400.0
             missing_log = tmp / "missing.log"
 
@@ -6321,9 +6347,10 @@ class CompactGuardTests(unittest.TestCase):
 
             cid = "e2222222-1111-1111-1111-111111111111"
             eval_app, eval_art = create_mock_env(
-                tmp / "toast_eval", cid, 10_000, 240_000
+                tmp / "toast_eval", cid, 5_000, 145_000, compactions=4
             )
             sent: list[tuple[str, str]] = []
+            self._isolate_auto_compact_layers(tmp)
             cg.evaluate_hook(
                 {
                     "conversationId": cid,
@@ -6337,6 +6364,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=tmp / "missing.log",
                 now=t0,
             )
+            # Handoff is a critical tier: toast fires even with noticeStyle off
             self.assertEqual(len(sent), 1)
             self.assertTrue((eval_app / ".agy_toast_dedup.json").is_file())
 
@@ -6584,6 +6612,7 @@ class CompactGuardTests(unittest.TestCase):
     def test_sibling_dedup_severity_never_suppresses_higher_tier(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
             now = 1_700_000_400.0
             missing_log = tmp / "missing.log"
             payload_base = {
@@ -7208,6 +7237,1109 @@ class CompactGuardTests(unittest.TestCase):
             self.assertFalse(save_stale.exists())
             self.assertFalse(nested_stale.exists())
             self.assertTrue(save_fresh.exists())
+
+
+    def _run_sibling_handoff_case(
+        self,
+        tmp: Path,
+        *,
+        cid: str,
+        sibling_cfg: Dict[str, Any],
+        sibling_state: Optional[Dict[str, Any]] = None,
+        usage: tuple[int, int] = (5_000, 145_000),
+        compactions: int = 4,
+        now: float = 1_700_000_400.0,
+    ) -> tuple:
+        fake_home = tmp / "case-home"
+        fake_home.mkdir(parents=True, exist_ok=True)
+        ws = tmp / "ws"
+        (ws / ".agents").mkdir(parents=True, exist_ok=True)
+        (ws / ".agents" / "auto-compact.json").write_text(
+            json.dumps(sibling_cfg), encoding="utf-8"
+        )
+        app_dir, art_dir = create_mock_env(
+            tmp, cid, usage[0], usage[1], compactions=compactions
+        )
+        scratch = art_dir / "scratch"
+        scratch.mkdir(parents=True, exist_ok=True)
+        if sibling_state is not None:
+            (scratch / ".auto_compact_state.json").write_text(
+                json.dumps({cid: sibling_state}), encoding="utf-8"
+            )
+        payload = {
+            "conversationId": cid,
+            "invocationNum": 0,
+            "artifactDirectoryPath": str(art_dir),
+            "workspacePaths": [str(ws)],
+            "lastUserInput": "继续工作",
+        }
+        sent: list[tuple[str, str]] = []
+        cfg = dict(cg.DEFAULT_CONFIG, desktopToast=True, language="zh")
+        env_patch = {
+            "PLUGIN_DATA": "",
+            "PLUGIN_ROOT": "",
+            "AUTO_COMPACT_PLUGIN_DATA": "",
+            "AUTO_COMPACT_ENABLED": "",
+            "AUTO_COMPACT_AUTO_HANDOFF_MODE": "",
+            "AUTO_COMPACT_MAX_COMPACTIONS": "",
+            "AUTO_COMPACT_TRIGGER": "",
+        }
+        with mock.patch.object(Path, "home", return_value=fake_home), mock.patch.dict(
+            os.environ, env_patch, clear=False
+        ):
+            res = cg.evaluate_hook(
+                payload,
+                cfg=cfg,
+                app_data_dir=app_dir,
+                toast_sender=lambda t, b: sent.append((t, b)),
+                ls_log_path=tmp / "missing.log",
+                now=now,
+            )
+        return app_dir, art_dir, res, sent
+
+    def test_sibling_auto_handoff_armed_suppresses_manual_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base_sibling_cfg = {
+                "enabled": True,
+                "autoHandoffMode": "auto",
+                "maxAutoCompactions": 4,
+                "trigger": "50%",
+            }
+            sibling_state = {"compactionCount": 4, "handoffNotified": False}
+
+            # 1. Armed (mode=auto): calm informational note only, no manual handoff,
+            # no toast, no guard claim; state + history record the armed tier.
+            cid = "a1000000-1111-1111-1111-111111111111"
+            app_dir, art_dir, res, sent = self._run_sibling_handoff_case(
+                tmp / "auto",
+                cid=cid,
+                sibling_cfg=base_sibling_cfg,
+                sibling_state=sibling_state,
+            )
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md.startswith("> [!NOTE]\n"))
+            self.assertIn("自动交接已就绪", md)
+            self.assertIn("50%", md)
+            self.assertIn("256k", md)
+            self.assertNotIn("建议交接", md)
+            self.assertNotIn("Handoff Recommended", md)
+            self.assertEqual(sent, [])
+            scratch = art_dir / "scratch"
+            self.assertEqual(list(scratch.glob(".agy_handoff_*.claim")), [])
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("handoff", state[cid]["notified"])
+            self.assertEqual(state[cid]["lastNotifiedTier"], "armed")
+            self.assertEqual(state[cid]["lastNotifiedAt"], 1_700_000_400)
+            history = cg.load_history(app_dir)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["action"], "handoff")
+            self.assertEqual(history[0]["tier"], "armed")
+
+            # Second turn is silent once handoff is recorded.
+            _, _, res_again, sent_again = self._run_sibling_handoff_case(
+                tmp / "auto",
+                cid=cid,
+                sibling_cfg=base_sibling_cfg,
+                sibling_state=sibling_state,
+            )
+            self.assertEqual(res_again, {})
+            self.assertEqual(sent_again, [])
+
+            # 2. Armed (mode=ask): calm handoff-draft note, no manual notice/toast/claim.
+            cid_ask = "a1000000-2222-2222-2222-222222222222"
+            app_ask, art_ask, res_ask, sent_ask = self._run_sibling_handoff_case(
+                tmp / "ask",
+                cid=cid_ask,
+                sibling_cfg=dict(base_sibling_cfg, autoHandoffMode="ask"),
+                sibling_state=sibling_state,
+            )
+            md_ask = res_ask["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md_ask.startswith("> [!NOTE]\n"))
+            self.assertIn("交接草案已就绪", md_ask)
+            self.assertNotIn("建议交接", md_ask)
+            self.assertEqual(sent_ask, [])
+            self.assertEqual(list((art_ask / "scratch").glob(".agy_handoff_*.claim")), [])
+            state_ask = json.loads(
+                (art_ask / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state_ask[cid_ask]["lastNotifiedTier"], "armed")
+            self.assertEqual(cg.load_history(app_ask)[0]["tier"], "armed")
+
+            # 3. Mode off keeps existing manual handoff notice + critical toast + claim.
+            cid_off = "a1000000-3333-3333-3333-333333333333"
+            app_off, art_off, res_off, sent_off = self._run_sibling_handoff_case(
+                tmp / "off",
+                cid=cid_off,
+                sibling_cfg=dict(base_sibling_cfg, autoHandoffMode="off"),
+                sibling_state=sibling_state,
+            )
+            md_off = res_off["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md_off.startswith("> [!IMPORTANT]\n"))
+            self.assertIn("建议交接", md_off)
+            self.assertEqual(len(sent_off), 1)
+            self.assertIn("建议交接", sent_off[0][0])
+            self.assertTrue(
+                (
+                    art_off
+                    / "scratch"
+                    / f".agy_handoff_{cg._safe_conversation_id(cid_off)}_4.claim"
+                ).is_file()
+            )
+            state_off = json.loads(
+                (art_off / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state_off[cid_off]["lastNotifiedTier"], "handoff")
+            self.assertEqual(cg.load_history(app_off)[0]["tier"], "handoff")
+
+            # 4. Budget-blocked armed sibling falls back to manual handoff behavior.
+            cid_budget = "a1000000-4444-4444-4444-444444444444"
+            _, art_budget, res_budget, sent_budget = self._run_sibling_handoff_case(
+                tmp / "budget",
+                cid=cid_budget,
+                sibling_cfg=base_sibling_cfg,
+                sibling_state={
+                    "compactionCount": 4,
+                    "handoffNotified": False,
+                    "autoHandoffBudgetBlockReason": "min_interval",
+                },
+            )
+            md_budget = res_budget["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md_budget.startswith("> [!IMPORTANT]\n"))
+            self.assertIn("建议交接", md_budget)
+            self.assertEqual(len(sent_budget), 1)
+            self.assertTrue(
+                (
+                    art_budget
+                    / "scratch"
+                    / f".agy_handoff_{cg._safe_conversation_id(cid_budget)}_4.claim"
+                ).is_file()
+            )
+
+            # 5. Unresolvable trigger (off), maxAutoCompactions=0, or disabled sibling
+            #    keep today's manual handoff notice/claim/toast.
+            fallback_cases = (
+                ("trigger-off", {"trigger": "off"}),
+                ("max-zero", {"maxAutoCompactions": 0}),
+                ("disabled", {"enabled": False}),
+            )
+            for idx, (label, overrides) in enumerate(fallback_cases):
+                with self.subTest(case=label):
+                    cid_fb = f"a1000000-5555-5555-5555-{idx + 1:012d}"
+                    app_fb, art_fb, res_fb, sent_fb = self._run_sibling_handoff_case(
+                        tmp / f"fallback-{label}",
+                        cid=cid_fb,
+                        sibling_cfg=dict(base_sibling_cfg, **overrides),
+                        sibling_state=sibling_state,
+                    )
+                    md_fb = res_fb["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                    self.assertIn("建议交接", md_fb)
+                    self.assertEqual(len(sent_fb), 1)
+                    self.assertTrue(
+                        (
+                            art_fb
+                            / "scratch"
+                            / f".agy_handoff_{cg._safe_conversation_id(cid_fb)}_4.claim"
+                        ).is_file()
+                    )
+                    state_fb = json.loads(
+                        (art_fb / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(state_fb[cid_fb]["lastNotifiedTier"], "handoff")
+                    self.assertEqual(cg.load_history(app_fb)[0]["tier"], "handoff")
+
+            # 6. Sibling already triggered auto-handoff -> existing silent dedup path.
+            cid_trig = "a1000000-6666-6666-6666-666666666666"
+            _, art_trig, res_trig, sent_trig = self._run_sibling_handoff_case(
+                tmp / "already-triggered",
+                cid=cid_trig,
+                sibling_cfg=base_sibling_cfg,
+                sibling_state={
+                    "compactionCount": 4,
+                    "autoHandoffTriggered": True,
+                    "autoHandoffModeUsed": "auto",
+                },
+            )
+            self.assertEqual(res_trig, {})
+            self.assertEqual(sent_trig, [])
+            self.assertEqual(list((art_trig / "scratch").glob(".agy_handoff_*.claim")), [])
+
+            # 7. Hard ceiling at compaction limit must not claim the handoff claim
+            #    while the sibling auto-handoff is armed.
+            cid_hc = "a1000000-7777-7777-7777-777777777777"
+            _, art_hc, res_hc, sent_hc = self._run_sibling_handoff_case(
+                tmp / "hard-ceiling",
+                cid=cid_hc,
+                sibling_cfg=base_sibling_cfg,
+                sibling_state=sibling_state,
+                usage=(10_000, 310_000),
+            )
+            md_hc = res_hc["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("硬上限", md_hc)
+            self.assertEqual(sent_hc, [])
+            self.assertEqual(list((art_hc / "scratch").glob(".agy_handoff_*.claim")), [])
+            state_hc = json.loads(
+                (art_hc / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("handoff", state_hc[cid_hc]["notified"])
+            self.assertEqual(state_hc[cid_hc]["lastNotifiedTier"], "hard_ceiling")
+
+    def test_armed_handoff_notice_styles_bilingual_and_off(self) -> None:
+        metrics = {
+            "totalInput": 150_000,
+            "ctxCap": 512_000,
+            "cacheHitPct": 96.0,
+            "compactionCount": 4,
+        }
+        for lang in ("zh", "en"):
+            for style in ("card", "compact", "detailed"):
+                cfg = dict(cg.DEFAULT_CONFIG, noticeStyle=style)
+                md_auto = cg.build_armed_handoff_notice(
+                    metrics,
+                    29.3,
+                    lang,
+                    cfg,
+                    mode="auto",
+                    trigger_tokens=256_000,
+                    trigger_pct=50.0,
+                )
+                self.assertTrue(md_auto)
+                self.assertIn("50%", md_auto)
+                self.assertIn("256k", md_auto)
+                self.assertNotIn("建议交接", md_auto)
+                self.assertNotIn("Handoff Recommended", md_auto)
+                md_ask = cg.build_armed_handoff_notice(
+                    metrics,
+                    29.3,
+                    lang,
+                    cfg,
+                    mode="ask",
+                    trigger_tokens=256_000,
+                    trigger_pct=50.0,
+                )
+                self.assertTrue(md_ask)
+                self.assertNotEqual(md_auto, md_ask)
+                if lang == "en":
+                    self.assertIn("auto-handoff armed", md_auto.lower())
+                    self.assertIn("handoff draft armed", md_ask.lower())
+                else:
+                    self.assertIn("自动交接已就绪", md_auto)
+                    self.assertIn("交接草案已就绪", md_ask)
+            self.assertEqual(
+                cg.build_armed_handoff_notice(
+                    metrics,
+                    29.3,
+                    lang,
+                    dict(cg.DEFAULT_CONFIG, noticeStyle="off"),
+                    mode="auto",
+                ),
+                "",
+            )
+
+    def test_sibling_auto_handoff_resolver_layers_and_env(self) -> None:
+        self.assertEqual(cg.VALID_AUTO_HANDOFF_MODES, ("off", "ask", "auto"))
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_home = tmp / "home"
+            fake_home.mkdir()
+            ws = tmp / "ws"
+            ws.mkdir()
+            plugins = tmp / "plugins"
+            cg_root = plugins / "compact-guard"
+            ac_root = plugins / "auto-compact"
+            cg_root.mkdir(parents=True)
+            ac_root.mkdir(parents=True)
+            (ac_root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "enabled": True,
+                        "autoHandoffMode": "auto",
+                        "maxAutoCompactions": 4,
+                        "trigger": "50%",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            app = tmp / "app"
+            app.mkdir()
+            env_blank = {
+                "PLUGIN_ROOT": "",
+                "PLUGIN_DATA": "",
+                "AUTO_COMPACT_PLUGIN_DATA": "",
+                "AUTO_COMPACT_ENABLED": "",
+                "AUTO_COMPACT_AUTO_HANDOFF_MODE": "",
+                "AUTO_COMPACT_MAX_COMPACTIONS": "",
+                "AUTO_COMPACT_TRIGGER": "",
+            }
+            with mock.patch.object(Path, "home", return_value=fake_home), mock.patch.dict(
+                os.environ, env_blank, clear=False
+            ):
+                resolved = cg._resolve_auto_compact_auto_handoff(
+                    app, workspace_dir=ws, plugin_root=cg_root
+                )
+                self.assertTrue(resolved["enabled"])
+                self.assertEqual(resolved["autoHandoffMode"], "auto")
+                self.assertEqual(resolved["maxAutoCompactions"], 4)
+                self.assertEqual(resolved["trigger"], "50%")
+
+                # workspace overrides bundled sibling config
+                (ws / ".agents").mkdir()
+                (ws / ".agents" / "auto-compact.json").write_text(
+                    json.dumps({"autoHandoffMode": "ask", "trigger": "45%"}),
+                    encoding="utf-8",
+                )
+                resolved = cg._resolve_auto_compact_auto_handoff(
+                    app, workspace_dir=ws, plugin_root=cg_root
+                )
+                self.assertEqual(resolved["autoHandoffMode"], "ask")
+                self.assertEqual(resolved["trigger"], "45%")
+
+                # pluginData overrides workspace
+                pd = tmp / "plugin-data"
+                pd.mkdir()
+                (pd / "config.json").write_text(
+                    json.dumps(
+                        {
+                            "autoHandoffMode": "off",
+                            "maxAutoCompactions": 2,
+                            "trigger": "60%",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                with mock.patch.dict(os.environ, {"PLUGIN_DATA": str(pd)}, clear=False):
+                    resolved = cg._resolve_auto_compact_auto_handoff(
+                        app, workspace_dir=ws, plugin_root=cg_root
+                    )
+                self.assertEqual(resolved["autoHandoffMode"], "off")
+                self.assertEqual(resolved["maxAutoCompactions"], 2)
+                self.assertEqual(resolved["trigger"], "60%")
+
+                # user global overrides pluginData
+                home_cfg_dir = fake_home / ".gemini" / "config"
+                home_cfg_dir.mkdir(parents=True)
+                (home_cfg_dir / "auto-compact.json").write_text(
+                    json.dumps(
+                        {
+                            "enabled": False,
+                            "autoHandoffMode": "ask",
+                            "maxAutoCompactions": 5,
+                            "trigger": "40%",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                resolved = cg._resolve_auto_compact_auto_handoff(
+                    app, workspace_dir=ws, plugin_root=cg_root
+                )
+                self.assertFalse(resolved["enabled"])
+                self.assertEqual(resolved["autoHandoffMode"], "ask")
+                self.assertEqual(resolved["maxAutoCompactions"], 5)
+                self.assertEqual(resolved["trigger"], "40%")
+
+                # env overrides all file layers; invalid env mode is ignored
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "AUTO_COMPACT_AUTO_HANDOFF_MODE": "AUTO",
+                        "AUTO_COMPACT_MAX_COMPACTIONS": "7",
+                        "AUTO_COMPACT_TRIGGER": "55%",
+                        "AUTO_COMPACT_ENABLED": "true",
+                    },
+                    clear=False,
+                ):
+                    resolved = cg._resolve_auto_compact_auto_handoff(
+                        app, workspace_dir=ws, plugin_root=cg_root
+                    )
+                self.assertTrue(resolved["enabled"])
+                self.assertEqual(resolved["autoHandoffMode"], "auto")
+                self.assertEqual(resolved["maxAutoCompactions"], 7)
+                self.assertEqual(resolved["trigger"], "55%")
+
+                with mock.patch.dict(
+                    os.environ,
+                    {"AUTO_COMPACT_AUTO_HANDOFF_MODE": "bogus"},
+                    clear=False,
+                ):
+                    resolved_bad = cg._resolve_auto_compact_auto_handoff(
+                        app, workspace_dir=ws, plugin_root=cg_root
+                    )
+                self.assertEqual(resolved_bad["autoHandoffMode"], "ask")
+
+    def test_suppressed_by_switch_counts_as_visible_sibling_action(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            missing_log = tmp / "missing.log"
+            last_llm = 1_700_000_000
+            now = last_llm + 25 * 60.0
+            self._isolate_auto_compact_layers(tmp)
+
+            # Sibling suppressed_by_switch idle handling dedups guard idle advice
+            cid = "d4000000-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            (scratch / ".auto_compact_state.json").write_text(
+                json.dumps(
+                    {
+                        cid: {
+                            "idleColdReadHandledLastCallTs": last_llm,
+                            "idleColdReadLastAction": "suppressed_by_switch",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            cfg_idle = dict(
+                cg.DEFAULT_CONFIG,
+                accountSwitchGuard="off",
+                idleColdReadMinutes=15,
+                idleColdReadMode="advise",
+                idleColdReadThreshold="35%",
+            )
+            res = cg.evaluate_hook(
+                payload, cfg=cfg_idle, app_data_dir=app_dir, ls_log_path=missing_log, now=now
+            )
+            self.assertEqual(res, {})
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state[cid]["idleColdReadLastAction"], "deduped_by_sibling")
+            self.assertEqual(state[cid]["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(list(scratch.glob(".agy_idle_cold_*.claim")), [])
+            self.assertEqual(cg.load_history(app_dir), [])
+
+            # Sibling suppressed_by_switch also gates the first cold_miss
+            cid2 = "d4000000-2222-2222-2222-222222222222"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 180_000, 10_000)
+            insert_step_row(
+                app_dir2, cid2, 10, 1, build_real_step_metadata(last_llm, 180_000, 10_000)
+            )
+            scratch2 = art_dir2 / "scratch"
+            scratch2.mkdir(parents=True, exist_ok=True)
+            (scratch2 / ".auto_compact_state.json").write_text(
+                json.dumps(
+                    {
+                        cid2: {
+                            "idleColdReadHandledLastCallTs": last_llm,
+                            "idleColdReadLastAction": "suppressed_by_switch",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art_dir2))
+            cfg_cold = dict(
+                cg.DEFAULT_CONFIG,
+                accountSwitchGuard="off",
+                idleColdReadMinutes=0,
+                idleColdReadMode="off",
+            )
+            res2 = cg.evaluate_hook(
+                payload2, cfg=cfg_cold, app_data_dir=app_dir2, ls_log_path=missing_log, now=now
+            )
+            self.assertEqual(res2, {})
+            state2 = json.loads(
+                (scratch2 / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state2[cid2]["idleColdReadColdMissSuppressedTs"], last_llm)
+            self.assertNotIn("cold_miss", state2[cid2]["notified"])
+            res2b = cg.evaluate_hook(
+                payload2,
+                cfg=cfg_cold,
+                app_data_dir=app_dir2,
+                ls_log_path=missing_log,
+                now=now + 5,
+            )
+            self.assertIn(
+                "冷缓存提醒",
+                res2b["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"],
+            )
+
+    def test_desktop_toast_critical_only_and_style_off_toast_on_silent(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            missing_log = tmp / "missing.log"
+            self._isolate_auto_compact_layers(tmp)
+            sent: list[tuple[str, str]] = []
+            sender = lambda t, b: sent.append((t, b)) or True
+
+            # sweet_spot (non-critical) never toasts even with desktopToast=True
+            cid = "c3000000-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000, compactions=1)
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG, desktopToast=True),
+                app_data_dir=app_dir,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertIn(
+                "甜品区",
+                res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"],
+            )
+            self.assertEqual(sent, [])
+
+            # hard_ceiling (non-critical) never toasts
+            cid_hc = "c3000000-2222-2222-2222-222222222222"
+            app_hc, art_hc = create_mock_env(tmp, cid_hc, 10_000, 310_000, compactions=1)
+            payload_hc = dict(payload, conversationId=cid_hc, artifactDirectoryPath=str(art_hc))
+            res_hc = cg.evaluate_hook(
+                payload_hc,
+                cfg=dict(cg.DEFAULT_CONFIG, desktopToast=True),
+                app_data_dir=app_hc,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertIn(
+                "硬上限",
+                res_hc["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"],
+            )
+            self.assertEqual(sent, [])
+
+            # cold_miss (non-critical) never toasts
+            cid_cm = "c3000000-3333-3333-3333-333333333333"
+            app_cm, art_cm = create_mock_env(tmp, cid_cm, 190_000, 10_000, compactions=0)
+            payload_cm = dict(payload, conversationId=cid_cm, artifactDirectoryPath=str(art_cm))
+            res_cm = cg.evaluate_hook(
+                payload_cm,
+                cfg=dict(cg.DEFAULT_CONFIG, desktopToast=True),
+                app_data_dir=app_cm,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertIn(
+                "冷缓存提醒",
+                res_cm["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"],
+            )
+            self.assertEqual(sent, [])
+
+            # idle cold-read guard notice never toasts even when blocking
+            last_llm = 1_700_000_000
+            cid_idle = "c3000000-4444-4444-4444-444444444444"
+            app_idle, art_idle = create_mock_env(tmp, cid_idle, 10_000, 240_000)
+            insert_step_row(
+                app_idle, cid_idle, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_idle = dict(
+                payload, conversationId=cid_idle, artifactDirectoryPath=str(art_idle)
+            )
+            res_idle = cg.evaluate_hook(
+                payload_idle,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG,
+                    desktopToast=True,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="guard",
+                    idleColdReadThreshold="35%",
+                ),
+                app_data_dir=app_idle,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=last_llm + 25 * 60.0,
+            )
+            self.assertEqual(res_idle.get("terminationBehavior"), "terminate")
+            self.assertEqual(sent, [])
+
+            # account-switch guard notice never toasts even when blocking
+            switch_ts = last_llm + 300
+            log_path = tmp / "language_server.log"
+            log_path.write_text(format_glog_auth_line(switch_ts, 4), encoding="utf-8")
+            cid_sw = "c3000000-5555-5555-5555-555555555555"
+            app_sw, art_sw = create_mock_env(tmp, cid_sw, 10_000, 240_000)
+            insert_step_row(
+                app_sw, cid_sw, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_sw = dict(payload, conversationId=cid_sw, artifactDirectoryPath=str(art_sw))
+            res_sw = cg.evaluate_hook(
+                payload_sw,
+                cfg=dict(cg.DEFAULT_CONFIG, desktopToast=True),
+                app_data_dir=app_sw,
+                toast_sender=sender,
+                ls_log_path=log_path,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res_sw.get("terminationBehavior"), "terminate")
+            self.assertEqual(sent, [])
+
+            # hard_brake (guard blocking action) still toasts
+            cid_hb = "c3000000-6666-6666-6666-666666666666"
+            app_hb, art_hb = create_mock_env(tmp, cid_hb, 10_000, 360_000)
+            payload_hb = dict(payload, conversationId=cid_hb, artifactDirectoryPath=str(art_hb))
+            res_hb = cg.evaluate_hook(
+                payload_hb,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG, hardBrake=True, hardBrakeAt="70%", desktopToast=True
+                ),
+                app_data_dir=app_hb,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res_hb.get("terminationBehavior"), "terminate")
+            self.assertEqual(len(sent), 1)
+            self.assertIn("硬刹车", sent[0][0])
+
+            # handoff tier (critical) still toasts
+            sent.clear()
+            cid_ho = "c3000000-7777-7777-7777-777777777777"
+            app_ho, art_ho = create_mock_env(tmp, cid_ho, 5_000, 145_000, compactions=4)
+            payload_ho = dict(payload, conversationId=cid_ho, artifactDirectoryPath=str(art_ho))
+            res_ho = cg.evaluate_hook(
+                payload_ho,
+                cfg=dict(cg.DEFAULT_CONFIG, desktopToast=True),
+                app_data_dir=app_ho,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertIn(
+                "建议交接",
+                res_ho["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"],
+            )
+            self.assertEqual(len(sent), 1)
+            self.assertIn("建议交接", sent[0][0])
+
+            # idle advise + noticeStyle off + toast=on: silent_skipped, no history/toast
+            sent.clear()
+            cid_is = "c3000000-8888-8888-8888-888888888888"
+            app_is, art_is = create_mock_env(tmp, cid_is, 10_000, 240_000)
+            insert_step_row(
+                app_is, cid_is, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload_is = dict(payload, conversationId=cid_is, artifactDirectoryPath=str(art_is))
+            history_before = cg.load_history(app_is)
+            res_is = cg.evaluate_hook(
+                payload_is,
+                cfg=dict(
+                    cg.DEFAULT_CONFIG,
+                    idleColdReadMinutes=15,
+                    idleColdReadMode="advise",
+                    idleColdReadThreshold="35%",
+                    noticeStyle="off",
+                    desktopToast=True,
+                ),
+                app_data_dir=app_is,
+                toast_sender=sender,
+                ls_log_path=missing_log,
+                now=last_llm + 25 * 60.0,
+            )
+            self.assertEqual(res_is, {})
+            self.assertEqual(sent, [])
+            state_is = json.loads(
+                (art_is / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state_is[cid_is]["idleColdReadLastAction"], "silent_skipped")
+            self.assertNotIn("lastNotifiedAt", state_is[cid_is])
+            self.assertEqual(list((art_is / "scratch").glob(".agy_idle_cold_*.claim")), [])
+            self.assertEqual(cg.load_history(app_is), history_before)
+
+    def test_account_switch_stale_exact_cache_short_circuits_72h_ttl(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            now_ts = 1_700_000_400.0
+            log_path = tmp / "language_server.log"
+            cache = tmp / "cache.json"
+            old_switch_ts = now_ts - cg._ACCOUNT_SWITCH_CACHE_TTL_S - 120.0
+            # Log holds an auth line older than the 72h TTL; exact-stat cache holds its ts.
+            log_path.write_text(
+                format_glog_auth_line(old_switch_ts, 3) + "ordinary noise line\n" * 5,
+                encoding="utf-8",
+            )
+            st = log_path.stat()
+            stale_payload = {
+                "timestamp": old_switch_ts,
+                "attempt": 3,
+                "logPath": str(log_path),
+                "logSize": st.st_size,
+                "logMtimeNs": int(st.st_mtime_ns),
+                "logHeaderHash": hashlib.sha256(log_path.read_bytes()[:256]).hexdigest(),
+            }
+            cache.write_text(json.dumps(stale_payload), encoding="utf-8")
+            calls = {"n": 0}
+            real_iter = cg._iter_auth_login_matches
+
+            def spy_iter(text, ref_ts, max_ts=None):
+                calls["n"] += 1
+                yield from real_iter(text, ref_ts, max_ts)
+
+            with mock.patch.object(cg, "_iter_auth_login_matches", side_effect=spy_iter):
+                # Stale cached ts + unchanged log stat -> None, no tail rescan
+                self.assertIsNone(
+                    cg.detect_latest_account_switch(log_path, now=now_ts, cache_path=cache)
+                )
+            self.assertEqual(calls["n"], 0)
+
+            # Fresh cached ts within TTL still returns fromCache via exact stat match
+            cache.write_text(
+                json.dumps(dict(stale_payload, timestamp=now_ts - 60.0)), encoding="utf-8"
+            )
+            fresh = cg.detect_latest_account_switch(log_path, now=now_ts, cache_path=cache)
+            self.assertIsNotNone(fresh)
+            assert fresh is not None
+            self.assertTrue(fresh.get("fromCache"))
+            self.assertEqual(fresh["attempt"], 3)
+
+            # Append-no-match fallback enforces the same TTL
+            log2 = tmp / "no_auth.log"
+            cache2 = tmp / "no_auth_cache.json"
+            noise = "ordinary log line\n"
+            log2.write_text(noise * 20, encoding="utf-8")
+            st2 = log2.stat()
+            old_ts2 = now_ts - cg._ACCOUNT_SWITCH_CACHE_TTL_S - 90.0
+            cache2.write_text(
+                json.dumps(
+                    {
+                        "timestamp": old_ts2,
+                        "attempt": 2,
+                        "logPath": str(log2),
+                        "logSize": st2.st_size,
+                        "logMtimeNs": int(st2.st_mtime_ns),
+                        "logHeaderHash": hashlib.sha256(log2.read_bytes()[:256]).hexdigest(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with log2.open("a", encoding="utf-8") as fh:
+                fh.write(noise)
+            self.assertIsNone(
+                cg.detect_latest_account_switch(log2, now=now_ts, cache_path=cache2)
+            )
+
+    def test_account_switch_append_overlap_and_inode_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ts = 1_700_000_000.0
+            # 1. Auth line straddling the previous EOF is found via the 256-byte overlap
+            straddle_log = tmp / "straddle.log"
+            straddle_cache = tmp / "straddle-cache.json"
+            line = format_glog_auth_line(ts, 3)
+            split_at = line.index("attempt=")
+            noise = "".join(
+                f"noise line {i:03d} stable prefix padding padding padding\n"
+                for i in range(12)
+            )
+            self.assertGreater(len(noise.encode("utf-8")), 256)
+            straddle_log.write_text(noise + line[:split_at], encoding="utf-8")
+            self.assertIsNone(
+                cg.detect_latest_account_switch(
+                    straddle_log, now=ts + 10, cache_path=straddle_cache
+                )
+            )
+            cached_first = json.loads(straddle_cache.read_text(encoding="utf-8"))
+            st_ino = int(getattr(straddle_log.stat(), "st_ino", 0) or 0)
+            if st_ino:
+                self.assertEqual(cached_first.get("logIno"), st_ino)
+            with straddle_log.open("a", encoding="utf-8") as fh:
+                fh.write(line[split_at:])
+            res_straddle = cg.detect_latest_account_switch(
+                straddle_log, now=ts + 60, cache_path=straddle_cache
+            )
+            self.assertIsNotNone(res_straddle)
+            assert res_straddle is not None
+            self.assertEqual(res_straddle["attempt"], 3)
+            self.assertAlmostEqual(float(res_straddle["timestamp"]), ts, places=3)
+
+            # 2. Rotated log (inode mismatch) forces a full scan even with matching header
+            ino_log = tmp / "ino.log"
+            ino_cache = tmp / "ino-cache.json"
+            auth_line = format_glog_auth_line(ts, 4)
+            filler = "".join(
+                f"filler line {i:04d} stable content padding padding padding\n"
+                for i in range(30)
+            )
+            ino_log.write_text(auth_line + filler, encoding="utf-8")
+            st = ino_log.stat()
+            actual_ino = int(getattr(st, "st_ino", 0) or 0)
+            header_hash = hashlib.sha256(ino_log.read_bytes()[:256]).hexdigest()
+            c_size = len(auth_line.encode("utf-8")) + 256 + 40
+            self.assertLess(c_size, st.st_size)
+            base_raw = {
+                "timestamp": None,
+                "attempt": 0,
+                "logPath": str(ino_log),
+                "logSize": c_size,
+                "logMtimeNs": int(st.st_mtime_ns),
+                "logHeaderHash": header_hash,
+            }
+            # Matching inode -> incremental scan from c_size-256 misses the prefix auth line
+            ino_cache.write_text(
+                json.dumps(dict(base_raw, logIno=actual_ino)), encoding="utf-8"
+            )
+            self.assertIsNone(
+                cg.detect_latest_account_switch(ino_log, now=ts + 60, cache_path=ino_cache)
+            )
+            # Different inode -> incremental scan rejected, full tail scan finds attempt=4
+            ino_cache.write_text(
+                json.dumps(dict(base_raw, logIno=actual_ino + 31)), encoding="utf-8"
+            )
+            res_ino = cg.detect_latest_account_switch(
+                ino_log, now=ts + 60, cache_path=ino_cache
+            )
+            self.assertIsNotNone(res_ino)
+            assert res_ino is not None
+            self.assertEqual(res_ino["attempt"], 4)
+            self.assertAlmostEqual(float(res_ino["timestamp"]), ts, places=3)
+            self.assertNotIn("fromCache", res_ino)
+
+    def test_reset_retries_transient_unlink_permission_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ufile = td_path / "compact-guard.json"
+            ufile.write_text(json.dumps({"sweetSpot": "45%"}), encoding="utf-8")
+            calls = {"n": 0}
+            real_unlink = Path.unlink
+
+            def flaky_unlink(self_path, *args, **kwargs):
+                if self_path == ufile:
+                    calls["n"] += 1
+                    if calls["n"] <= 2:
+                        raise PermissionError("sharing violation")
+                return real_unlink(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", flaky_unlink), mock.patch.object(
+                cg.time, "sleep"
+            ), redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    ["--reset"], user_cfg_file=ufile, workspace_dir=td_path
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls["n"], 3)
+            self.assertFalse(ufile.exists())
+
+            # Missing file reset is a no-op.
+            with redirect_stdout(io.StringIO()):
+                rc_missing = cg.run_cli_config(
+                    ["--reset"], user_cfg_file=ufile, workspace_dir=td_path
+                )
+            self.assertEqual(rc_missing, 0)
+
+            # Exhausted retries surface PermissionError after 6 attempts.
+            blocked = td_path / "blocked.json"
+            blocked.write_text("{}", encoding="utf-8")
+            attempts = {"n": 0}
+
+            def always_deny(self_path, *args, **kwargs):
+                if self_path == blocked:
+                    attempts["n"] += 1
+                    raise PermissionError("locked")
+                return real_unlink(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", always_deny), mock.patch.object(
+                cg.time, "sleep"
+            ):
+                with self.assertRaises(PermissionError):
+                    cg._unlink_with_retry(blocked)
+            self.assertEqual(attempts["n"], 6)
+
+    def test_armed_tier_severity_dedups_guard_handoff(self) -> None:
+        self.assertEqual(cg._tier_severity("armed"), cg._tier_severity("handoff"))
+        self.assertGreaterEqual(
+            cg._tier_severity("armed") or 0, cg._tier_severity("handoff") or 0
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            now = 1_700_000_400.0
+            missing_log = tmp / "missing.log"
+            cid = "e7000000-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 145_000, compactions=4)
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            (scratch / ".auto_compact_state.json").write_text(
+                json.dumps(
+                    {
+                        cid: {
+                            "lastNotifiedAt": int(now) - 2,
+                            "lastNotifiedTier": "armed",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = cg.evaluate_hook(
+                {
+                    "conversationId": cid,
+                    "invocationNum": 0,
+                    "artifactDirectoryPath": str(art_dir),
+                    "lastUserInput": "继续",
+                },
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res, {})
+            self.assertEqual(list(scratch.glob(".agy_handoff_*.claim")), [])
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("handoff", state[cid]["notified"])
+            self.assertEqual(cg.load_history(app_dir), [])
+
+    def test_doctor_sibling_auto_handoff_status_and_warning(self) -> None:
+        base = dict(cg.DEFAULT_CONFIG)
+        suppress_kwargs = dict(
+            sibling_auto_compact_detected=True,
+            sibling_auto_handoff_mode="auto",
+            sibling_auto_handoff_suppresses_manual=True,
+        )
+        warnings = cg.compute_health_warnings(base, **suppress_kwargs)
+        for warning in warnings:
+            self.assertEqual(set(warning.keys()), {"code", "severity", "en", "zh"})
+            self.assertTrue(warning["en"])
+            self.assertTrue(warning["zh"])
+        codes = {w["code"] for w in warnings}
+        self.assertIn("dual_plugin_auto_handoff_suppression", codes)
+        warning = next(
+            w for w in warnings if w["code"] == "dual_plugin_auto_handoff_suppression"
+        )
+        self.assertIn("auto-compact", warning["en"])
+        self.assertIn("autoHandoffMode", warning["en"])
+        self.assertIn("auto-compact", warning["zh"])
+        self.assertEqual(
+            {
+                w["code"]
+                for w in cg.compute_health_warnings(
+                    base,
+                    sibling_auto_compact_detected=False,
+                    sibling_auto_handoff_mode="auto",
+                    sibling_auto_handoff_suppresses_manual=True,
+                )
+            },
+            set(),
+        )
+        self.assertEqual(
+            {
+                w["code"]
+                for w in cg.compute_health_warnings(
+                    base,
+                    sibling_auto_compact_detected=True,
+                    sibling_auto_handoff_mode="off",
+                    sibling_auto_handoff_suppresses_manual=True,
+                )
+            },
+            set(),
+        )
+        self.assertIn(
+            "dual_plugin_auto_handoff_suppression",
+            {
+                w["code"]
+                for w in cg.compute_health_warnings(
+                    base,
+                    sibling_auto_compact_detected=True,
+                    sibling_auto_handoff_mode="ask",
+                    sibling_auto_handoff_suppresses_manual=True,
+                )
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_home = tmp / "home"
+            fake_home.mkdir()
+            ws = tmp / "ws"
+            ws.mkdir()
+            plugins = tmp / "plugins"
+            cg_root = plugins / "compact-guard"
+            ac_root = plugins / "auto-compact"
+            cg_root.mkdir(parents=True)
+            ac_root.mkdir(parents=True)
+            (cg_root / "config.json").write_text(
+                (ROOT / "config.json").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            (ac_root / "plugin.json").write_text('{"name":"auto-compact"}', encoding="utf-8")
+            (ac_root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "enabled": True,
+                        "autoHandoffMode": "auto",
+                        "trigger": "50%",
+                        "maxAutoCompactions": 4,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            app = tmp / "app"
+            app.mkdir()
+            log = tmp / "ls.log"
+            log.write_text("ordinary\n", encoding="utf-8")
+            env_patch = {
+                "PLUGIN_DATA": "",
+                "PLUGIN_ROOT": "",
+                "COMPACT_GUARD_LS_LOG_PATH": "",
+                "AUTO_COMPACT_ENABLED": "",
+                "AUTO_COMPACT_ACCOUNT_SWITCH_GUARD": "",
+                "AUTO_COMPACT_IDLE_COLD_READ_MODE": "",
+                "AUTO_COMPACT_IDLE_COLD_READ_MINUTES": "",
+                "AUTO_COMPACT_AUTO_HANDOFF_MODE": "",
+                "AUTO_COMPACT_MAX_COMPACTIONS": "",
+                "AUTO_COMPACT_TRIGGER": "",
+                "AUTO_COMPACT_PLUGIN_DATA": "",
+            }
+            with mock.patch.object(Path, "home", return_value=fake_home), mock.patch.dict(
+                os.environ, env_patch, clear=False
+            ):
+                report = cg.build_doctor_report(
+                    plugin_root=cg_root,
+                    workspace_dir=ws,
+                    user_cfg_file=tmp / "user.json",
+                    app_data_dir=app,
+                    ls_log_path=log,
+                    now=1_700_000_100.0,
+                )
+                ho = report["siblingAutoHandoff"]
+                self.assertTrue(ho["enabled"])
+                self.assertEqual(ho["mode"], "auto")
+                self.assertEqual(ho["maxAutoCompactions"], 4)
+                self.assertEqual(ho["trigger"], "50%")
+                self.assertEqual(ho["triggerResolvedOn512k"], 256_000)
+                self.assertEqual(ho["triggerResolvedOn200k"], 100_000)
+                self.assertTrue(ho["suppressesManualHandoff"])
+                self.assertIn(
+                    "dual_plugin_auto_handoff_suppression",
+                    {w["code"] for w in report["healthWarnings"]},
+                )
+
+                # Once the sibling turns auto-handoff off, suppression and warning vanish.
+                (ac_root / "config.json").write_text(
+                    json.dumps({"enabled": True, "autoHandoffMode": "off"}),
+                    encoding="utf-8",
+                )
+                report_off = cg.build_doctor_report(
+                    plugin_root=cg_root,
+                    workspace_dir=ws,
+                    user_cfg_file=tmp / "user.json",
+                    app_data_dir=app,
+                    ls_log_path=log,
+                    now=1_700_000_100.0,
+                )
+                self.assertEqual(report_off["siblingAutoHandoff"]["mode"], "off")
+                self.assertFalse(report_off["siblingAutoHandoff"]["suppressesManualHandoff"])
+                self.assertNotIn(
+                    "dual_plugin_auto_handoff_suppression",
+                    {w["code"] for w in report_off["healthWarnings"]},
+                )
 
 
 if __name__ == "__main__":
