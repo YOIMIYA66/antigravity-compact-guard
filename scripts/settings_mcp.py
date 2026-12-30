@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.6.2).
+"""Compact Guard Settings MCP App server (v1.6.3).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -26,7 +26,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -100,7 +100,7 @@ _PREVIEW_TIER_METRICS = {
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.6.2",
+    "description": "Visual settings panel for Compact Guard v1.6.3",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -149,7 +149,11 @@ TOOLS: List[Dict[str, Any]] = [
                 "cwd": {
                     "type": "string",
                     "description": "Optional workspace directory path for reading workspace-level overrides.",
-                }
+                },
+                "includeDoctor": {
+                    "type": "boolean",
+                    "description": "Set false to skip rescanning recent conversations and history for a fast settings refresh; defaults to true.",
+                },
             },
             "additionalProperties": False,
         },
@@ -847,6 +851,7 @@ def build_state_snapshot(
         "modelOverrideKeys": list(cg._MODEL_OVERRIDE_KEYS),
         "lowerLayerModelKeys": lower_layer_model_keys,
         "doctor": doctor,
+        "doctorDeferred": not include_doctor,
         "idleColdReadStatus": doctor.get("idleColdReadStatus"),
         "recentHistory": doctor.get("recentHistory", []),
         "historySummary": doctor.get("historySummary"),
@@ -898,8 +903,21 @@ def _tool_open_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     return text, snapshot
 
 
+def _parse_include_doctor(args: Dict[str, Any]) -> bool:
+    include_doctor = args.get("includeDoctor", True)
+    if include_doctor is None:
+        include_doctor = True
+    if not isinstance(include_doctor, bool):
+        raise ToolValidationError("'includeDoctor' must be a boolean (true or false).")
+    return include_doctor
+
+
 def _tool_get_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-    snapshot = build_state_snapshot(cwd=args.get("cwd"))
+    include_doctor = _parse_include_doctor(args)
+    snapshot = build_state_snapshot(
+        cwd=args.get("cwd"),
+        include_doctor=include_doctor,
+    )
     return _snapshot_text(snapshot, f"Compact Guard settings loaded (v{VERSION})."), snapshot
 
 
@@ -910,11 +928,7 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         validated["thresholdsByModel"] = _validate_thresholds_by_model(args["thresholdsByModel"])
 
     cleaned_remove = _validate_remove_keys(args.get("removeKeys", []))
-    include_doctor = args.get("includeDoctor", True)
-    if include_doctor is None:
-        include_doctor = True
-    if not isinstance(include_doctor, bool):
-        raise ToolValidationError("'includeDoctor' must be a boolean (true or false).")
+    include_doctor = _parse_include_doctor(args)
 
     ufile = cg.user_config_path()
     with cg._locked_file(ufile):

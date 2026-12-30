@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.6.2 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.6.3 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.2"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.3"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -135,7 +135,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.2")
+        self.assertEqual(snap["version"], "1.6.3")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
@@ -194,7 +194,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.2")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.3")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -430,11 +430,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.2")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.3")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.2")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.3")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -686,7 +686,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.6.2")
+        self.assertEqual(snap["version"], "1.6.3")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -705,7 +705,7 @@ class SettingsMcpTests(unittest.TestCase):
 
     def test_settings_ui_v150_polish_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.6.2"', html)
+        self.assertIn('APP_VERSION = "1.6.3"', html)
         self.assertNotIn('APP_VERSION = "1.5.0"', html)
         self.assertNotIn('APP_VERSION = "1.4.0"', html)
 
@@ -1237,7 +1237,7 @@ class SettingsMcpTests(unittest.TestCase):
         )
         loaded = self.call_tool("get_settings", {"cwd": str(ws)})["result"]
         snap = loaded["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.2")
+        self.assertEqual(snap["version"], "1.6.3")
         self.assertIn("Idle cold-read", loaded["content"][0]["text"])
         self.assertIn("resolvedAt1M", snap)
         for key in (
@@ -1348,7 +1348,7 @@ const scriptEnd = html.indexOf("</script>", scriptStart);
 const script = html.slice(scriptStart + "<script>".length, scriptEnd);
 function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
 const verMatch = /var APP_VERSION = "([^"]+)";/.exec(script);
-assert(verMatch && verMatch[1] === "1.6.2", "APP_VERSION must be 1.6.2");
+assert(verMatch && verMatch[1] === "1.6.3", "APP_VERSION must be 1.6.3");
 const i18nStart = script.indexOf("var I18N = ");
 const i18nEnd = script.indexOf("var state = {", i18nStart);
 assert(i18nStart !== -1 && i18nEnd !== -1, "I18N block not found");
@@ -1446,7 +1446,7 @@ console.log("UI_BEHAVIOR_OK");
         )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("plugin_version", ci)
-        self.assertNotIn("serverInfo']['version'] == '1.6.2'", ci)
+        self.assertNotIn("serverInfo']['version'] == '1.6.3'", ci)
 
     def test_save_and_reset_settings_use_locked_file_and_reset_retries(self) -> None:
         lock_paths: list[Path] = []
@@ -1535,6 +1535,377 @@ console.log("UI_BEHAVIOR_OK");
             ".tab-panel[hidden] { pointer-events: none; z-index: -1; }",
             html,
         )
+
+
+    def test_get_settings_include_doctor_fast_path_and_schema(self) -> None:
+        tools = self.rpc("tools/list")["result"]["tools"]
+        get_tool = next(tool for tool in tools if tool["name"] == "get_settings")
+        props = get_tool["inputSchema"]["properties"]
+        self.assertIn("includeDoctor", props)
+        self.assertEqual(props["includeDoctor"]["type"], "boolean")
+        self.assertFalse(get_tool["inputSchema"]["additionalProperties"])
+
+        with mock.patch.object(
+            sm.cg,
+            "build_doctor_report",
+            side_effect=AssertionError("includeDoctor=false must skip doctor"),
+        ):
+            fast = self.call_tool("get_settings", {"includeDoctor": False})["result"]
+        self.assertNotIn("isError", fast)
+        sc = fast["structuredContent"]
+        self.assertTrue(sc["doctorDeferred"])
+        self.assertEqual(sc["doctor"]["recentConversations"], [])
+        self.assertEqual(sc["doctor"]["recentHistory"], [])
+        self.assertIsInstance(sc["healthWarnings"], list)
+        self.assertEqual(sc["doctor"]["healthWarnings"], sc["healthWarnings"])
+        self.assertEqual(sc["version"], "1.6.3")
+
+        with mock.patch.object(
+            sm.cg, "build_doctor_report", wraps=sm.cg.build_doctor_report
+        ) as spy:
+            full = self.call_tool("get_settings")["result"]["structuredContent"]
+        self.assertGreaterEqual(spy.call_count, 1)
+        self.assertFalse(full["doctorDeferred"])
+        self.assertIn("lastCallTsProbe", full["doctor"])
+
+        bad = self.call_tool("get_settings", {"includeDoctor": "no"})["result"]
+        self.assertTrue(bad.get("isError") is True)
+
+    def test_version_1_6_3_parity_across_allowed_artifacts(self) -> None:
+        plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        self.assertEqual(plugin["version"], "1.6.3")
+        self.assertEqual(cg.VERSION, "1.6.3")
+        self.assertEqual(sm.VERSION, "1.6.3")
+        self.assertIn('APP_VERSION = "1.6.3"', html)
+        for rel in ("README.md", "README_zh.md", "skills/compact-guard/SKILL.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("1.6.3", text, rel)
+            self.assertNotIn("1.6.2 visual", text, rel)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Auto-Compact v1.7.2", readme)
+        self.assertIn("#visual-settings-panel-mcp-app-v163", readme)
+        self.assertIn("Visual Settings Panel (MCP App, v1.6.3)", readme)
+        readme_zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")
+        self.assertIn("#可视化设置面板mcp-app-v163", readme_zh)
+        self.assertIn("可视化设置面板（MCP App v1.6.3）", readme_zh)
+
+    def test_settings_ui_wave2_markers(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        for marker in (
+            "args.includeDoctor = false;",
+            "doctorDeferred",
+            "mergeFastDoctor",
+            "doctorNeedsRefresh",
+            "refreshDoctorIfStale",
+            "loadSettings({ includeDoctor: true, preserveDraft: true, doctorOnly: true })",
+            "loadSettings({ notify: true, includeDoctor: true })",
+            "if (tabId === \"diagnostics\") refreshDoctorIfStale();",
+            "ruleExists",
+            "Rule already exists",
+            "该模型规则已存在",
+            "modelInherit",
+            "Inherit global",
+            "继承全局",
+            "select class=\"select mono\"",
+            "draftTierSamplePct",
+            "Math.min(95, thresholdPct + 5)",
+            "isBehaviorEnvOverride",
+            "COMPACT_GUARD_LANG",
+            "COMPACT_GUARD_NOTICE_STYLE",
+            "COMPACT_GUARD_DESKTOP_TOAST",
+            "dual_plugin_idle_cold_read_conflict",
+            "warnDualIdleConflict",
+            "probeLastCall",
+            "probeLastCallOk",
+            "probeLastCallUnchecked",
+            "lastCallTsProbe",
+        ):
+            self.assertIn(marker, html, marker)
+        self.assertNotIn('row.pattern + "-2"', html)
+        self.assertNotIn("claude-2", html)
+
+    def test_settings_ui_wave2_behavior_in_node(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const html = fs.readFileSync(process.env.CG_HTML_PATH, "utf8");
+const scriptStart = html.indexOf("<script>");
+const scriptEnd = html.indexOf("</script>", scriptStart);
+const script = html.slice(scriptStart + "<script>".length, scriptEnd);
+function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
+function extractFunction(name) {
+  const idx = script.indexOf("function " + name + "(");
+  assert(idx !== -1, "missing function " + name);
+  const brace = script.indexOf("{", idx);
+  let depth = 0;
+  for (let i = brace; i < script.length; i++) {
+    const ch = script[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return script.slice(idx, i + 1);
+    }
+  }
+  assert(false, "unterminated function " + name);
+}
+function extractConst(name) {
+  const re = new RegExp("var " + name + " = ([\\s\\S]*?);\\n");
+  const m = re.exec(script);
+  assert(m, "missing const " + name);
+  return "var " + name + " = " + m[1] + ";\n";
+}
+
+// 1) Duplicate + Claude preset focuses existing row and never appends -2
+{
+  let lastSel = "";
+  let focused = false;
+  const toasts = [];
+  const ctx = {
+    state: { draft: { modelRows: [{ pattern: "CLAUDE", sweetSpot: "45%" }] } },
+    MODEL_FIELDS: [],
+    t: function (k) { return k; },
+    showToast: function (msg, kind) { toasts.push([msg, kind]); },
+    renderAll: function () {},
+    document: {
+      querySelector: function (sel) { lastSel = sel; return { scrollIntoView: function () {}, focus: function () { focused = true; } }; },
+      querySelectorAll: function () { return []; }
+    }
+  };
+  vm.runInNewContext(extractFunction("addModelPreset") + "\nglobalThis.__add = addModelPreset;", ctx);
+  ctx.__add("claude");
+  assert(ctx.state.draft.modelRows.length === 1, "duplicate claude row must not append");
+  assert(toasts.length === 1 && toasts[0][0] === "ruleExists", "toast must use ruleExists: " + JSON.stringify(toasts));
+  assert(lastSel.indexOf('data-model-index="0"') !== -1, "must focus existing row: " + lastSel);
+  assert(focused, "existing input must be focused");
+  assert(JSON.stringify(ctx.state.draft.modelRows).indexOf("-2") === -1, "must never create -2 pattern");
+
+  // New preset still appends normally
+  const ctx2 = {
+    state: { draft: { modelRows: [] } },
+    MODEL_FIELDS: [],
+    t: function (k) { return k; },
+    showToast: function () {},
+    renderAll: function () {},
+    document: { querySelector: function () { return null; }, querySelectorAll: function () { return []; } }
+  };
+  vm.runInNewContext(extractFunction("addModelPreset") + "\nglobalThis.__add = addModelPreset;", ctx2);
+  ctx2.__add("gemini");
+  assert(ctx2.state.draft.modelRows.length === 1 && ctx2.state.draft.modelRows[0].pattern === "gemini", "new gemini preset must append");
+}
+
+// 2) Per-model idleColdReadMode renders as a select with inherit/advise/guard/off
+{
+  const ctx = {
+    esc: function (s) { return String(s == null ? "" : s); },
+    t: function (k) { return k; },
+    MODEL_FIELDS: [{ key: "idleColdReadMode", labelKey: "mIdleColdReadMode", type: "select" }],
+    state: { draft: { modelRows: [{ pattern: "claude", idleColdReadMode: "guard" }] }, inheritedPatterns: {} }
+  };
+  vm.runInNewContext(extractFunction("renderModelsPanel") + "\nglobalThis.__renderModels = renderModelsPanel;", ctx);
+  const out = ctx.__renderModels();
+  assert(out.indexOf('<select class="select mono"') !== -1, "idle mode must render as select");
+  assert(out.indexOf('data-model-field="idleColdReadMode"') !== -1, "select must keep data binding");
+  assert(out.indexOf('<option value=""') !== -1, "missing inherit option");
+  assert(out.indexOf('<option value="advise"') !== -1, "missing advise option");
+  assert(out.indexOf('<option value="guard" selected>') !== -1, "guard option must be selected");
+  assert(out.indexOf('<option value="off"') !== -1, "missing off option");
+  assert(out.indexOf("modelInherit") !== -1, "missing localized inherit label");
+  assert(out.indexOf('type="text" data-model-index="0" data-model-field="idleColdReadMode"') === -1, "idle mode must not be free text");
+}
+
+// 3) Dynamic preview sample pct tracks draft threshold for switch / idle tiers
+{
+  const ctx = {
+    state: {
+      draft: { accountSwitchThreshold: "60%", idleColdReadThreshold: "60%", idleColdReadMinutes: 0, accountSwitchGuard: "guard", idleColdReadMode: "guard" },
+      baseline: { idleColdReadMinutes: 0 },
+      snapshot: { effectiveConfig: { accountSwitchThreshold: "40%", idleColdReadThreshold: "35%", sweetSpot: "48%", hardCeiling: "62%", coldMissMinTokens: "180K", maxCompactionsBeforeHandoff: 4 } }
+    },
+    SAMPLE_CAP: 512000,
+    DEFAULT_CFG: { sweetSpot: "48%", hardCeiling: "62%", coldMissMinTokens: "180K", accountSwitchThreshold: "40%", idleColdReadThreshold: "35%", maxCompactionsBeforeHandoff: 4 },
+    PREVIEW_SAMPLE_METRICS: {
+      sweet_spot: { usedTokens: 250000, ctxCap: 512000, cacheHitPct: 88.0, compactions: 1, pct: 48.8 },
+      account_switch: { usedTokens: 230400, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 45.0 },
+      idle_cold_read: { usedTokens: 200000, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 39.1, idleMinutes: 25 }
+    }
+  };
+  vm.runInNewContext(
+    extractFunction("isOffToken") + "\n" +
+    extractFunction("parseThresholdLocal") + "\n" +
+    extractFunction("pctOf") + "\n" +
+    extractFunction("progressBar") + "\n" +
+    extractFunction("replaceAllText") + "\n" +
+    extractFunction("serverThresholdLabel") + "\n" +
+    extractFunction("draftTierSamplePct") + "\n" +
+    "function tierPreviewEntry(tier, style, lang, mode) {\n" +
+    "  if (tier === 'account_switch') {\n" +
+    "    const bar = progressBar(45);\n" +
+    "    return { tier: tier, style: style, lang: lang, markdown: '> [!WARNING]\\n> **Compact Guard · Guard** · `' + bar + '` **45%** (`230.4k / 512k`) · compactions `1`  \\n> high context (`>= ' + serverThresholdLabel('40%', 512000) + '`)', progressBar: bar, pct: 45.0, pctRounded: 45, usedTokens: 230400, ctxCap: 512000, cacheHitPct: 0, compactions: 1, headline: 'Compact Guard · Guard', metaLine: '`' + bar + '` **45%** (`230.4k / 512k`)', body: 'high context (`>= ' + serverThresholdLabel('40%', 512000) + '`)', pillText: '' };\n" +
+    "  }\n" +
+    "  if (tier === 'idle_cold_read') {\n" +
+    "    const bar = progressBar(39.1);\n" +
+    "    return { tier: tier, style: style, lang: lang, markdown: '> [!WARNING]\\n> **Compact Guard · Guard** · `' + bar + '` **39%** (`200.0k / 512k`) · idle 25m  \\n> high context (`>= ' + serverThresholdLabel('35%', 512000) + '`)', progressBar: bar, pct: 39.1, pctRounded: 39, usedTokens: 200000, ctxCap: 512000, cacheHitPct: 0, compactions: 1, idleMinutes: 25, headline: 'Compact Guard · Guard', metaLine: '`' + bar + '` **39%** (`200.0k / 512k`) · idle 25m', body: 'high context (`>= ' + serverThresholdLabel('35%', 512000) + '`)', pillText: '' };\n" +
+    "  }\n" +
+    "  return null;\n" +
+    "}\n" +
+    extractFunction("draftPreviewEntry") + "\n" +
+    extractFunction("previewSampleMetrics") + "\n" +
+    extractFunction("previewSampleText") + "\n" +
+    "globalThis.__api = { draftPreviewEntry: draftPreviewEntry, previewSampleMetrics: previewSampleMetrics, previewSampleText: previewSampleText, draftTierSamplePct: draftTierSamplePct };",
+    ctx
+  );
+  const api = ctx.__api;
+  assert(api.draftTierSamplePct("account_switch") === 65, "account switch sample pct should be threshold+5");
+  const acc = api.draftPreviewEntry("account_switch", "card", "en");
+  assert(acc.markdown.indexOf("**65%**") !== -1, "account markdown pct mismatch: " + acc.markdown);
+  assert(acc.markdown.indexOf("**45%**") === -1, "account markdown kept hardcoded 45%: " + acc.markdown);
+  assert(acc.markdown.indexOf("332.8k") !== -1, "account used tokens should derive from pct: " + acc.markdown);
+  assert(acc.pct === 65 && acc.usedTokens === 332800, "account entry fields not updated");
+  const idle = api.draftPreviewEntry("idle_cold_read", "card", "en");
+  assert(idle.markdown.indexOf("**65%**") !== -1, "idle markdown pct mismatch: " + idle.markdown);
+  assert(idle.markdown.indexOf("**39%**") === -1, "idle markdown kept hardcoded pct: " + idle.markdown);
+  assert(api.previewSampleMetrics("account_switch").pct === 65, "sample metrics pct mismatch");
+  assert(api.previewSampleMetrics("idle_cold_read").usedTokens === 332800, "sample metrics tokens mismatch");
+  assert(api.previewSampleText("account_switch", "en").indexOf("(65%)") !== -1, "sample text pct mismatch");
+  const high = { draft: { accountSwitchThreshold: "96%" }, baseline: {}, snapshot: { effectiveConfig: {} } };
+  ctx.state.draft.accountSwitchThreshold = "96%";
+  assert(api.draftTierSamplePct("account_switch") === 95, "sample pct must cap at 95");
+}
+
+// 4) Cosmetic env overrides do not light the Diagnostics warning dot
+{
+  function runDiag(envOverrides, doctor) {
+    const ctx = {
+      state: {
+        draft: { maxCompactionsBeforeHandoff: 4 },
+        snapshot: { sources: { envOverrides: envOverrides }, doctor: doctor || { healthWarnings: [], recentConversations: [] } },
+        doctor: null
+      }
+    };
+    vm.runInNewContext(
+      extractFunction("isBehaviorEnvOverride") + "\n" +
+      extractFunction("diagnosticsHasWarn") + "\nglobalThis.__diag = diagnosticsHasWarn;",
+      ctx
+    );
+    return ctx.__diag();
+  }
+  assert(runDiag(["COMPACT_GUARD_LANG"]) === false, "COMPACT_GUARD_LANG must not warn");
+  assert(runDiag(["COMPACT_GUARD_NOTICE_STYLE", "COMPACT_GUARD_DESKTOP_TOAST"]) === false, "cosmetic env overrides must not warn");
+  assert(runDiag(["COMPACT_GUARD_SWEET_SPOT"]) === true, "threshold env override must warn");
+  assert(runDiag(["COMPACT_GUARD_IDLE_COLD_READ_MODE"]) === true, "guard env override must warn");
+  assert(runDiag([], { healthWarnings: [{ code: "dual_plugin_idle_cold_read_conflict" }], recentConversations: [] }) === true, "healthWarnings must warn");
+  assert(runDiag([], { healthWarnings: [], recentConversations: [] }) === false, "clean state must not warn");
+}
+
+// 5) Fast-path doctor merge preserves memory and lazy refresh requests full doctor
+{
+  const ctx = {};
+  vm.runInNewContext(
+    extractFunction("mergeFastDoctor") + "\nglobalThis.__merge = mergeFastDoctor;",
+    ctx
+  );
+  const prev = { recentConversations: [{ conversationIdPrefix: "abc" }], recentHistory: [{ ts: 1 }], siblingAutoCompactDetected: true, healthWarnings: [{ code: "old" }], lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc" }, accountSwitchStatus: { guardMode: "guard", lastSwitchTimestamp: 1700000000 } };
+  const incoming = { recentConversations: [], recentHistory: [], siblingAutoCompactDetected: false, healthWarnings: [{ code: "new" }], accountSwitchStatus: { guardMode: "advise", threshold: "50%" } };
+  const merged = ctx.__merge(incoming, prev);
+  assert(merged.recentConversations.length === 1 && merged.recentConversations[0].conversationIdPrefix === "abc", "conversations must be preserved");
+  assert(merged.recentHistory.length === 1, "history must be preserved");
+  assert(merged.siblingAutoCompactDetected === true, "sibling detection must be preserved");
+  assert(merged.lastCallTsProbe && merged.lastCallTsProbe.ok === true, "probe must be preserved");
+  assert(merged.healthWarnings.length === 1 && merged.healthWarnings[0].code === "new", "healthWarnings must refresh");
+  assert(merged.accountSwitchStatus.guardMode === "advise" && merged.accountSwitchStatus.lastSwitchTimestamp === 1700000000, "accountSwitchStatus should merge fresh over preserved");
+
+  let loadArgs = null;
+  const ctx2 = {
+    state: { standalone: false, busy: "", doctorLoading: false, doctorStale: true, doctor: prev, snapshot: { doctor: prev } },
+    loadSettings: function (opts) { loadArgs = opts; return Promise.resolve(); }
+  };
+  vm.runInNewContext(
+    extractFunction("doctorNeedsRefresh") + "\n" +
+    extractFunction("refreshDoctorIfStale") + "\nglobalThis.__refresh = refreshDoctorIfStale;",
+    ctx2
+  );
+  ctx2.__refresh();
+  assert(loadArgs && loadArgs.includeDoctor === true && loadArgs.preserveDraft === true && loadArgs.doctorOnly === true, "lazy refresh args mismatch: " + JSON.stringify(loadArgs));
+  loadArgs = null;
+  ctx2.state.doctorStale = false;
+  ctx2.__refresh();
+  assert(loadArgs === null, "fresh doctor must not trigger refresh");
+}
+
+// 6) Diagnostics tab renders dual_plugin_idle_cold_read_conflict and lastCallTsProbe with localized copy
+{
+  function renderDoc(uiLang) {
+    const snapshot = {
+      sources: {},
+      doctor: {
+        siblingAutoCompactDetected: true,
+        accountSwitchStatus: {},
+        idleColdReadStatus: { mode: "advise", minutes: 0, threshold: "35%" },
+        healthWarnings: [{ code: "dual_plugin_idle_cold_read_conflict", en: "EN idle conflict warning", zh: "中文闲置冲突警告" }],
+        lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc123" },
+        historySummary: { totalEvents: 0, advisories: 0, coldReadsGuarded: 0, handoffs: 0 },
+        recentHistory: [],
+        recentConversations: [],
+        configSources: {}
+      }
+    };
+    const ctx = {
+      state: { draft: { maxCompactionsBeforeHandoff: 4, accountSwitchThreshold: "40%", accountSwitchGuard: "guard" }, uiLang: uiLang, standalone: true, copyFallbackText: "" },
+      t: function (k) { return k; },
+      esc: function (s) { return String(s == null ? "" : s); },
+      parseThresholdLocal: function () { return 100000; },
+      thresholdLabel: function () { return "40%"; },
+      tierLabel: function (x) { return x; },
+      SAMPLE_CAP: 512000
+    };
+    ctx.state.snapshot = snapshot;
+    ctx.state.doctor = snapshot.doctor;
+    vm.runInNewContext(extractFunction("renderDiagnosticsPanel") + "\nglobalThis.__render = renderDiagnosticsPanel;", ctx);
+    return ctx.__render();
+  }
+  const enOut = renderDoc("en");
+  assert(enOut.indexOf("dual_plugin_idle_cold_read_conflict") !== -1, "warning code missing from diagnostics render");
+  assert(enOut.indexOf("warnDualIdleConflict") !== -1, "localized warning label key missing");
+  assert(enOut.indexOf("EN idle conflict warning") !== -1, "EN warning copy missing");
+  assert(enOut.indexOf("probeLastCall") !== -1, "lastCall probe label missing");
+  assert(enOut.indexOf("probeLastCallOk") !== -1, "lastCall probe ok status missing");
+  assert(enOut.indexOf("abc123") !== -1, "lastCall probe cid prefix missing");
+  const zhOut = renderDoc("zh");
+  assert(zhOut.indexOf("中文闲置冲突警告") !== -1, "ZH warning copy missing");
+
+  const summaryCtx = {
+    state: {
+      snapshot: {
+        version: "1.6.3",
+        effectiveConfig: { idleColdReadMode: "advise" },
+        doctor: { healthWarnings: [], lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc123" }, historySummary: {}, recentConversations: [] }
+      },
+      uiLang: "en"
+    },
+    APP_VERSION: "1.6.3"
+  };
+  vm.runInNewContext(extractFunction("buildDiagnosticsSummary") + "\nglobalThis.__summary = buildDiagnosticsSummary;", summaryCtx);
+  assert(summaryCtx.__summary().indexOf("lastCallTsProbe=ok cid=abc123") !== -1, "diagnostics summary missing lastCall probe");
+}
+
+console.log("WAVE2_UI_OK");
+"""
+        env = os.environ.copy()
+        env["CG_HTML_PATH"] = str(ROOT / "assets" / "settings-ui.html")
+        proc = subprocess.run(
+            [node, "-"],
+            input=harness.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("WAVE2_UI_OK", proc.stdout.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

@@ -695,7 +695,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 .input:focus, .select:focus { border-color: var(--brand); outline: none; }
 .input.mono { font-family: var(--mono); font-size: 12.5px; }
-.input.invalid, .input[aria-invalid="true"], .input:user-invalid {
+.input.invalid, .input[aria-invalid="true"], .input:user-invalid,
+.select.invalid, .select[aria-invalid="true"], .select:user-invalid {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 5%, var(--bg));
 }
@@ -771,7 +772,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   gap: 8px;
 }
 .model-grid .field-label { font-size: 11px; color: var(--muted); }
-.model-grid .input { padding: 5px 7px; font-size: 12px; }
+.model-grid .input, .model-grid .select { padding: 5px 7px; font-size: 12px; }
+.model-grid .select.mono { font-family: var(--mono); }
+.health-warn-title { display: block; margin-bottom: 2px; }
+.health-warn-code { font-family: var(--mono); font-size: 11px; opacity: 0.82; }
 
 /* Diagnostics */
 .pill {
@@ -1063,7 +1067,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.6.2";
+  var APP_VERSION = "1.6.3";
   var SAMPLE_PCT = 48.8;
   var SAMPLE_CAP = 512000;
   var SMALL_CAP = 200000;
@@ -1134,7 +1138,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" },
     { key: "idleColdReadThreshold", labelKey: "mIdleColdReadThreshold", type: "text", placeholder: "35%" },
     { key: "idleColdReadMinutes", labelKey: "mIdleColdReadMinutes", placeholder: "0", type: "number" },
-    { key: "idleColdReadMode", labelKey: "mIdleColdReadMode", type: "text", placeholder: "advise" }
+    { key: "idleColdReadMode", labelKey: "mIdleColdReadMode", type: "select" }
   ];
 
   var PRESETS = [
@@ -1237,6 +1241,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       addClaude: "+ Claude",
       addGemini: "+ Gemini",
       addModel: "+ Custom rule",
+      ruleExists: "Rule already exists",
+      modelInherit: "Inherit global",
       modelPattern: "Model substring",
       remove: "Remove",
       noModels: "No model-specific overrides yet. Add a Claude or Gemini preset above, or create a custom rule.",
@@ -1354,6 +1360,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swInactiveNote: "Guard is off — pick Guard or Advise to activate this threshold.",
       probeLastSwitch: "Last Account Switch",
       probeSwitchMode: "Switch Guard Mode",
+      probeLastCall: "Last LLM Call Probe",
+      probeLastCallOk: "Detected",
+      probeLastCallUnchecked: "No active conversation",
       notDetected: "Not detected",
       lastSwitchFmt: "{time} (attempt #{n})",
       badgeGuardBlocked: "Switch Blocked",
@@ -1361,6 +1370,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeSiblingDeduped: "Sibling Deduped",
       badgeManualCompact: "Manual Compact",
       sectionDiagHealth: "Health Warnings",
+      warnDualIdleConflict: "Dual-plugin idle cold-read conflict",
       sectionDiagHistory: "Event History ROI",
       historyTitle: "Event history ROI",
       historySummaryFmt: "Recent: {a} advisories · {b} cold reads guarded · {c} handoffs",
@@ -1474,6 +1484,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       addClaude: "+ Claude 预设",
       addGemini: "+ Gemini 预设",
       addModel: "+ 自定义规则",
+      ruleExists: "该模型规则已存在",
+      modelInherit: "继承全局",
       modelPattern: "模型匹配串",
       remove: "移除",
       noModels: "暂无模型专属覆盖规则。点击上方预设可快速添加 Claude / Gemini 规则。",
@@ -1591,6 +1603,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       swInactiveNote: "保护已关闭 —— 切换为分档拦截或仅提示后此阈值才会生效。",
       probeLastSwitch: "最近一次切号",
       probeSwitchMode: "切号保护模式",
+      probeLastCall: "最近模型调用探针",
+      probeLastCallOk: "已检测到",
+      probeLastCallUnchecked: "暂无活跃会话",
       notDetected: "未检测到",
       lastSwitchFmt: "{time} (第 {n} 次登录)",
       badgeGuardBlocked: "切号拦截",
@@ -1598,6 +1613,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeSiblingDeduped: "协同去重",
       badgeManualCompact: "手动压缩",
       sectionDiagHealth: "配置健康警告",
+      warnDualIdleConflict: "双插件闲置冷读冲突",
       sectionDiagHistory: "事件历史 ROI",
       historyTitle: "事件历史 ROI",
       historySummaryFmt: "近期：{a} 次提醒 · {b} 次冷读保护 · {c} 次交接建议",
@@ -1649,6 +1665,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     bootGraceTimer: null,
     hostVarKeys: [],
     inheritedPatterns: {},
+    doctor: null,
+    doctorStale: false,
+    doctorLoading: false,
     previewTier: "sweet_spot",
     rulerScale: "512K",
     toastTestPending: false,
@@ -2313,15 +2332,61 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         recentHistory: [],
         historySummary: { totalEvents: 0, advisories: 0, coldReadsGuarded: 0, handoffs: 0 },
         accountSwitchStatus: {},
-        idleColdReadStatus: { mode: "advise", minutes: 0, threshold: "35%" }
+        idleColdReadStatus: { mode: "advise", minutes: 0, threshold: "35%" },
+        lastCallTsProbe: { checked: false, ok: false, cidPrefix: "" }
       },
       noticePreviews: {}
     };
   }
 
+  function mergeFastDoctor(incoming, previous) {
+    var merged = {};
+    if (previous && typeof previous === "object") {
+      Object.keys(previous).forEach(function (k) { merged[k] = previous[k]; });
+    }
+    if (incoming && typeof incoming === "object") {
+      Object.keys(incoming).forEach(function (k) {
+        var val = incoming[k];
+        if (k === "accountSwitchStatus" && previous && previous.accountSwitchStatus && typeof previous.accountSwitchStatus === "object" && val && typeof val === "object") {
+          var sw = {};
+          Object.keys(previous.accountSwitchStatus).forEach(function (sk) { sw[sk] = previous.accountSwitchStatus[sk]; });
+          Object.keys(val).forEach(function (sk) { sw[sk] = val[sk]; });
+          merged[k] = sw;
+          return;
+        }
+        if (previous && Array.isArray(val) && val.length === 0 && Array.isArray(previous[k]) && previous[k].length > 0 &&
+            (k === "recentConversations" || k === "recentHistory")) {
+          return;
+        }
+        if (previous && k === "siblingAutoCompactDetected" && val === false && previous[k] === true) return;
+        if (previous && k === "lastCallTsProbe" && val == null && previous[k] != null) return;
+        if (previous && k === "historySummary" && typeof previous[k] === "object" && previous[k] && typeof val === "object" && val) {
+          if (Number(val.totalEvents || 0) === 0 && Number(previous[k].totalEvents || 0) > 0) return;
+        }
+        merged[k] = val;
+      });
+    }
+    merged.healthWarnings = (incoming && Array.isArray(incoming.healthWarnings))
+      ? incoming.healthWarnings
+      : (Array.isArray(merged.healthWarnings) ? merged.healthWarnings : []);
+    return merged;
+  }
+
   function applySnapshot(snapshot, opts) {
     if (!snapshot || typeof snapshot !== "object") return;
     opts = opts || {};
+    var incomingDoctor = snapshot.doctor && typeof snapshot.doctor === "object" ? snapshot.doctor : null;
+    var deferredDoctor = snapshot.doctorDeferred === true || !incomingDoctor;
+    if (!deferredDoctor) {
+      state.doctor = incomingDoctor;
+      state.doctorStale = false;
+    } else {
+      var nextDoctor = mergeFastDoctor(incomingDoctor, state.doctor);
+      state.doctor = nextDoctor;
+      state.doctorStale = true;
+      snapshot.doctor = nextDoctor;
+      if (snapshot.healthWarnings == null) snapshot.healthWarnings = nextDoctor.healthWarnings || [];
+    }
     state.snapshot = snapshot;
     state.loadError = "";
     if (typeof snapshot.cwd === "string" && snapshot.cwd.trim()) {
@@ -2360,22 +2425,28 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function loadSettings(opts) {
     opts = opts || {};
+    if (opts.doctorOnly && state.doctorLoading) return Promise.resolve();
     var seq = beginRequest("loading");
     if (seq === null) return Promise.resolve();
+    if (opts.doctorOnly) state.doctorLoading = true;
     var args = {};
     if (state.cwd) args.cwd = state.cwd;
+    if (opts.includeDoctor === true) args.includeDoctor = true;
+    else if (opts.includeDoctor === false) args.includeDoctor = false;
     state.loadError = "";
     if (state.snapshot) updateFooter();
     return callServerTool("get_settings", args).then(function (res) {
+      if (opts.doctorOnly) state.doctorLoading = false;
       if (seq !== state.reqSeq) return;
       var sc = extractStructuredContent(res);
       finishRequest(seq);
       if (sc) {
         state.gotToolResult = true;
-        applySnapshot(sc, { preserveDraft: false });
+        applySnapshot(sc, { preserveDraft: !!opts.preserveDraft });
         if (opts.notify) showToast(t("allSaved"), "info");
       }
     }).catch(function (err) {
+      if (opts.doctorOnly) state.doctorLoading = false;
       if (seq !== state.reqSeq) return;
       finishRequest(seq);
       if (state.standalone) return;
@@ -2387,6 +2458,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       state.loadError = msg || t("loadErrorTitle");
       renderAll();
     });
+  }
+
+  function doctorNeedsRefresh() {
+    return !state.standalone && !state.busy && !state.doctorLoading &&
+      (state.doctorStale || !state.doctor || !state.snapshot || !state.snapshot.doctor);
+  }
+
+  function refreshDoctorIfStale() {
+    if (!doctorNeedsRefresh()) return;
+    loadSettings({ includeDoctor: true, preserveDraft: true, doctorOnly: true });
   }
 
   // ------------------------------------------------------------------
@@ -2555,6 +2636,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     return text.split(find).join(repl);
   }
 
+  function draftTierSamplePct(tier) {
+    var local = PREVIEW_SAMPLE_METRICS[tier] || PREVIEW_SAMPLE_METRICS.sweet_spot;
+    if (tier !== "account_switch" && tier !== "idle_cold_read") return local.pct;
+    var d = state.draft || {};
+    var key = tier === "account_switch" ? "accountSwitchThreshold" : "idleColdReadThreshold";
+    var thresholdPct = pctOf(d[key] == null ? "" : d[key], SAMPLE_CAP);
+    if (thresholdPct === null || !isFinite(thresholdPct)) return local.pct;
+    return Math.round(Math.min(95, thresholdPct + 5) * 10) / 10;
+  }
+
   function draftPreviewEntry(tier, style, lang) {
     var mode = null;
     if (tier === "account_switch") {
@@ -2580,6 +2671,36 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       pairs.push(["`" + oldMax + "`-compaction", "`" + newMax + "`-compaction"]);
       pairs.push(["`" + oldMax + "` 次压缩", "`" + newMax + "` 次压缩"]);
     }
+    if (tier === "account_switch" || tier === "idle_cold_read") {
+      var basePct = Number(entry.pct);
+      if (!isFinite(basePct)) basePct = draftTierSamplePct(tier);
+      var newPct = draftTierSamplePct(tier);
+      var baseCap = Number(entry.ctxCap);
+      if (!isFinite(baseCap) || baseCap <= 0) baseCap = SAMPLE_CAP;
+      var baseUsed = Number(entry.usedTokens);
+      if (!isFinite(baseUsed)) baseUsed = (PREVIEW_SAMPLE_METRICS[tier] || PREVIEW_SAMPLE_METRICS.sweet_spot).usedTokens;
+      var newUsed = Math.round((newPct / 100) * baseCap);
+      var baseBar = typeof entry.progressBar === "string" && entry.progressBar ? entry.progressBar : progressBar(basePct);
+      var newBar = progressBar(newPct);
+      var basePctText = Math.round(basePct) + "%";
+      var newPctText = Math.round(newPct) + "%";
+      if (basePctText !== newPctText) {
+        pairs.push(["**" + basePctText + "**", "**" + newPctText + "**"]);
+        pairs.push(["（" + basePctText + "）", "（" + newPctText + "）"]);
+        pairs.push(["(" + basePctText + ")", "(" + newPctText + ")"]);
+      }
+      var baseUsedK = (baseUsed / 1000).toFixed(1) + "k";
+      var newUsedK = (newUsed / 1000).toFixed(1) + "k";
+      if (baseUsedK !== newUsedK) {
+        pairs.push(["`" + baseUsedK + " /", "`" + newUsedK + " /"]);
+        pairs.push([baseUsedK + " / ", newUsedK + " / "]);
+      }
+      if (baseBar && baseBar !== newBar) pairs.push([baseBar, newBar]);
+      derived.pct = newPct;
+      derived.pctRounded = Math.round(newPct);
+      derived.usedTokens = newUsed;
+      derived.progressBar = newBar;
+    }
     var draftIdleText = String(d.idleColdReadMinutes == null ? "" : d.idleColdReadMinutes).trim();
     var draftIdle = Number(draftIdleText);
     var baselineIdle = Number(state.baseline ? state.baseline.idleColdReadMinutes : NaN);
@@ -2604,6 +2725,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   }
 
   function previewSampleMetrics(tier) {
+    tier = tier || "sweet_spot";
     var local = PREVIEW_SAMPLE_METRICS[tier] || PREVIEW_SAMPLE_METRICS.sweet_spot;
     var entry = tierPreviewEntry(tier, "card", "en") || tierPreviewEntry(tier, "card", "zh");
     var used = entry && entry.usedTokens != null ? Number(entry.usedTokens) : local.usedTokens;
@@ -2620,6 +2742,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (!isFinite(hit)) hit = local.cacheHitPct;
     if (!isFinite(comp)) comp = local.compactions;
     if (!isFinite(pct)) pct = local.pct;
+    if (tier === "account_switch" || tier === "idle_cold_read") {
+      pct = draftTierSamplePct(tier);
+      used = Math.round((pct / 100) * cap);
+    }
     if (draftIdleText !== "" && isFinite(draftIdle) && draftIdle >= 0 &&
         (draftIdle > 0 || (isFinite(baselineIdle) && draftIdle !== baselineIdle))) {
       idleMin = draftIdle;
@@ -2874,13 +3000,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       '" aria-label="' + esc(label) + '" data-action="toggle-bool" data-field="' + esc(field) + '"></button>';
   }
 
+  function isBehaviorEnvOverride(name) {
+    var upper = String(name == null ? "" : name).trim().toUpperCase();
+    if (!upper) return false;
+    if (upper === "COMPACT_GUARD_LANG" || upper === "COMPACT_GUARD_NOTICE_STYLE" || upper === "COMPACT_GUARD_DESKTOP_TOAST") return false;
+    return upper.indexOf("COMPACT_GUARD_") === 0;
+  }
+
   function diagnosticsHasWarn() {
-    var doc = (state.snapshot && state.snapshot.doctor) || {};
-    var envCount = ((state.snapshot && state.snapshot.sources && state.snapshot.sources.envOverrides) || []).length;
-    if (envCount > 0) return true;
+    var doc = (state.snapshot && state.snapshot.doctor) || state.doctor || {};
+    var sources = (state.snapshot && state.snapshot.sources) || {};
+    var envList = sources.envOverrides || sources.env || [];
+    if (envList.some(isBehaviorEnvOverride)) return true;
     if (doc.healthWarnings && doc.healthWarnings.length > 0) return true;
-    var mcText = String(state.draft.maxCompactionsBeforeHandoff == null ? "" : state.draft.maxCompactionsBeforeHandoff).trim();
-    var mcRaw = mcText === "" ? NaN : Number(state.draft.maxCompactionsBeforeHandoff);
+    var draft = state.draft || {};
+    var mcText = String(draft.maxCompactionsBeforeHandoff == null ? "" : draft.maxCompactionsBeforeHandoff).trim();
+    var mcRaw = mcText === "" ? NaN : Number(draft.maxCompactionsBeforeHandoff);
     var maxComp = isFinite(mcRaw) ? mcRaw : 4;
     return (doc.recentConversations || []).some(function (c) {
       return maxComp > 0 && (c.compactionCount || 0) >= maxComp;
@@ -3283,12 +3418,28 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               if (def.key === "idleColdReadMinutes") numAttrs += ' max="1440"';
               if (def.key === "maxCompactionsBeforeHandoff" || def.key === "idleColdReadMinutes") numAttrs += ' step="1"';
             }
-            return '<div class="field">' +
-              '<label class="field-label" for="' + fid + '">' + esc(t(def.labelKey)) + '</label>' +
-              '<input class="input mono" id="' + fid + '" type="' + (def.type === "number" ? "number" : "text") + '"' +
+            var fieldControl;
+            if (def.type === "select") {
+              var currentMode = String(row[def.key] == null ? "" : row[def.key]).trim().toLowerCase();
+              var modeOptions = [
+                { value: "", labelKey: "modelInherit" },
+                { value: "advise", labelKey: "idleModeAdvise" },
+                { value: "guard", labelKey: "idleModeGuard" },
+                { value: "off", labelKey: "idleModeOff" }
+              ].map(function (opt) {
+                return '<option value="' + opt.value + '"' + (currentMode === opt.value ? " selected" : "") + '>' + esc(t(opt.labelKey)) + '</option>';
+              }).join("");
+              fieldControl = '<select class="select mono" id="' + fid + '" data-model-index="' + idx + '" data-model-field="' + def.key + '" data-err-key="' + ek + '">' +
+                modeOptions + '</select>';
+            } else {
+              fieldControl = '<input class="input mono" id="' + fid + '" type="' + (def.type === "number" ? "number" : "text") + '"' +
                 numAttrs +
                 ' data-model-index="' + idx + '" data-model-field="' + def.key + '" data-err-key="' + ek + '"' +
-                ' value="' + esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder) + '" spellcheck="false">' +
+                ' value="' + esc(row[def.key] || "") + '" placeholder="' + esc(def.placeholder || "") + '" spellcheck="false">';
+            }
+            return '<div class="field">' +
+              '<label class="field-label" for="' + fid + '">' + esc(t(def.labelKey)) + '</label>' +
+              fieldControl +
               '<div class="field-error" id="err-' + ek + '"></div>' +
             '</div>';
           }).join("");
@@ -3323,7 +3474,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function renderDiagnosticsPanel() {
     var snap = state.snapshot || {};
-    var doc = snap.doctor || {};
+    var doc = snap.doctor || state.doctor || {};
     var src = snap.sources || {};
     var layers = doc.configSources || {};
     var sibling = !!doc.siblingAutoCompactDetected;
@@ -3354,19 +3505,37 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         ? t("lastSwitchFmt", { time: tsText, n: Number(lastAttempt) })
         : tsText;
     }
+    var callProbe = doc.lastCallTsProbe && typeof doc.lastCallTsProbe === "object" ? doc.lastCallTsProbe : {};
+    var callProbeChecked = !!callProbe.checked || !!callProbe.cidPrefix;
+    var callProbeOk = !!callProbe.ok;
+    var callProbeText = !callProbeChecked ? t("probeLastCallUnchecked") : (callProbeOk ? t("probeLastCallOk") : t("notDetected"));
+    var callProbePillCls = callProbeOk ? "pill-ok" : (callProbeChecked ? "pill-warn" : "pill-muted");
+    var callProbeHtml = '<span class="pill ' + callProbePillCls + '">' + esc(callProbeText) + '</span>' +
+      (callProbe.cidPrefix ? ' <span class="session-id">' + esc(String(callProbe.cidPrefix)) + '</span>' : '');
     var probeHtml = '<div class="probe-grid">' +
       '<div class="probe-cell"><div class="probe-label">' + esc(t("probeLastSwitch")) + '</div>' +
         '<div class="probe-val">' + esc(lastSwitchText) + '</div></div>' +
       '<div class="probe-cell"><div class="probe-label">' + esc(t("probeSwitchMode")) + '</div>' +
         '<div class="probe-val">' + swPillHtml + '</div></div>' +
+      '<div class="probe-cell"><div class="probe-label">' + esc(t("probeLastCall")) + '</div>' +
+        '<div class="probe-val">' + callProbeHtml + '</div></div>' +
     '</div>';
     var uiZh = state.uiLang === "zh";
     var healthWarnings = doc.healthWarnings || snap.healthWarnings || [];
+    var warnLabelKeys = { dual_plugin_idle_cold_read_conflict: "warnDualIdleConflict" };
     var healthHtml = (healthWarnings && healthWarnings.length)
       ? '<div class="health-banner" role="alert"><div class="health-banner-title">' + esc(t("sectionDiagHealth")) + '</div>' +
         '<ul class="health-list">' + healthWarnings.map(function (w) {
+          var code = w && typeof w === "object" ? String(w.code || "") : "";
           var msg = w && typeof w === "object" ? (uiZh ? (w.zh || w.en || "") : (w.en || w.zh || "")) : String(w || "");
-          return msg ? '<li>' + esc(msg) + '</li>' : '';
+          var labelKey = warnLabelKeys[code];
+          var label = labelKey ? t(labelKey) : "";
+          if (!msg && !label) return "";
+          return '<li>' +
+            (label ? '<strong class="health-warn-title">' + esc(label) + '</strong>' : '') +
+            (code ? '<code class="health-warn-code">' + esc(code) + '</code> ' : '') +
+            (msg ? '<span>' + esc(msg) + '</span>' : '') +
+            '</li>';
         }).join("") + '</ul></div>'
       : '';
     var histSummary = doc.historySummary || snap.historySummary || {};
@@ -3641,6 +3810,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       }
     });
     reportSize();
+    if (tabId === "diagnostics") refreshDoctorIfStale();
   }
 
   // ------------------------------------------------------------------
@@ -3777,6 +3947,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (count > 0) args.updates = updates;
     if (rowsChanged || needsTombstoneWrite) args.thresholdsByModel = combinedMap;
     if (count === 0 && args.thresholdsByModel === undefined) { showToast(t("noChanges"), "info"); return; }
+    args.includeDoctor = false;
     if (state.cwd) args.cwd = state.cwd;
     var seq = beginRequest("saving");
     if (seq === null) return;
@@ -3789,6 +3960,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       else renderAll();
       showToast(t("saved"), "ok");
       focusFooterStatusIfSaveDisabled();
+      if (state.activeTab === "diagnostics") refreshDoctorIfStale();
     }).catch(function (err) {
       if (seq !== state.reqSeq) return;
       finishRequest(seq);
@@ -3826,6 +3998,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     });
     var hs = doc.historySummary || snap.historySummary || {};
     lines.push("history: totalEvents=" + Number(hs.totalEvents || 0) + " advisories=" + Number(hs.advisories || 0) + " coldReadsGuarded=" + Number(hs.coldReadsGuarded || 0) + " handoffs=" + Number(hs.handoffs || 0));
+    var callProbe = doc.lastCallTsProbe && typeof doc.lastCallTsProbe === "object" ? doc.lastCallTsProbe : {};
+    lines.push("lastCallTsProbe=" + (callProbe.checked ? (callProbe.ok ? "ok" : "missing") : "unchecked") + (callProbe.cidPrefix ? " cid=" + String(callProbe.cidPrefix) : ""));
     var recent = doc.recentConversations || [];
     lines.push("recentConversations=" + recent.length);
     recent.forEach(function (c) {
@@ -3948,8 +4122,22 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       row.hardCeiling = "65%";
       row.resetBelow = "25%";
     }
-    var exists = row.pattern && rows.some(function (r) { return String(r.pattern || "").trim().toLowerCase() === row.pattern; });
-    if (exists) row.pattern = row.pattern + "-2";
+    var presetPattern = String(row.pattern || "").trim().toLowerCase();
+    if (presetPattern) {
+      var existingIdx = -1;
+      rows.forEach(function (r, idx) {
+        if (String(r.pattern || "").trim().toLowerCase() === presetPattern) existingIdx = idx;
+      });
+      if (existingIdx !== -1) {
+        showToast(t("ruleExists"), "info");
+        var existingInput = document.querySelector('[data-model-field="pattern"][data-model-index="' + existingIdx + '"]');
+        if (existingInput) {
+          try { existingInput.scrollIntoView({ block: "nearest" }); } catch (e) {}
+          if (existingInput.focus) existingInput.focus();
+        }
+        return;
+      }
+    }
     rows.push(row);
     renderAll();
     var inputs = document.querySelectorAll('[data-model-field="pattern"]');
@@ -3996,7 +4184,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       }
       state.refreshArmed = false;
       if (state.refreshTimer) clearTimeout(state.refreshTimer);
-      loadSettings({ notify: true });
+      loadSettings({ notify: true, includeDoctor: true });
       return;
     }
     if (action === "reset") { handleReset(); return; }
@@ -4145,6 +4333,15 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   appEl.addEventListener("change", function (event) {
     var el = event.target;
     if (!el || !el.dataset || !state.draft) return;
+    if (el.dataset.modelIndex !== undefined && el.dataset.modelField) {
+      var idx = Number(el.dataset.modelIndex);
+      var row = state.draft.modelRows[idx];
+      if (row) {
+        row[el.dataset.modelField] = el.value;
+        updateFooter();
+      }
+      return;
+    }
     if (el.dataset.field === "language") { state.draft.language = el.value; refreshLiveWidgets(); }
   });
 
