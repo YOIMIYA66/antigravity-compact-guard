@@ -1403,6 +1403,83 @@ def _prune_fallback_state_files(
         return 0
 
 
+def _prune_stale_claims(
+    directory: Optional[Path],
+    *,
+    now: Optional[float] = None,
+    max_age_s: int = _ACCOUNT_SWITCH_CLAIM_MAX_AGE_S,
+) -> int:
+    try:
+        if directory is None:
+            return 0
+        claim_dir = Path(directory)
+        if not claim_dir.is_dir():
+            return 0
+        now_s = float(now) if now is not None else time.time()
+        cutoff = now_s - float(max_age_s)
+        removed = 0
+        for claim in claim_dir.glob(".agy_*.claim"):
+            try:
+                if not claim.is_file():
+                    continue
+                if claim.stat().st_mtime < cutoff:
+                    claim.unlink()
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+    except Exception:
+        return 0
+
+
+_CLAIM_SWEEP_INTERVAL_S = 120.0
+_claim_sweep_last: Dict[str, float] = {}
+
+
+def _maybe_prune_stale_claims(directory: Optional[Path], *, now: Optional[float] = None) -> int:
+    try:
+        if directory is None:
+            return 0
+        claim_dir = Path(directory)
+        if not claim_dir.is_dir():
+            return 0
+        key = str(claim_dir)
+        now_s = float(now) if now is not None else time.time()
+        last = _claim_sweep_last.get(key, 0.0)
+        if last > 0 and (now_s - last) < _CLAIM_SWEEP_INTERVAL_S:
+            return 0
+        _claim_sweep_last[key] = now_s
+        removed = _prune_stale_claims(claim_dir, now=now_s)
+        nested = claim_dir / ".agy_claims"
+        if nested.is_dir():
+            removed += _prune_stale_claims(nested, now=now_s)
+        return removed
+    except Exception:
+        return 0
+
+
+def _prune_stale_claims_for_app(
+    app_data_dir: Path, *, now: Optional[float] = None
+) -> int:
+    try:
+        base = Path(app_data_dir)
+        directories: List[Path] = [base, base / ".agy_claims"]
+        brain = base / "brain"
+        if brain.is_dir():
+            directories.extend(brain.glob("*/scratch"))
+        seen: set[str] = set()
+        removed = 0
+        for directory in directories:
+            key = str(directory)
+            if key in seen:
+                continue
+            seen.add(key)
+            removed += _prune_stale_claims(directory, now=now)
+        return removed
+    except Exception:
+        return 0
+
+
 def _prune_state_entries(
     state: Dict[str, Any], max_entries: int = _SHARED_STATE_MAX_ENTRIES
 ) -> Dict[str, Any]:
@@ -1483,6 +1560,7 @@ def _save_state(path: Path, state: Dict[str, Any], *, locked: bool = False) -> b
             path.name.startswith(".compact_guard_state_") and path.name.endswith(".json")
         ):
             _prune_fallback_state_files(path.parent)
+        _maybe_prune_stale_claims(path.parent)
         return True
     except Exception:
         return False
@@ -1923,9 +2001,15 @@ def _auto_compact_notified_handoff(
     conversation_id: str,
     compactions: int,
     app_data_dir: Optional[Path] = None,
+    *,
+    sibling_entry: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    entry = _load_sibling_auto_compact_conv(
-        state_path, conversation_id, app_data_dir=app_data_dir
+    entry = (
+        sibling_entry
+        if isinstance(sibling_entry, dict)
+        else _load_sibling_auto_compact_conv(
+            state_path, conversation_id, app_data_dir=app_data_dir
+        )
     )
     if not entry:
         return False
@@ -1942,6 +2026,30 @@ def _auto_compact_notified_handoff(
     return False
 
 
+_TIER_SEVERITY: Dict[str, int] = {
+    "low": 1,
+    "sweet_spot": 2,
+    "cold_miss": 2,
+    "high": 3,
+    "hard_ceiling": 4,
+    "handoff": 5,
+    "hard_brake": 6,
+}
+
+
+def _tier_severity(raw: Any) -> Optional[int]:
+    if not isinstance(raw, str):
+        return None
+    key = raw.strip().lower()
+    if not key:
+        return None
+    for prefix in ("account_switch_", "idle_cold_read_", "idle_"):
+        if key.startswith(prefix):
+            key = key[len(prefix):]
+            break
+    return _TIER_SEVERITY.get(key)
+
+
 def _sibling_recently_notified(
     state_path: Path,
     conversation_id: str,
@@ -1949,9 +2057,15 @@ def _sibling_recently_notified(
     now_ts: float,
     *,
     window_s: float = 5.0,
+    our_tier: Optional[str] = None,
+    sibling_entry: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    entry = _load_sibling_auto_compact_conv(
-        state_path, conversation_id, app_data_dir=app_data_dir
+    entry = (
+        sibling_entry
+        if isinstance(sibling_entry, dict)
+        else _load_sibling_auto_compact_conv(
+            state_path, conversation_id, app_data_dir=app_data_dir
+        )
     )
     if not entry:
         return False
@@ -1969,7 +2083,23 @@ def _sibling_recently_notified(
     if last_notified <= 0:
         return False
     delta = float(now_ts) - last_notified
-    return -1.0 <= delta <= window_s
+    if not (-1.0 <= delta <= window_s):
+        return False
+    if our_tier is not None:
+        our_sev = _tier_severity(our_tier)
+        if our_sev is not None:
+            sibling_tier_raw = entry.get("lastNotifiedTier")
+            if sibling_tier_raw is None:
+                sibling_tier_raw = entry.get("accountSwitchLastTier")
+            if sibling_tier_raw is None:
+                sibling_tier_raw = entry.get("idleColdReadLastTier")
+            sibling_sev = _tier_severity(sibling_tier_raw)
+            if sibling_sev is None:
+                if our_sev > _TIER_SEVERITY["sweet_spot"]:
+                    return False
+            elif sibling_sev < our_sev:
+                return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -3517,7 +3647,7 @@ def build_account_switch_block_message(
 # Core evaluation logic
 # ---------------------------------------------------------------------------
 
-_COMPACT_COMMAND_RE = re.compile(r"^\s*/compact(?:\s|$)", re.IGNORECASE)
+_COMPACT_COMMAND_RE = re.compile(r"^\s*/(?:compact|handoff)(?:\s|$)", re.IGNORECASE)
 
 
 def _idle_cold_read_enabled_in_config(cfg: Dict[str, Any]) -> bool:
@@ -3627,6 +3757,17 @@ def evaluate_hook(
     app_dir = app_data_dir if app_data_dir is not None else resolve_app_data_dir(payload)
     now_epoch = float(now) if now is not None else time.time()
     now_ts = int(now_epoch)
+    state_path = _state_file_path(payload, app_dir)
+    sibling_conv_cache: Optional[Dict[str, Any]] = None
+
+    def _get_sibling_conv() -> Dict[str, Any]:
+        nonlocal sibling_conv_cache
+        if sibling_conv_cache is None:
+            sibling_conv_cache = _load_sibling_auto_compact_conv(
+                state_path, conversation_id, app_data_dir=app_dir
+            )
+        return sibling_conv_cache
+
     detect_log_arg = _resolve_ls_log_path_arg(ls_log_path)
     sw_cache = app_dir / ".agy_last_account_switch.json"
     override_present = ls_log_path is not None or bool(
@@ -3644,7 +3785,6 @@ def evaluate_hook(
             except Exception:
                 sw = None
             if sw is not None:
-                state_path = _state_file_path(payload, app_dir)
                 saved_ok = _commit_conversation_state(
                     state_path,
                     conversation_id,
@@ -3752,7 +3892,6 @@ def evaluate_hook(
         ),
     }
 
-    state_path = _state_file_path(payload, app_dir)
     conv_state = _load_state(state_path).get(conversation_id)
     if not isinstance(conv_state, dict):
         conv_state = {}
@@ -3811,9 +3950,7 @@ def evaluate_hook(
                 ac_claim_path: Optional[Path] = None
                 ac_claim_created = False
                 if dedup_enabled:
-                    ac_conv = _load_sibling_auto_compact_conv(
-                        state_path, conversation_id, app_data_dir=app_dir
-                    )
+                    ac_conv = _get_sibling_conv()
                     ac_handled_ts = _sibling_handled_ts(
                         ac_conv, "accountSwitchHandledTs", "accountSwitchLastAction"
                     )
@@ -3937,7 +4074,12 @@ def evaluate_hook(
                     not should_block
                     and dedup_enabled
                     and _sibling_recently_notified(
-                        state_path, conversation_id, app_dir, now_epoch
+                        state_path,
+                        conversation_id,
+                        app_dir,
+                        now_epoch,
+                        our_tier=tier,
+                        sibling_entry=_get_sibling_conv(),
                     )
                 ):
                     return {}
@@ -4064,9 +4206,7 @@ def evaluate_hook(
                 idle_elapsed_minutes = round((now_epoch - last_call_ts_f) / 60.0, 1)
 
                 if dedup_enabled:
-                    ac_conv = _load_sibling_auto_compact_conv(
-                        state_path, conversation_id, app_data_dir=app_dir
-                    )
+                    ac_conv = _get_sibling_conv()
                     sibling_idle_ts = _sibling_handled_ts(
                         ac_conv, "idleColdReadHandledLastCallTs", "idleColdReadLastAction"
                     )
@@ -4179,7 +4319,12 @@ def evaluate_hook(
                     not should_block
                     and dedup_enabled
                     and _sibling_recently_notified(
-                        state_path, conversation_id, app_dir, now_epoch
+                        state_path,
+                        conversation_id,
+                        app_dir,
+                        now_epoch,
+                        our_tier=tier,
+                        sibling_entry=_get_sibling_conv(),
                     )
                 ):
                     return {}
@@ -4340,6 +4485,7 @@ def evaluate_hook(
 
     # Evaluate tiers in descending priority
     tier_to_emit: Optional[str] = None
+    hard_ceiling_over_max = False
     hard_tok = resolved["hardCeiling"]
     sweet_tok = resolved["sweetSpot"]
     over_max_comp = max_comp > 0 and compactions >= max_comp
@@ -4348,54 +4494,23 @@ def evaluate_hook(
 
     if hard_tok is not None and total_input >= hard_tok and "hard_ceiling" not in notified:
         tier_to_emit = "hard_ceiling"
-        if "sweet_spot" not in notified:
-            notified.append("sweet_spot")
-        notified.append("hard_ceiling")
-        if over_max_comp and "handoff" not in notified:
-            if tier_dedup_enabled and not _auto_compact_notified_handoff(
-                state_path, conversation_id, compactions, app_data_dir=app_dir
-            ):
-                try:
-                    _try_claim_handoff(
-                        state_path,
-                        conversation_id,
-                        compactions,
-                        now=now_epoch,
-                        claim_dir=tier_claim_dir,
-                        app_data_dir=app_dir,
-                    )
-                except Exception:
-                    pass
-            notified.append("handoff")
+        hard_ceiling_over_max = over_max_comp and "handoff" not in notified
     elif sweet_tok is not None and total_input >= sweet_tok and "sweet_spot" not in notified:
         tier_to_emit = "sweet_spot"
-        notified.append("sweet_spot")
     elif max_comp > 0 and compactions >= max_comp and "handoff" not in notified:
         handoff_deduped = False
-        if tier_dedup_enabled:
-            if _auto_compact_notified_handoff(
-                state_path, conversation_id, compactions, app_data_dir=app_dir
-            ):
-                handoff_deduped = True
-            else:
-                try:
-                    claimed_handoff = _try_claim_handoff(
-                        state_path,
-                        conversation_id,
-                        compactions,
-                        now=now_epoch,
-                        claim_dir=tier_claim_dir,
-                        app_data_dir=app_dir,
-                    )
-                except Exception:
-                    claimed_handoff = True
-                if not claimed_handoff:
-                    handoff_deduped = True
+        if tier_dedup_enabled and _auto_compact_notified_handoff(
+            state_path,
+            conversation_id,
+            compactions,
+            app_data_dir=app_dir,
+            sibling_entry=_get_sibling_conv(),
+        ):
+            handoff_deduped = True
         if handoff_deduped:
             notified.append("handoff")
         else:
             tier_to_emit = "handoff"
-            notified.append("handoff")
 
     # High-context cold-cache-miss diagnostic (only when no higher tier is firing)
     cold_miss_suppressed_ts: Optional[float] = None
@@ -4417,9 +4532,7 @@ def evaluate_hook(
                 conv_state.get("idleColdReadHandledLastCallTs", 0.0), 0.0
             )
             if eff_cfg.get("deduplicateWithAutoCompact", True):
-                sibling_conv = _load_sibling_auto_compact_conv(
-                    state_path, conversation_id, app_data_dir=app_dir
-                )
+                sibling_conv = _get_sibling_conv()
                 handled_sw_ts = max(
                     handled_sw_ts,
                     _sibling_handled_ts(
@@ -4446,10 +4559,70 @@ def evaluate_hook(
                 idle_cold_miss_suppressed_ts = handled_idle_ts
             if not sw_suppressed and not idle_suppressed:
                 tier_to_emit = "cold_miss"
-                notified.append("cold_miss")
+
+    suppressed_by_sibling = False
+    if tier_to_emit is not None and tier_dedup_enabled:
+        suppressed_by_sibling = _sibling_recently_notified(
+            state_path,
+            conversation_id,
+            app_dir,
+            now_epoch,
+            our_tier=tier_to_emit,
+            sibling_entry=_get_sibling_conv(),
+        )
+
+    if tier_to_emit is not None and not suppressed_by_sibling:
+        if tier_to_emit == "hard_ceiling":
+            if "sweet_spot" not in notified:
+                notified.append("sweet_spot")
+            notified.append("hard_ceiling")
+            if hard_ceiling_over_max and "handoff" not in notified:
+                if tier_dedup_enabled and not _auto_compact_notified_handoff(
+                    state_path,
+                    conversation_id,
+                    compactions,
+                    app_data_dir=app_dir,
+                    sibling_entry=_get_sibling_conv(),
+                ):
+                    try:
+                        _try_claim_handoff(
+                            state_path,
+                            conversation_id,
+                            compactions,
+                            now=now_epoch,
+                            claim_dir=tier_claim_dir,
+                            app_data_dir=app_dir,
+                        )
+                    except Exception:
+                        pass
+                notified.append("handoff")
+        elif tier_to_emit == "sweet_spot":
+            notified.append("sweet_spot")
+        elif tier_to_emit == "handoff":
+            handoff_claim_failed = False
+            if tier_dedup_enabled:
+                try:
+                    claimed_handoff = _try_claim_handoff(
+                        state_path,
+                        conversation_id,
+                        compactions,
+                        now=now_epoch,
+                        claim_dir=tier_claim_dir,
+                        app_data_dir=app_dir,
+                    )
+                except Exception:
+                    claimed_handoff = True
+                if not claimed_handoff:
+                    handoff_claim_failed = True
+            notified.append("handoff")
+            if handoff_claim_failed:
+                tier_to_emit = None
+        elif tier_to_emit == "cold_miss":
+            notified.append("cold_miss")
 
     if (
         tier_to_emit is not None
+        or suppressed_by_sibling
         or last_compactions != compactions
         or conv_state.get("notified") != notified
         or conv_state.get("hardBrakeUsed") != brake_used
@@ -4467,17 +4640,12 @@ def evaluate_hook(
             tier_updates["accountSwitchColdMissSuppressedTs"] = cold_miss_suppressed_ts
         if idle_cold_miss_suppressed_ts is not None:
             tier_updates["idleColdReadColdMissSuppressedTs"] = idle_cold_miss_suppressed_ts
-        if tier_to_emit is not None:
+        if tier_to_emit is not None and not suppressed_by_sibling:
             tier_updates["lastNotifiedAt"] = now_ts
             tier_updates["lastNotifiedTier"] = tier_to_emit
         _commit_conversation_state(state_path, conversation_id, tier_updates)
 
-    if tier_to_emit is None:
-        return {}
-
-    if tier_dedup_enabled and _sibling_recently_notified(
-        state_path, conversation_id, app_dir, now_epoch
-    ):
+    if tier_to_emit is None or suppressed_by_sibling:
         return {}
 
     _record_history_event(
@@ -4603,6 +4771,116 @@ def _resolve_auto_compact_account_switch_guard(
         if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_ACCOUNT_SWITCH_MODES:
             return raw_mode.strip().lower()
     return None
+
+
+def _resolve_auto_compact_idle_cold_read(
+    app_data_dir: Optional[Path] = None,
+    *,
+    workspace_dir: Optional[Path] = None,
+    plugin_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    resolved: Dict[str, Any] = {
+        "idleColdReadMode": None,
+        "idleColdReadMinutes": None,
+    }
+
+    def _parse_minutes(raw: Any) -> Optional[int]:
+        if raw is None or isinstance(raw, bool):
+            return None
+        if isinstance(raw, (int, float)):
+            if not math.isfinite(float(raw)):
+                return None
+            return _coerce_idle_cold_read_minutes(raw, 0)
+        text = str(raw).strip().lower()
+        if not text:
+            return None
+        if text in ("off", "false", "none", "null"):
+            return 0
+        try:
+            parsed = float(text)
+        except ValueError:
+            return None
+        if not math.isfinite(parsed):
+            return None
+        return _coerce_idle_cold_read_minutes(parsed, 0)
+
+    def _apply(data: Dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        if "idleColdReadMode" in data:
+            raw_mode = data.get("idleColdReadMode")
+            if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_IDLE_COLD_READ_MODES:
+                resolved["idleColdReadMode"] = raw_mode.strip().lower()
+        if "idleColdReadMinutes" in data:
+            parsed_min = _parse_minutes(data.get("idleColdReadMinutes"))
+            if parsed_min is not None:
+                resolved["idleColdReadMinutes"] = parsed_min
+
+    layer_files: List[Path] = []
+    root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parent.parent
+    bases: List[Path] = []
+    env_root = os.environ.get("PLUGIN_ROOT")
+    if env_root and env_root.strip():
+        bases.append(Path(env_root).expanduser().parent)
+    bases.append(root.parent)
+    bases.append(Path.home() / ".gemini" / "config" / "plugins")
+    seen_bundled: set[str] = set()
+    for base in bases:
+        try:
+            base_key = str(base.resolve())
+        except Exception:
+            base_key = str(base)
+        if base_key in seen_bundled:
+            continue
+        seen_bundled.add(base_key)
+        for folder in ("auto-compact", "antigravity-auto-compact"):
+            layer_files.append(base / folder / "config.json")
+
+    if workspace_dir is not None:
+        layer_files.append(
+            Path(workspace_dir).expanduser() / ".agents" / "auto-compact.json"
+        )
+
+    for env_key in ("AUTO_COMPACT_PLUGIN_DATA", "PLUGIN_DATA"):
+        raw_data_dir = os.environ.get(env_key)
+        if raw_data_dir and raw_data_dir.strip():
+            layer_files.append(Path(raw_data_dir.strip()).expanduser() / "config.json")
+
+    if app_data_dir is not None:
+        app_base = Path(app_data_dir).expanduser()
+        layer_files.extend(
+            (
+                app_base / "plugin_data" / "auto-compact" / "config.json",
+                app_base / "pluginData" / "auto-compact" / "config.json",
+                app_base / "auto-compact" / "config.json",
+                app_base / "auto-compact.json",
+                app_base / ".auto-compact.json",
+            )
+        )
+
+    layer_files.append(Path.home() / ".gemini" / "config" / "auto-compact.json")
+
+    seen_files: set[str] = set()
+    for path in layer_files:
+        key = str(path)
+        if key in seen_files:
+            continue
+        seen_files.add(key)
+        data = _load_json_dict(path)
+        if data:
+            _apply(data)
+
+    raw_env_mode = os.environ.get("AUTO_COMPACT_IDLE_COLD_READ_MODE")
+    if raw_env_mode is not None and raw_env_mode.strip() != "":
+        env_mode = raw_env_mode.strip().lower()
+        if env_mode in VALID_IDLE_COLD_READ_MODES:
+            resolved["idleColdReadMode"] = env_mode
+    raw_env_minutes = os.environ.get("AUTO_COMPACT_IDLE_COLD_READ_MINUTES")
+    if raw_env_minutes is not None and raw_env_minutes.strip() != "":
+        env_minutes = _parse_minutes(raw_env_minutes)
+        if env_minutes is not None:
+            resolved["idleColdReadMinutes"] = env_minutes
+    return resolved
 
 
 def detect_sibling_auto_compact(
@@ -4800,6 +5078,8 @@ def compute_health_warnings(
     ctx_cap: int = DEFAULT_CTX_CAP,
     sibling_auto_compact_detected: bool = False,
     sibling_account_switch_guard: Optional[str] = None,
+    sibling_idle_cold_read_mode: Optional[str] = None,
+    sibling_idle_cold_read_minutes: Optional[int] = None,
 ) -> List[Dict[str, str]]:
     warnings: List[Dict[str, str]] = []
     if not isinstance(cfg, dict):
@@ -4880,6 +5160,24 @@ def compute_health_warnings(
     idle_mode = _coerce_idle_cold_read_mode(cfg.get("idleColdReadMode", "advise"), "advise")
     idle_threshold_raw = cfg.get("idleColdReadThreshold", "35%")
 
+    if sibling_auto_compact_detected and sibling_idle_cold_read_mode is not None:
+        sibling_idle_mode = _coerce_idle_cold_read_mode(
+            sibling_idle_cold_read_mode, "advise"
+        )
+        sibling_idle_minutes = _coerce_idle_cold_read_minutes(
+            sibling_idle_cold_read_minutes, 0
+        )
+        if (
+            sibling_idle_mode == "guard"
+            and sibling_idle_minutes > 0
+            and (idle_mode != "guard" or idle_minutes <= 0)
+        ):
+            _add(
+                "dual_plugin_idle_cold_read_conflict",
+                f"compact-guard and auto-compact are both active but idle cold-read guard differs (compact-guard='{idle_mode}', {idle_minutes}m; auto-compact='{sibling_idle_mode}', {sibling_idle_minutes}m); auto-compact may block idle turns independently while compact-guard only advises or is off. Align both idleColdReadMode/idleColdReadMinutes settings to avoid surprising blocks.",
+                f"compact-guard 与 auto-compact 同时启用，但闲置冷读保护设置不一致（compact-guard='{idle_mode}'，{idle_minutes} 分钟；auto-compact='{sibling_idle_mode}'，{sibling_idle_minutes} 分钟）；auto-compact 会独立拦截闲置后的发送，而 compact-guard 仅提示或已关闭。请对齐两侧 idleColdReadMode/idleColdReadMinutes 设置，避免意外拦截。",
+            )
+
     def _check_idle_contradictions(
         minutes: int,
         mode: str,
@@ -4930,6 +5228,77 @@ def compute_health_warnings(
                 model_minutes, model_mode, model_threshold, pattern.strip()
             )
     return warnings
+
+
+def _most_recent_active_conversation_id(app_data_dir: Path) -> str:
+    brain_dir = Path(app_data_dir) / "brain"
+    best: Optional[Tuple[int, str]] = None
+    try:
+        if brain_dir.is_dir():
+            state_files = list(brain_dir.glob("*/scratch/.compact_guard_state.json"))
+            for sf in state_files:
+                try:
+                    mtime = float(sf.stat().st_mtime)
+                except Exception:
+                    mtime = 0.0
+                data = _load_state(sf)
+                fallback_ts = int(mtime)
+                for cid, entry in data.items():
+                    if not isinstance(cid, str) or not isinstance(entry, dict):
+                        continue
+                    try:
+                        updated_at = int(entry.get("updatedAt", fallback_ts))
+                    except (TypeError, ValueError):
+                        updated_at = fallback_ts
+                    try:
+                        if not (Path(app_data_dir) / "conversations" / f"{cid}.db").is_file():
+                            continue
+                    except OSError:
+                        continue
+                    if best is None or updated_at > best[0]:
+                        best = (updated_at, cid)
+    except Exception:
+        best = None
+    if best is not None:
+        return best[1]
+    try:
+        conv_dir = Path(app_data_dir) / "conversations"
+        if not conv_dir.is_dir():
+            return ""
+        dbs: List[Tuple[float, Path]] = []
+        for db in conv_dir.glob("*.db"):
+            try:
+                if db.is_file():
+                    dbs.append((float(db.stat().st_mtime), db))
+            except OSError:
+                continue
+        if not dbs:
+            return ""
+        dbs.sort(key=lambda item: item[0], reverse=True)
+        return dbs[0][1].stem
+    except Exception:
+        return ""
+
+
+def _probe_last_call_ts(app_data_dir: Path) -> Dict[str, Any]:
+    probe: Dict[str, Any] = {"checked": False, "ok": False, "cidPrefix": ""}
+    try:
+        cid = _most_recent_active_conversation_id(app_data_dir)
+        if not cid:
+            return probe
+        probe["cidPrefix"] = cid[:12]
+        probe["checked"] = True
+        metrics = read_conversation_metrics(app_data_dir, cid, include_last_call_ts=True)
+        if not isinstance(metrics, dict):
+            return probe
+        raw_ts = metrics.get("lastLlmCallTs")
+        if raw_ts is None:
+            return probe
+        ts_val = float(raw_ts)
+        probe["ok"] = math.isfinite(ts_val) and ts_val > 0
+        return probe
+    except Exception:
+        return probe
 
 
 def build_doctor_report(
@@ -4994,6 +5363,15 @@ def build_doctor_report(
         if sibling_detected
         else None
     )
+    sibling_idle_cfg = (
+        _resolve_auto_compact_idle_cold_read(
+            app_dir, workspace_dir=workspace_dir, plugin_root=plugin_root
+        )
+        if sibling_detected
+        else {"idleColdReadMode": None, "idleColdReadMinutes": None}
+    )
+    _prune_stale_claims_for_app(app_dir, now=now)
+    recent_convs = collect_recent_conversations(app_dir, limit=8)
     return {
         "version": VERSION,
         "pythonVersion": platform.python_version(),
@@ -5049,6 +5427,8 @@ def build_doctor_report(
             ctx_cap=DEFAULT_CTX_CAP,
             sibling_auto_compact_detected=sibling_detected,
             sibling_account_switch_guard=sibling_sw_guard,
+            sibling_idle_cold_read_mode=sibling_idle_cfg.get("idleColdReadMode"),
+            sibling_idle_cold_read_minutes=sibling_idle_cfg.get("idleColdReadMinutes"),
         ),
         "configSources": sources,
         "effectiveConfig": cfg,
@@ -5057,7 +5437,8 @@ def build_doctor_report(
         "recentHistory": history_events,
         "historySummary": summarize_history(history_events),
         "siblingAutoCompactDetected": sibling_detected,
-        "recentConversations": collect_recent_conversations(app_dir, limit=8),
+        "lastCallTsProbe": _probe_last_call_ts(app_dir),
+        "recentConversations": recent_convs,
     }
 
 
