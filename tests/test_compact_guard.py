@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import math
 import os
@@ -3284,6 +3285,7 @@ class CompactGuardTests(unittest.TestCase):
             events = cg.load_history(app_dir)
             self.assertEqual(events[0]["action"], "idle_advised")
             self.assertEqual(events[0]["cidPrefix"], cid[:12])
+            self.assertEqual(events[0]["idleMinutes"], 25.0)
 
             # Same stale last_llm on next turn: idle guard is deduped; normal sweet spot applies
             res2 = cg.evaluate_hook(
@@ -3486,7 +3488,7 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(state[cid]["accountSwitchHandledTs"], switch_ts)
             self.assertEqual(state[cid]["accountSwitchLastAction"], "guard_blocked")
             self.assertEqual(state[cid]["idleColdReadHandledLastCallTs"], last_llm)
-            self.assertEqual(state[cid]["idleColdReadLastAction"], "guard_blocked")
+            self.assertEqual(state[cid]["idleColdReadLastAction"], "suppressed_by_switch")
             idle_claim = (
                 art_dir
                 / "scratch"
@@ -5914,6 +5916,654 @@ class CompactGuardTests(unittest.TestCase):
                 self.assertFalse((fb / f".compact_guard_state_{i}.json").exists())
             for i in range(5, 10):
                 self.assertTrue((fb / f".compact_guard_state_{i}.json").exists())
+
+    def test_file_lock_closes_fd_timeout_without_busy_loop_and_token_release(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            target = tmp / "locked.json"
+            lock = cg._FileLock(target, timeout=0.5, stale_after=10.0)
+            self.assertTrue(lock.acquire())
+            self.assertIsNone(lock._fd)
+            payload = json.loads(lock.lock_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["pid"], os.getpid())
+            self.assertEqual(payload["token"], lock._token)
+            self.assertIsInstance(payload["startedAt"], (int, float))
+
+            # Another holder replaced the lock file: release must not unlink it.
+            lock.lock_path.write_text(
+                json.dumps({"token": "someone-else"}), encoding="utf-8"
+            )
+            lock.release()
+            self.assertTrue(lock.lock_path.exists())
+            lock.lock_path.unlink()
+
+            lock2 = cg._FileLock(target, timeout=0.5, stale_after=10.0)
+            self.assertTrue(lock2.acquire())
+            lock2.release()
+            self.assertFalse(lock2.lock_path.exists())
+
+            stale = target.with_name(f"{target.name}.lock")
+            stale.write_text("stale", encoding="utf-8")
+            old_ts = time.time() - 60.0
+            os.utime(stale, (old_ts, old_ts))
+            attempts = {"n": 0}
+            real_unlink = Path.unlink
+
+            def deny_stale_unlink(self_path, *args, **kwargs):
+                if self_path == stale:
+                    attempts["n"] += 1
+                    raise PermissionError("locked")
+                return real_unlink(self_path, *args, **kwargs)
+
+            start = time.monotonic()
+            with mock.patch.object(Path, "unlink", deny_stale_unlink):
+                blocker = cg._FileLock(
+                    target, timeout=0.15, stale_after=1.0, poll_interval=0.02
+                )
+                self.assertFalse(blocker.acquire())
+            elapsed = time.monotonic() - start
+            self.assertGreaterEqual(elapsed, 0.12)
+            self.assertLess(elapsed, 1.0)
+            self.assertLess(attempts["n"], 20)
+            real_unlink(stale)
+
+    def test_idle_badge_ui_matches_idle_actions_and_skips_suppressed_by_switch(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        self.assertIn('idleAction === "idle_blocked"', html)
+        self.assertIn('idleAction === "idle_advised"', html)
+        self.assertIn('idleAction !== "suppressed_by_switch"', html)
+        self.assertNotIn('idleAction === "guard_blocked"', html)
+        self.assertNotIn('idleAction === "advised"', html)
+
+    def test_open_readonly_sqlite_probes_sqlite_master_and_falls_back_immutable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            db_path = tmp / "conversation.db"
+            real_connect = sqlite3.connect
+            seed = real_connect(db_path)
+            seed.execute("CREATE TABLE t (x INTEGER)")
+            seed.commit()
+            seed.close()
+            seen_queries: list[str] = []
+            uris: list[str] = []
+
+            class ProbeFailConn:
+                def __init__(self) -> None:
+                    self.closed = False
+
+                def execute(self, sql, *args):
+                    seen_queries.append(sql)
+                    raise sqlite3.OperationalError("database is locked")
+
+                def close(self) -> None:
+                    self.closed = True
+
+            def fake_connect(database, *args, **kwargs):
+                uris.append(database)
+                if "immutable=1" not in database:
+                    return ProbeFailConn()
+                return real_connect(database, *args, **kwargs)
+
+            with mock.patch.object(sqlite3, "connect", side_effect=fake_connect):
+                conn = cg._open_readonly_sqlite(db_path)
+            self.assertIsNotNone(conn)
+            assert conn is not None
+            try:
+                row = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                self.assertIsNotNone(row)
+                self.assertGreaterEqual(int(row[0]), 1)
+            finally:
+                conn.close()
+            self.assertEqual(len(uris), 2)
+            self.assertIn("mode=ro", uris[0])
+            self.assertNotIn("immutable=1", uris[0])
+            self.assertIn("immutable=1", uris[1])
+            self.assertTrue(seen_queries)
+            self.assertTrue(all("sqlite_master" in q for q in seen_queries))
+
+            with mock.patch.object(
+                sqlite3, "connect", side_effect=sqlite3.OperationalError("nope")
+            ):
+                self.assertIsNone(cg._open_readonly_sqlite(db_path))
+
+    def test_account_switch_cache_ttl_and_recreated_log_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_path = tmp / "language_server.log"
+            log_path.write_text(
+                "ordinary log line one\nordinary log line two\n", encoding="utf-8"
+            )
+            cache_path = tmp / "cache.json"
+            switch_ts = 1_700_000_000.0
+            st = log_path.stat()
+            header_hash = hashlib.sha256(log_path.read_bytes()[:256]).hexdigest()
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "timestamp": switch_ts,
+                        "attempt": 5,
+                        "logPath": str(log_path),
+                        "recordedAt": int(switch_ts),
+                        "logSize": st.st_size,
+                        "logMtimeNs": int(st.st_mtime_ns),
+                        "logHeaderHash": header_hash,
+                        "lastScannedAt": int(switch_ts),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res_fast = cg.detect_latest_account_switch(
+                log_path, now=switch_ts + 3600.0, cache_path=cache_path
+            )
+            self.assertIsNotNone(res_fast)
+            assert res_fast is not None
+            self.assertTrue(res_fast.get("fromCache"))
+
+            calls = {"n": 0}
+            real_iter = cg._iter_auth_login_matches
+
+            def spy_iter(text, ref_ts, max_ts=None):
+                calls["n"] += 1
+                yield from real_iter(text, ref_ts, max_ts)
+
+            with mock.patch.object(cg, "_iter_auth_login_matches", side_effect=spy_iter):
+                res_expired = cg.detect_latest_account_switch(
+                    log_path, now=switch_ts + 259_201.0, cache_path=cache_path
+                )
+            self.assertIsNone(res_expired)
+            self.assertGreaterEqual(calls["n"], 1)
+
+            # Incremental append within the 1 MiB cap detects a newly appended auth line.
+            log_append = tmp / "append.log"
+            log_append.write_text(
+                "header line\n" + ("noise line for stable prefix\n" * 20),
+                encoding="utf-8",
+            )
+            append_cache = tmp / "append-cache.json"
+            self.assertIsNone(
+                cg.detect_latest_account_switch(
+                    log_append, now=switch_ts + 10, cache_path=append_cache
+                )
+            )
+            cached_append = json.loads(append_cache.read_text(encoding="utf-8"))
+            self.assertEqual(
+                cached_append["logHeaderHash"],
+                hashlib.sha256(log_append.read_bytes()[:256]).hexdigest(),
+            )
+            appended_ts = switch_ts + 120
+            with log_append.open("a", encoding="utf-8") as fh:
+                fh.write(format_glog_auth_line(appended_ts, 3))
+            res_inc = cg.detect_latest_account_switch(
+                log_append, now=appended_ts + 60, cache_path=append_cache
+            )
+            self.assertIsNotNone(res_inc)
+            assert res_inc is not None
+            self.assertEqual(res_inc["attempt"], 3)
+            self.assertAlmostEqual(float(res_inc["timestamp"]), appended_ts, places=3)
+
+            # Recreated log with a different header growing past cached logSize scans fully.
+            log_recreated = tmp / "recreated.log"
+            log_recreated.write_text("old-prefix alpha\n" * 4, encoding="utf-8")
+            recreated_cache = tmp / "recreated-cache.json"
+            self.assertIsNone(
+                cg.detect_latest_account_switch(
+                    log_recreated, now=switch_ts + 10, cache_path=recreated_cache
+                )
+            )
+            cached_old = json.loads(recreated_cache.read_text(encoding="utf-8"))
+            old_size = int(cached_old["logSize"])
+            old_hash = cached_old["logHeaderHash"]
+            new_switch_ts = switch_ts + 300
+            new_content = (
+                "completely different recreated header\n"
+                + ("filler content line\n" * ((old_size // 20) + 100))
+                + format_glog_auth_line(new_switch_ts, 7)
+            )
+            self.assertGreater(len(new_content.encode("utf-8")), old_size)
+            log_recreated.write_text(new_content, encoding="utf-8")
+            self.assertNotEqual(
+                hashlib.sha256(log_recreated.read_bytes()[:256]).hexdigest(), old_hash
+            )
+            res_recreated = cg.detect_latest_account_switch(
+                log_recreated, now=new_switch_ts + 60, cache_path=recreated_cache
+            )
+            self.assertIsNotNone(res_recreated)
+            assert res_recreated is not None
+            self.assertEqual(res_recreated["attempt"], 7)
+            self.assertAlmostEqual(
+                float(res_recreated["timestamp"]), new_switch_ts, places=3
+            )
+            self.assertNotIn("fromCache", res_recreated)
+
+    def test_handoff_claim_and_hard_ceiling_dedup_with_auto_compact(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            now = 1_700_000_400.0
+            missing_log = tmp / "missing.log"
+
+            cid = "e1111111-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 145_000, compactions=4)
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            md = res["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("建议交接", md)
+            claim = (
+                art_dir
+                / "scratch"
+                / f".agy_handoff_{cg._safe_conversation_id(cid)}_4.claim"
+            )
+            self.assertTrue(claim.is_file())
+            claim_data = json.loads(claim.read_text(encoding="utf-8"))
+            self.assertEqual(claim_data["plugin"], "compact-guard")
+            self.assertEqual(int(claim_data["compactions"]), 4)
+
+            # Existing shared claim blocks a duplicate handoff notice.
+            cid2 = "e1111111-2222-2222-2222-222222222222"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 5_000, 145_000, compactions=4)
+            scratch2 = art_dir2 / "scratch"
+            scratch2.mkdir(parents=True, exist_ok=True)
+            claim2 = (
+                scratch2 / f".agy_handoff_{cg._safe_conversation_id(cid2)}_4.claim"
+            )
+            claim2.write_text("sibling-busy", encoding="utf-8")
+            payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art_dir2))
+            res2 = cg.evaluate_hook(
+                payload2,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir2,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res2, {})
+            state2 = json.loads(
+                (scratch2 / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("handoff", state2[cid2]["notified"])
+
+            # Sibling autoHandoffTriggered also dedups the handoff branch.
+            cid3 = "e1111111-3333-3333-3333-333333333333"
+            app_dir3, art_dir3 = create_mock_env(tmp, cid3, 5_000, 145_000, compactions=4)
+            scratch3 = art_dir3 / "scratch"
+            scratch3.mkdir(parents=True, exist_ok=True)
+            (scratch3 / ".auto_compact_state.json").write_text(
+                json.dumps({cid3: {"autoHandoffTriggered": True, "compactionCount": 4}}),
+                encoding="utf-8",
+            )
+            payload3 = dict(payload, conversationId=cid3, artifactDirectoryPath=str(art_dir3))
+            res3 = cg.evaluate_hook(
+                payload3,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir3,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res3, {})
+
+            # hard_ceiling + over_max_comp claims handoff so auto-compact won't double-notify.
+            cid4 = "e1111111-4444-4444-4444-444444444444"
+            app_dir4, art_dir4 = create_mock_env(tmp, cid4, 10_000, 320_000, compactions=4)
+            payload4 = dict(payload, conversationId=cid4, artifactDirectoryPath=str(art_dir4))
+            res4 = cg.evaluate_hook(
+                payload4,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir4,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            md4 = res4["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("硬上限", md4)
+            claim4 = (
+                art_dir4
+                / "scratch"
+                / f".agy_handoff_{cg._safe_conversation_id(cid4)}_4.claim"
+            )
+            self.assertTrue(claim4.is_file())
+            state4 = json.loads(
+                (art_dir4 / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("handoff", state4[cid4]["notified"])
+
+            # hard_ceiling + over_max_comp dedups against sibling autoHandoffTriggered.
+            cid5 = "e1111111-5555-5555-5555-555555555555"
+            app_dir5, art_dir5 = create_mock_env(tmp, cid5, 10_000, 320_000, compactions=4)
+            scratch5 = art_dir5 / "scratch"
+            scratch5.mkdir(parents=True, exist_ok=True)
+            (scratch5 / ".auto_compact_state.json").write_text(
+                json.dumps({cid5: {"autoHandoffTriggered": True, "compactionCount": 4}}),
+                encoding="utf-8",
+            )
+            payload5 = dict(payload, conversationId=cid5, artifactDirectoryPath=str(art_dir5))
+            res5 = cg.evaluate_hook(
+                payload5,
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir5,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            md5 = res5["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("硬上限", md5)
+            claim5 = (
+                scratch5 / f".agy_handoff_{cg._safe_conversation_id(cid5)}_4.claim"
+            )
+            self.assertFalse(claim5.exists())
+            state5 = json.loads(
+                (scratch5 / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("handoff", state5[cid5]["notified"])
+
+    def test_shared_toast_dedup_handoff_message_cooldown_and_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_dir = tmp / "app"
+            app_dir.mkdir()
+            t0 = 1_700_000_000.0
+            self.assertFalse(
+                cg._check_toast_dedup(app_dir, "cid1", "handoff", "T", "B", now=t0)
+            )
+            dedup_path = app_dir / ".agy_toast_dedup.json"
+            self.assertTrue(dedup_path.is_file())
+            data = json.loads(dedup_path.read_text(encoding="utf-8"))
+            self.assertIn("handoff", data)
+            self.assertIn("messages", data)
+            self.assertIn("cid1", data["handoff"])
+            self.assertTrue(
+                cg._check_toast_dedup(
+                    app_dir, "cid1", "handoff", "T", "B", now=t0 + 599
+                )
+            )
+            self.assertFalse(
+                cg._check_toast_dedup(
+                    app_dir, "cid1", "handoff", "T", "B", now=t0 + 601
+                )
+            )
+
+            app2 = tmp / "app2"
+            app2.mkdir()
+            self.assertFalse(
+                cg._check_toast_dedup(app2, "a", "sweet_spot", "Same", "Body", now=t0)
+            )
+            self.assertTrue(
+                cg._check_toast_dedup(
+                    app2, "b", "sweet_spot", "Same", "Body", now=t0 + 30
+                )
+            )
+            self.assertFalse(
+                cg._check_toast_dedup(
+                    app2, "b", "sweet_spot", "Same", "Body", now=t0 + 130
+                )
+            )
+
+            app3 = tmp / "app3"
+            app3.mkdir()
+            self.assertFalse(
+                cg._check_toast_dedup(
+                    app3, "c", "handoff", "T", "B", now=t0, dry_run=True
+                )
+            )
+            self.assertFalse(
+                cg._check_toast_dedup(
+                    app3, "c", "handoff", "T", "B", now=t0, dry_run=True
+                )
+            )
+            self.assertFalse((app3 / ".agy_toast_dedup.json").exists())
+
+            cid = "e2222222-1111-1111-1111-111111111111"
+            eval_app, eval_art = create_mock_env(
+                tmp / "toast_eval", cid, 10_000, 240_000
+            )
+            sent: list[tuple[str, str]] = []
+            cg.evaluate_hook(
+                {
+                    "conversationId": cid,
+                    "invocationNum": 0,
+                    "artifactDirectoryPath": str(eval_art),
+                    "lastUserInput": "继续",
+                },
+                cfg=dict(cg.DEFAULT_CONFIG, noticeStyle="off", desktopToast=True),
+                app_data_dir=eval_app,
+                toast_sender=lambda t, b: sent.append((t, b)),
+                ls_log_path=tmp / "missing.log",
+                now=t0,
+            )
+            self.assertEqual(len(sent), 1)
+            self.assertTrue((eval_app / ".agy_toast_dedup.json").is_file())
+
+    def test_bidirectional_sibling_notify_dedup_and_sibling_state_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            now = 1_700_000_400.0
+            missing_log = tmp / "missing.log"
+            payload_base = {
+                "invocationNum": 0,
+                "lastUserInput": "继续",
+            }
+
+            cid = "e3333333-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(tmp, cid, 10_000, 240_000)
+            scratch = art_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            (scratch / ".auto_compact_state.json").write_text(
+                json.dumps(
+                    {
+                        cid: {
+                            "lastNotifiedAt": int(now) - 2,
+                            "lastNotifiedTier": "sweet_spot",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = cg.evaluate_hook(
+                dict(payload_base, conversationId=cid, artifactDirectoryPath=str(art_dir)),
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res, {})
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("sweet_spot", state[cid]["notified"])
+            self.assertEqual(cg.load_history(app_dir), [])
+
+            # Sibling silent_skipped notifications do not suppress our card.
+            cid2 = "e3333333-2222-2222-2222-222222222222"
+            app_dir2, art_dir2 = create_mock_env(tmp, cid2, 10_000, 240_000)
+            scratch2 = art_dir2 / "scratch"
+            scratch2.mkdir(parents=True, exist_ok=True)
+            (scratch2 / ".auto_compact_state.json").write_text(
+                json.dumps(
+                    {
+                        cid2: {
+                            "lastNotifiedAt": int(now) - 2,
+                            "lastNotifiedAction": "silent_skipped",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res2 = cg.evaluate_hook(
+                dict(payload_base, conversationId=cid2, artifactDirectoryPath=str(art_dir2)),
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir2,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("甜品区", md2)
+
+            # Non-dot sibling state beside the state file is honored as fallback.
+            cid3 = "e3333333-3333-3333-3333-333333333333"
+            app_dir3, art_dir3 = create_mock_env(tmp, cid3, 10_000, 240_000)
+            scratch3 = art_dir3 / "scratch"
+            scratch3.mkdir(parents=True, exist_ok=True)
+            (scratch3 / "auto_compact_state.json").write_text(
+                json.dumps({cid3: {"lastNotifiedAt": int(now) - 1}}),
+                encoding="utf-8",
+            )
+            res3 = cg.evaluate_hook(
+                dict(payload_base, conversationId=cid3, artifactDirectoryPath=str(art_dir3)),
+                cfg=dict(cg.DEFAULT_CONFIG),
+                app_data_dir=app_dir3,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res3, {})
+            state3 = json.loads(
+                (scratch3 / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("sweet_spot", state3[cid3]["notified"])
+
+    def test_commit_conversation_state_merges_concurrent_updates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / ".compact_guard_state.json"
+            self.assertTrue(cg._save_state(state_path, {}))
+            self.assertTrue(cg._commit_conversation_state(state_path, "cid-a", {"a": 1}))
+            self.assertTrue(cg._commit_conversation_state(state_path, "cid-b", {"b": 2}))
+            self.assertTrue(
+                cg._commit_conversation_state(
+                    state_path, "cid-a", {"a2": 3}, remove_keys=("gone",)
+                )
+            )
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(data["cid-a"], {"a": 1, "a2": 3})
+            self.assertEqual(data["cid-b"], {"b": 2})
+
+            errors: list[BaseException] = []
+
+            def worker(tid: int) -> None:
+                try:
+                    for j in range(4):
+                        cg._commit_conversation_state(
+                            state_path, f"thread-{tid}", {"step": j}
+                        )
+                except BaseException as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(5)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10.0)
+            self.assertEqual(errors, [])
+            final = json.loads(state_path.read_text(encoding="utf-8"))
+            for tid in range(5):
+                self.assertEqual(final[f"thread-{tid}"]["step"], 3)
+            self.assertEqual(final["cid-a"], {"a": 1, "a2": 3})
+            self.assertEqual(final["cid-b"], {"b": 2})
+
+    def test_plugin_data_per_model_keys_and_dual_plugin_conflict_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ws = tmp / "ws"
+            ws.mkdir()
+            pd = tmp / "plugin-data"
+            pd.mkdir()
+            (pd / "config.json").write_text(
+                json.dumps({"thresholdsByModel": {"claude": {"sweetSpot": "45%"}}}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ, {"PLUGIN_DATA": str(pd)}, clear=False
+            ):
+                keys = cg.collect_lower_layer_model_keys(cwd=ws, plugin_root=ROOT)
+            self.assertIn("claude", [k.lower() for k in keys])
+
+            fake_home = tmp / "home"
+            fake_home.mkdir()
+            plugins = tmp / "plugins"
+            cg_root = plugins / "compact-guard"
+            ac_root = plugins / "auto-compact"
+            cg_root.mkdir(parents=True)
+            ac_root.mkdir(parents=True)
+            (cg_root / "config.json").write_text(
+                (ROOT / "config.json").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            (ac_root / "plugin.json").write_text(
+                '{"name":"auto-compact"}', encoding="utf-8"
+            )
+            (ac_root / "config.json").write_text(
+                json.dumps({"accountSwitchGuard": "off"}), encoding="utf-8"
+            )
+            app = tmp / "app"
+            app.mkdir()
+            log = tmp / "ls.log"
+            log.write_text("ordinary\n", encoding="utf-8")
+            env_patch = {
+                "PLUGIN_DATA": "",
+                "PLUGIN_ROOT": "",
+                "COMPACT_GUARD_LS_LOG_PATH": "",
+                "AUTO_COMPACT_ENABLED": "",
+                "AUTO_COMPACT_ACCOUNT_SWITCH_GUARD": "",
+            }
+            with mock.patch.object(Path, "home", return_value=fake_home), mock.patch.dict(
+                os.environ, env_patch, clear=False
+            ):
+                report = cg.build_doctor_report(
+                    plugin_root=cg_root,
+                    workspace_dir=ws,
+                    user_cfg_file=tmp / "user.json",
+                    app_data_dir=app,
+                    ls_log_path=log,
+                    now=1_700_000_100.0,
+                )
+                codes = {w["code"] for w in report["healthWarnings"]}
+                self.assertIn("dual_plugin_account_switch_conflict", codes)
+                warning = next(
+                    w
+                    for w in report["healthWarnings"]
+                    if w["code"] == "dual_plugin_account_switch_conflict"
+                )
+                self.assertIn("auto-compact", warning["en"])
+                self.assertIn("auto-compact", warning["zh"])
+                self.assertIn("accountSwitchGuard", warning["en"])
+
+                # Both guard -> no conflict warning.
+                (ac_root / "config.json").write_text(
+                    json.dumps({"accountSwitchGuard": "guard"}), encoding="utf-8"
+                )
+                report_same = cg.build_doctor_report(
+                    plugin_root=cg_root,
+                    workspace_dir=ws,
+                    user_cfg_file=tmp / "user.json",
+                    app_data_dir=app,
+                    ls_log_path=log,
+                    now=1_700_000_100.0,
+                )
+                self.assertNotIn(
+                    "dual_plugin_account_switch_conflict",
+                    {w["code"] for w in report_same["healthWarnings"]},
+                )
+
+                # Vice versa: compact-guard off vs auto-compact guard -> warning.
+                user_off = tmp / "user-off.json"
+                user_off.write_text(
+                    json.dumps({"accountSwitchGuard": "off"}), encoding="utf-8"
+                )
+                report_vice = cg.build_doctor_report(
+                    plugin_root=cg_root,
+                    workspace_dir=ws,
+                    user_cfg_file=user_off,
+                    app_data_dir=app,
+                    ls_log_path=log,
+                    now=1_700_000_100.0,
+                )
+                self.assertIn(
+                    "dual_plugin_account_switch_conflict",
+                    {w["code"] for w in report_vice["healthWarnings"]},
+                )
 
 
 if __name__ == "__main__":

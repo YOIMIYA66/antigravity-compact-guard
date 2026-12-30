@@ -26,6 +26,7 @@ Official Antigravity PreInvocation lifecycle hook:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -733,6 +734,9 @@ def collect_lower_layer_model_keys(
     _collect(_resolve_bundled_config_path(plugin_root))
     if cwd is not None:
         _collect(Path(cwd).expanduser() / ".agents" / "compact-guard.json")
+    env_data = os.environ.get("PLUGIN_DATA")
+    if env_data and env_data.strip():
+        _collect(Path(env_data.strip()) / "config.json")
     return keys
 
 
@@ -1002,7 +1006,7 @@ def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
         conn = None
         try:
             conn = sqlite3.connect(f"file:{encoded}{suffix}", uri=True, timeout=0.5)
-            conn.execute("SELECT 1").fetchone()
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
             return conn
         except Exception:
             if conn is not None:
@@ -1206,6 +1210,7 @@ class _FileLock:
         self.poll_interval = float(poll_interval)
         self._fd: Optional[int] = None
         self._acquired = False
+        self._token = os.urandom(16).hex()
 
     def acquire(self) -> bool:
         try:
@@ -1215,14 +1220,28 @@ class _FileLock:
         deadline = time.monotonic() + self.timeout
         while True:
             try:
-                self._fd = os.open(
+                fd = os.open(
                     str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
                 )
-                self._acquired = True
                 try:
-                    os.write(self._fd, str(os.getpid()).encode("ascii"))
-                except OSError:
-                    pass
+                    payload = json.dumps(
+                        {
+                            "pid": os.getpid(),
+                            "startedAt": time.time(),
+                            "token": self._token,
+                        }
+                    ).encode("utf-8")
+                    try:
+                        os.write(fd, payload)
+                    except OSError:
+                        pass
+                finally:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                self._fd = None
+                self._acquired = True
                 return True
             except FileExistsError:
                 try:
@@ -1231,7 +1250,6 @@ class _FileLock:
                             self.lock_path.unlink()
                         except OSError:
                             pass
-                        continue
                 except OSError:
                     pass
                 if time.monotonic() >= deadline:
@@ -1247,12 +1265,20 @@ class _FileLock:
             except OSError:
                 pass
             self._fd = None
-        if self._acquired:
-            try:
-                self.lock_path.unlink()
-            except OSError:
-                pass
-            self._acquired = False
+        if not self._acquired:
+            return
+        self._acquired = False
+        try:
+            raw = _read_text_with_retries(self.lock_path)
+            data = json.loads(raw)
+        except Exception:
+            return
+        if not isinstance(data, dict) or data.get("token") != self._token:
+            return
+        try:
+            self.lock_path.unlink()
+        except OSError:
+            pass
 
     def __enter__(self) -> "_FileLock":
         self.acquire()
@@ -1325,6 +1351,13 @@ def _account_switch_claim_path(state_path: Path, conversation_id: str, switch_ts
 
 def _idle_cold_claim_path(state_path: Path, conversation_id: str, last_call_ts: float) -> Path:
     return state_path.parent / _idle_cold_claim_name(conversation_id, last_call_ts)
+
+
+def _handoff_claim_name(conversation_id: str, compactions: int) -> str:
+    return (
+        f".agy_handoff_{_account_switch_claim_prefix(conversation_id)}"
+        f"_{int(compactions)}.claim"
+    )
 
 
 def _prune_fallback_state_files(
@@ -1438,11 +1471,14 @@ def _load_state(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def _save_state(path: Path, state: Dict[str, Any]) -> bool:
+def _save_state(path: Path, state: Dict[str, Any], *, locked: bool = False) -> bool:
     try:
         pruned_state = _prune_state_entries(state)
-        with _locked_file(path):
+        if locked:
             _atomic_write_json_file(path, pruned_state)
+        else:
+            with _locked_file(path):
+                _atomic_write_json_file(path, pruned_state)
         if path.name == "compact_guard_state.json" or (
             path.name.startswith(".compact_guard_state_") and path.name.endswith(".json")
         ):
@@ -1452,18 +1488,43 @@ def _save_state(path: Path, state: Dict[str, Any]) -> bool:
         return False
 
 
-def _persist_state(path: Path, state: Dict[str, Any]) -> bool:
+def _persist_state(path: Path, state: Dict[str, Any], *, locked: bool = False) -> bool:
     try:
-        result = _save_state(path, state)
+        result = _save_state(path, state, locked=locked)
     except Exception:
         return False
     return result is not False
 
 
+def _commit_conversation_state(
+    state_path: Path,
+    conversation_id: str,
+    updates: Dict[str, Any],
+    *,
+    remove_keys: Tuple[str, ...] = (),
+) -> bool:
+    """Atomic locked read-modify-write merging only this conversation's updates."""
+    try:
+        with _locked_file(state_path):
+            disk_state = _load_state(state_path)
+            current = disk_state.get(conversation_id)
+            merged = dict(current) if isinstance(current, dict) else {}
+            for key in remove_keys:
+                merged.pop(key, None)
+            merged.update(updates)
+            disk_state[conversation_id] = merged
+            return _persist_state(state_path, disk_state, locked=True)
+    except Exception:
+        return False
+
+
 def _load_sibling_auto_compact_conv(
     state_path: Path, conversation_id: str, app_data_dir: Optional[Path] = None
 ) -> Dict[str, Any]:
-    candidates = [state_path.parent / ".auto_compact_state.json"]
+    candidates = [
+        state_path.parent / ".auto_compact_state.json",
+        state_path.parent / "auto_compact_state.json",
+    ]
     if app_data_dir is not None:
         candidates.append(Path(app_data_dir) / "auto_compact_state.json")
         candidates.append(Path(app_data_dir) / ".auto_compact_state.json")
@@ -1598,6 +1659,170 @@ def _try_claim_idle_cold(
     return True
 
 
+def _try_claim_handoff(
+    state_path: Path,
+    conversation_id: str,
+    compactions: int,
+    *,
+    now: Optional[float] = None,
+    claim_dir: Optional[Path] = None,
+    app_data_dir: Optional[Path] = None,
+) -> bool:
+    try:
+        target_dir = _resolve_claim_dir(state_path, conversation_id, claim_dir, app_data_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        now_s = float(now) if now is not None else time.time()
+        claim_path = target_dir / _handoff_claim_name(conversation_id, compactions)
+        for old_claim in target_dir.glob(".agy_handoff_*.claim"):
+            if old_claim == claim_path:
+                continue
+            try:
+                if now_s - old_claim.stat().st_mtime > _ACCOUNT_SWITCH_CLAIM_MAX_AGE_S:
+                    old_claim.unlink()
+            except OSError:
+                pass
+    except OSError:
+        return True
+    try:
+        fd = os.open(str(claim_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
+    try:
+        payload = json.dumps(
+            {
+                "owner": "compact-guard",
+                "plugin": "compact-guard",
+                "ts": _clean_timestamp(now_s),
+                "compactions": int(compactions),
+            }
+        ).encode("utf-8")
+        os.write(fd, payload)
+    except OSError:
+        return True
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return True
+
+
+_TOAST_DEDUP_FILENAME = ".agy_toast_dedup.json"
+_TOAST_DEDUP_HANDOFF_COOLDOWN_S = 600.0
+_TOAST_DEDUP_MESSAGE_COOLDOWN_S = 120.0
+_TOAST_DEDUP_MAX_AGE_S = 86_400.0
+
+
+def _is_handoff_toast_tier(tier: str) -> bool:
+    normalized = str(tier or "").strip().lower()
+    return normalized == "handoff" or normalized.endswith("_handoff")
+
+
+def _toast_message_hash(title: str, body: str) -> str:
+    return hashlib.sha256(f"{title}\x00{body}".encode("utf-8", errors="replace")).hexdigest()
+
+
+def _toast_dedup_file(app_data_dir: Path) -> Path:
+    return Path(app_data_dir) / _TOAST_DEDUP_FILENAME
+
+
+def _check_toast_dedup(
+    app_data_dir: Path,
+    conversation_id: str,
+    tier: str,
+    title: str,
+    body: str,
+    *,
+    now: Optional[float] = None,
+    dry_run: bool = False,
+) -> bool:
+    """Return True when a toast should be suppressed as a shared duplicate."""
+    if dry_run:
+        return False
+    now_s = float(now) if now is not None else time.time()
+    dedup_path = _toast_dedup_file(app_data_dir)
+    cid = str(conversation_id or "")
+    msg_hash = _toast_message_hash(title, body)
+    is_handoff = _is_handoff_toast_tier(tier)
+    try:
+        with _locked_file(dedup_path):
+            try:
+                if dedup_path.is_file():
+                    raw = json.loads(_read_text_with_retries(dedup_path))
+                else:
+                    raw = {}
+            except Exception:
+                raw = {}
+            state = raw if isinstance(raw, dict) else {}
+            handoff_map = state.get("handoff")
+            if not isinstance(handoff_map, dict):
+                handoff_map = {}
+            messages_map = state.get("messages")
+            if not isinstance(messages_map, dict):
+                messages_map = {}
+            if is_handoff and cid:
+                last_handoff = _finite_float(handoff_map.get(cid), 0.0)
+                if (
+                    last_handoff > 0
+                    and -1.0
+                    <= now_s - last_handoff
+                    < _TOAST_DEDUP_HANDOFF_COOLDOWN_S
+                ):
+                    return True
+            last_message = _finite_float(messages_map.get(msg_hash), 0.0)
+            if (
+                last_message > 0
+                and -1.0
+                <= now_s - last_message
+                < _TOAST_DEDUP_MESSAGE_COOLDOWN_S
+            ):
+                return True
+            if is_handoff and cid:
+                handoff_map[cid] = now_s
+            messages_map[msg_hash] = now_s
+            cutoff = now_s - _TOAST_DEDUP_MAX_AGE_S
+            for mapping in (handoff_map, messages_map):
+                stale_keys = [
+                    key
+                    for key, value in mapping.items()
+                    if _finite_float(value, 0.0) < cutoff
+                ]
+                for key in stale_keys:
+                    mapping.pop(key, None)
+            state["handoff"] = handoff_map
+            state["messages"] = messages_map
+            state["updatedAt"] = now_s
+            _atomic_write_json_file(dedup_path, state)
+            return False
+    except Exception:
+        return False
+
+
+def _send_toast(
+    app_dir: Path,
+    conversation_id: str,
+    tier: str,
+    title: str,
+    body: str,
+    *,
+    now: Optional[float],
+    toast_sender: Optional[Callable[[str, str], Any]],
+    dry_run: bool = False,
+) -> bool:
+    if _check_toast_dedup(
+        app_dir, conversation_id, tier, title, body, now=now, dry_run=dry_run
+    ):
+        return False
+    sender = toast_sender if toast_sender is not None else send_desktop_toast
+    try:
+        sender(title, body)
+        return True
+    except Exception:
+        return False
+
+
 _HISTORY_FILENAME = ".compact_guard_history.json"
 _HISTORY_MAX_ENTRIES = 20
 _HISTORY_ADVISORY_ACTIONS = ("sweet_spot", "hard_ceiling", "hard_brake")
@@ -1704,12 +1929,47 @@ def _auto_compact_notified_handoff(
     )
     if not entry:
         return False
-    if entry.get("handoffNotified") is not True:
-        return False
     try:
-        return int(entry.get("compactionCount", -1)) == compactions
+        count_matches = int(entry.get("compactionCount", -1)) == compactions
     except (TypeError, ValueError):
+        count_matches = False
+    if entry.get("handoffNotified") is True:
+        return count_matches
+    if entry.get("autoHandoffTriggered") is True:
+        if entry.get("compactionCount") is None:
+            return True
+        return count_matches
+    return False
+
+
+def _sibling_recently_notified(
+    state_path: Path,
+    conversation_id: str,
+    app_data_dir: Optional[Path],
+    now_ts: float,
+    *,
+    window_s: float = 5.0,
+) -> bool:
+    entry = _load_sibling_auto_compact_conv(
+        state_path, conversation_id, app_data_dir=app_data_dir
+    )
+    if not entry:
         return False
+    for action_key in (
+        "lastNotifiedAction",
+        "lastAction",
+        "accountSwitchLastAction",
+        "idleColdReadLastAction",
+        "lastNotifiedTier",
+    ):
+        raw_action = entry.get(action_key)
+        if isinstance(raw_action, str) and raw_action.strip().lower() == "silent_skipped":
+            return False
+    last_notified = _finite_float(entry.get("lastNotifiedAt"), 0.0)
+    if last_notified <= 0:
+        return False
+    delta = float(now_ts) - last_notified
+    return -1.0 <= delta <= window_s
 
 
 # ---------------------------------------------------------------------------
@@ -1720,6 +1980,8 @@ _AUTH_LOGIN_DONE_RE = re.compile(
     r"[IWEF](\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+.*\[auth-login\]\s+attempt=(\d+)\s+done\b"
 )
 _ACCOUNT_SWITCH_TAIL_WINDOWS = (65_536, 262_144, 1_048_576)
+_LOG_HEADER_HASH_BYTES = 256
+_ACCOUNT_SWITCH_INCREMENTAL_MAX_BYTES = 1_048_576
 
 
 def language_server_log_path() -> Path:
@@ -1759,6 +2021,15 @@ def _resolve_ls_log_path_arg(ls_log_path: Optional[Any]) -> Optional[Any]:
 
 def _clean_timestamp(ts: float) -> Any:
     return int(ts) if float(ts).is_integer() else float(ts)
+
+
+def _log_header_fingerprint(path: Path) -> Optional[str]:
+    try:
+        with path.open("rb") as fh:
+            header = fh.read(_LOG_HEADER_HASH_BYTES)
+    except OSError:
+        return None
+    return hashlib.sha256(header).hexdigest()
 
 
 def _iter_auth_login_matches(text: str, ref_ts: float, max_ts: Optional[float] = None):
@@ -1855,6 +2126,7 @@ def detect_latest_account_switch(
     latest_attempt: int = 0
     log_size: Optional[int] = None
     log_mtime_ns: Optional[int] = None
+    log_header_hash: Optional[str] = None
     if effective_path.is_file():
         try:
             st = effective_path.stat()
@@ -1870,6 +2142,8 @@ def detect_latest_account_switch(
                 mtime_ns = 0
             log_size = size
             log_mtime_ns = mtime_ns
+            log_header_hash = _log_header_fingerprint(effective_path)
+            scanned_incrementally = False
             if effective_cache is not None:
                 try:
                     if effective_cache.is_file():
@@ -1878,15 +2152,31 @@ def detect_latest_account_switch(
                             c_path = cached.get("logPath")
                             c_size = _coerce_integer_value(cached.get("logSize"))
                             c_mtime = _coerce_integer_value(cached.get("logMtimeNs"))
-                            if (
+                            c_hash = cached.get("logHeaderHash")
+                            same_log = (
                                 isinstance(c_path, str)
                                 and c_path == str(effective_path)
+                            )
+                            hash_matches = (
+                                isinstance(c_hash, str)
+                                and log_header_hash is not None
+                                and c_hash == log_header_hash
+                            )
+                            max_candidate_ts = min(
+                                now_ts + 300.0, float(st.st_mtime) + 300.0
+                            )
+                            if (
+                                same_log
                                 and c_size == size
                                 and c_mtime == mtime_ns
+                                and hash_matches
                             ):
                                 cts = _finite_float(cached.get("timestamp"), float("nan"))
                                 if math.isfinite(cts):
-                                    if cts <= now_ts + 300.0:
+                                    if (
+                                        cts <= now_ts + 300.0
+                                        and (now_ts - cts) <= _ACCOUNT_SWITCH_CACHE_TTL_S
+                                    ):
                                         return {
                                             "timestamp": _clean_timestamp(round(cts, 6)),
                                             "attempt": int(
@@ -1896,44 +2186,74 @@ def detect_latest_account_switch(
                                         }
                                 else:
                                     return None
+                            elif (
+                                same_log
+                                and hash_matches
+                                and c_size is not None
+                                and c_size >= 0
+                                and size > c_size
+                                and (size - c_size)
+                                <= _ACCOUNT_SWITCH_INCREMENTAL_MAX_BYTES
+                            ):
+                                try:
+                                    with effective_path.open("rb") as fh:
+                                        fh.seek(c_size)
+                                        raw_inc = fh.read(size - c_size)
+                                except Exception:
+                                    raw_inc = None
+                                if raw_inc is not None:
+                                    scanned_incrementally = True
+                                    text_inc = raw_inc.decode("utf-8", errors="replace")
+                                    best_ts_inc: Optional[float] = None
+                                    best_attempt_inc = 0
+                                    for cand_ts, attempt in _iter_auth_login_matches(
+                                        text_inc, now_ts, max_candidate_ts
+                                    ):
+                                        if best_ts_inc is None or cand_ts >= best_ts_inc:
+                                            best_ts_inc = cand_ts
+                                            best_attempt_inc = attempt
+                                    if best_ts_inc is not None:
+                                        latest_ts = best_ts_inc
+                                        latest_attempt = best_attempt_inc
                 except Exception:
                     pass
-            max_candidate_ts = min(now_ts + 300.0, float(st.st_mtime) + 300.0)
-            overlap = 256
-            prev_cut = size
-            for window in _ACCOUNT_SWITCH_TAIL_WINDOWS:
-                seg_start = max(0, size - window)
-                seg_end = prev_cut
-                if seg_start >= seg_end:
-                    break
-                read_end = min(size, seg_end + overlap)
-                try:
-                    with effective_path.open("rb") as fh:
-                        fh.seek(seg_start)
-                        raw = fh.read(read_end - seg_start)
-                except Exception:
-                    raw = None
-                if raw is None:
-                    break
-                if seg_start > 0:
-                    nl = raw.find(b"\n")
-                    raw = raw[nl + 1 :] if nl != -1 else b""
-                text = raw.decode("utf-8", errors="replace")
-                best_ts: Optional[float] = None
-                best_attempt = 0
-                for cand_ts, attempt in _iter_auth_login_matches(
-                    text, now_ts, max_candidate_ts
-                ):
-                    if best_ts is None or cand_ts >= best_ts:
-                        best_ts = cand_ts
-                        best_attempt = attempt
-                if best_ts is not None:
-                    latest_ts = best_ts
-                    latest_attempt = best_attempt
-                    break
-                prev_cut = seg_start
-                if seg_start == 0:
-                    break
+            if not scanned_incrementally:
+                max_candidate_ts = min(now_ts + 300.0, float(st.st_mtime) + 300.0)
+                overlap = 256
+                prev_cut = size
+                for window in _ACCOUNT_SWITCH_TAIL_WINDOWS:
+                    seg_start = max(0, size - window)
+                    seg_end = prev_cut
+                    if seg_start >= seg_end:
+                        break
+                    read_end = min(size, seg_end + overlap)
+                    try:
+                        with effective_path.open("rb") as fh:
+                            fh.seek(seg_start)
+                            raw = fh.read(read_end - seg_start)
+                    except Exception:
+                        raw = None
+                    if raw is None:
+                        break
+                    if seg_start > 0:
+                        nl = raw.find(b"\n")
+                        raw = raw[nl + 1 :] if nl != -1 else b""
+                    text = raw.decode("utf-8", errors="replace")
+                    best_ts: Optional[float] = None
+                    best_attempt = 0
+                    for cand_ts, attempt in _iter_auth_login_matches(
+                        text, now_ts, max_candidate_ts
+                    ):
+                        if best_ts is None or cand_ts >= best_ts:
+                            best_ts = cand_ts
+                            best_attempt = attempt
+                    if best_ts is not None:
+                        latest_ts = best_ts
+                        latest_attempt = best_attempt
+                        break
+                    prev_cut = seg_start
+                    if seg_start == 0:
+                        break
 
     if latest_ts is not None:
         cleaned_ts = _clean_timestamp(round(latest_ts, 6))
@@ -1955,6 +2275,7 @@ def detect_latest_account_switch(
                             and existing.get("logPath") == str(effective_path)
                             and e_size == log_size
                             and e_mtime == log_mtime_ns
+                            and existing.get("logHeaderHash") == log_header_hash
                         ):
                             should_write = False
             except Exception:
@@ -1968,6 +2289,7 @@ def detect_latest_account_switch(
                         "recordedAt": int(now_ts),
                         "logSize": log_size,
                         "logMtimeNs": log_mtime_ns,
+                        "logHeaderHash": log_header_hash,
                         "lastScannedAt": int(now_ts),
                     }
                     with _locked_file(effective_cache):
@@ -1983,7 +2305,12 @@ def detect_latest_account_switch(
         and log_mtime_ns is not None
     ):
         _write_no_match_scan_cache(
-            effective_cache, effective_path, log_size, log_mtime_ns, now_ts
+            effective_cache,
+            effective_path,
+            log_size,
+            log_mtime_ns,
+            now_ts,
+            log_header_hash=log_header_hash,
         )
     return _read_cached_account_switch(effective_cache, now_ts)
 
@@ -1994,6 +2321,8 @@ def _write_no_match_scan_cache(
     log_size: int,
     log_mtime_ns: int,
     now_ts: float,
+    *,
+    log_header_hash: Optional[str] = None,
 ) -> None:
     """Record that this exact (logPath, size, mtime_ns) was scanned with no match.
 
@@ -2020,6 +2349,7 @@ def _write_no_match_scan_cache(
             "recordedAt": int(now_ts),
             "logSize": int(log_size),
             "logMtimeNs": int(log_mtime_ns),
+            "logHeaderHash": log_header_hash,
             "lastScannedAt": int(now_ts),
         }
         with _locked_file(cache_path):
@@ -3237,6 +3567,7 @@ def _emit_hard_brake_response(
     *,
     toast_sender: Optional[Callable[[str, str], Any]] = None,
     desktop_toast: Optional[bool] = None,
+    dry_run: bool = False,
 ) -> Dict[str, Any]:
     _record_history_event(
         app_dir,
@@ -3255,11 +3586,16 @@ def _emit_hard_brake_response(
         desktop_toast = bool(eff_cfg.get("desktopToast", False))
     if desktop_toast:
         toast_title, toast_body = build_toast_content("hard_brake", metrics, pct, lang, eff_cfg)
-        sender = toast_sender if toast_sender is not None else send_desktop_toast
-        try:
-            sender(toast_title, toast_body)
-        except Exception:
-            pass
+        _send_toast(
+            app_dir,
+            conversation_id,
+            "hard_brake",
+            toast_title,
+            toast_body,
+            now=now_epoch,
+            toast_sender=toast_sender,
+            dry_run=dry_run,
+        )
     return {
         "injectSteps": [
             {"errorMessage": {"userMessage": build_hard_brake_message(metrics, pct, lang)}}
@@ -3275,6 +3611,7 @@ def evaluate_hook(
     toast_sender: Optional[Callable[[str, str], Any]] = None,
     ls_log_path: Optional[Any] = None,
     now: Optional[float] = None,
+    dry_run: bool = False,
 ) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("invocationNum", 0) != 0:
         return {}
@@ -3308,17 +3645,16 @@ def evaluate_hook(
                 sw = None
             if sw is not None:
                 state_path = _state_file_path(payload, app_dir)
-                all_state = _load_state(state_path)
-                conv_state = all_state.get(conversation_id)
-                if not isinstance(conv_state, dict):
-                    conv_state = {}
-                manual_state = dict(conv_state)
-                manual_state["accountSwitchHandledTs"] = sw["timestamp"]
-                manual_state["accountSwitchLastAction"] = "manual_compact"
-                manual_state.pop("accountSwitchLastTier", None)
-                manual_state["updatedAt"] = now_ts
-                all_state[conversation_id] = manual_state
-                saved_ok = _persist_state(state_path, all_state)
+                saved_ok = _commit_conversation_state(
+                    state_path,
+                    conversation_id,
+                    {
+                        "accountSwitchHandledTs": sw["timestamp"],
+                        "accountSwitchLastAction": "manual_compact",
+                        "updatedAt": now_ts,
+                    },
+                    remove_keys=("accountSwitchLastTier",),
+                )
                 if saved_ok and base_cfg.get("deduplicateWithAutoCompact", True):
                     try:
                         _try_claim_account_switch(
@@ -3352,16 +3688,15 @@ def evaluate_hook(
                     if compact_idle_mode != "off" and compact_idle_minutes > 0:
                         try:
                             idle_state_path = _state_file_path(payload, app_dir)
-                            idle_all_state = _load_state(idle_state_path)
-                            idle_conv = idle_all_state.get(conversation_id)
-                            if not isinstance(idle_conv, dict):
-                                idle_conv = {}
-                            idle_manual = dict(idle_conv)
-                            idle_manual["idleColdReadHandledLastCallTs"] = compact_last_ts
-                            idle_manual["idleColdReadLastAction"] = "manual_compact"
-                            idle_manual["updatedAt"] = now_ts
-                            idle_all_state[conversation_id] = idle_manual
-                            saved_idle = _persist_state(idle_state_path, idle_all_state)
+                            saved_idle = _commit_conversation_state(
+                                idle_state_path,
+                                conversation_id,
+                                {
+                                    "idleColdReadHandledLastCallTs": compact_last_ts,
+                                    "idleColdReadLastAction": "manual_compact",
+                                    "updatedAt": now_ts,
+                                },
+                            )
                             if saved_idle and compact_cfg.get(
                                 "deduplicateWithAutoCompact", True
                             ):
@@ -3418,8 +3753,7 @@ def evaluate_hook(
     }
 
     state_path = _state_file_path(payload, app_dir)
-    all_state = _load_state(state_path)
-    conv_state = all_state.get(conversation_id)
+    conv_state = _load_state(state_path).get(conversation_id)
     if not isinstance(conv_state, dict):
         conv_state = {}
 
@@ -3503,8 +3837,9 @@ def evaluate_hook(
                             )
                             ac_claim_created = True
                     if sibling_handled or not claimed:
-                        dedup_state = dict(conv_state)
-                        dedup_state.update(
+                        _commit_conversation_state(
+                            state_path,
+                            conversation_id,
                             {
                                 "accountSwitchHandledTs": sw["timestamp"],
                                 "accountSwitchLastAction": "deduped_by_sibling",
@@ -3513,10 +3848,8 @@ def evaluate_hook(
                                 "updatedAt": now_ts,
                                 "notified": notified,
                                 "hardBrakeUsed": brake_used,
-                            }
+                            },
                         )
-                        all_state[conversation_id] = dedup_state
-                        _persist_state(state_path, all_state)
                         return {}
 
                 guard_tok = resolved["accountSwitchThreshold"]
@@ -3545,7 +3878,6 @@ def evaluate_hook(
                     else ("guard_blocked" if should_block else "advised")
                 )
 
-                guard_state = dict(conv_state)
                 guard_updates: Dict[str, Any] = {
                     "accountSwitchHandledTs": sw["timestamp"],
                     "accountSwitchLastTier": tier,
@@ -3560,10 +3892,10 @@ def evaluate_hook(
                     guard_updates["lastNotifiedAt"] = now_ts
                     guard_updates["lastNotifiedTier"] = f"account_switch_{tier}"
                     guard_updates["idleColdReadHandledLastCallTs"] = last_llm_call_ts
-                    guard_updates["idleColdReadLastAction"] = action
-                guard_state.update(guard_updates)
-                all_state[conversation_id] = guard_state
-                saved_ok = _persist_state(state_path, all_state)
+                    guard_updates["idleColdReadLastAction"] = "suppressed_by_switch"
+                saved_ok = _commit_conversation_state(
+                    state_path, conversation_id, guard_updates
+                )
                 if not saved_ok:
                     if ac_claim_created:
                         _unlink_claim(ac_claim_path)
@@ -3598,7 +3930,17 @@ def evaluate_hook(
                         cache_hit_pct,
                         toast_sender=toast_sender,
                         desktop_toast=desktop_toast,
+                        dry_run=dry_run,
                     )
+
+                if (
+                    not should_block
+                    and dedup_enabled
+                    and _sibling_recently_notified(
+                        state_path, conversation_id, app_dir, now_epoch
+                    )
+                ):
+                    return {}
 
                 _record_history_event(
                     app_dir,
@@ -3619,11 +3961,16 @@ def evaluate_hook(
                     toast_title, toast_body = build_toast_content(
                         tier_key, metrics, pct, lang, eff_cfg
                     )
-                    sender = toast_sender if toast_sender is not None else send_desktop_toast
-                    try:
-                        sender(toast_title, toast_body)
-                    except Exception:
-                        pass
+                    _send_toast(
+                        app_dir,
+                        conversation_id,
+                        tier_key,
+                        toast_title,
+                        toast_body,
+                        now=now_epoch,
+                        toast_sender=toast_sender,
+                        dry_run=dry_run,
+                    )
 
                 if should_block:
                     if notice_style == "off":
@@ -3725,8 +4072,9 @@ def evaluate_hook(
                     )
                     if sibling_idle_ts >= last_call_ts_f - 1.0:
                         try:
-                            dedup_state = dict(conv_state)
-                            dedup_state.update(
+                            _commit_conversation_state(
+                                state_path,
+                                conversation_id,
                                 {
                                     "idleColdReadHandledLastCallTs": last_llm_call_ts,
                                     "idleColdReadLastAction": "deduped_by_sibling",
@@ -3736,10 +4084,8 @@ def evaluate_hook(
                                     "lastPct": round(pct, 1),
                                     "notified": notified,
                                     "hardBrakeUsed": brake_used,
-                                }
+                                },
                             )
-                            all_state[conversation_id] = dedup_state
-                            _persist_state(state_path, all_state)
                         except Exception:
                             pass
                         return {}
@@ -3757,8 +4103,9 @@ def evaluate_hook(
                             claimed = True
                         if not claimed:
                             try:
-                                dedup_state = dict(conv_state)
-                                dedup_state.update(
+                                _commit_conversation_state(
+                                    state_path,
+                                    conversation_id,
                                     {
                                         "idleColdReadHandledLastCallTs": last_llm_call_ts,
                                         "idleColdReadLastAction": "deduped_by_sibling",
@@ -3768,10 +4115,8 @@ def evaluate_hook(
                                         "lastPct": round(pct, 1),
                                         "notified": notified,
                                         "hardBrakeUsed": brake_used,
-                                    }
+                                    },
                                 )
-                                all_state[conversation_id] = dedup_state
-                                _persist_state(state_path, all_state)
                             except Exception:
                                 pass
                             return {}
@@ -3787,7 +4132,6 @@ def evaluate_hook(
                 )
                 saved_ok = False
                 try:
-                    idle_state = dict(conv_state)
                     idle_updates: Dict[str, Any] = {
                         "idleColdReadHandledLastCallTs": last_llm_call_ts,
                         "idleColdReadLastTier": tier,
@@ -3802,9 +4146,9 @@ def evaluate_hook(
                     if not silent_skipped:
                         idle_updates["lastNotifiedAt"] = now_ts
                         idle_updates["lastNotifiedTier"] = f"idle_{tier}"
-                    idle_state.update(idle_updates)
-                    all_state[conversation_id] = idle_state
-                    saved_ok = _persist_state(state_path, all_state)
+                    saved_ok = _commit_conversation_state(
+                        state_path, conversation_id, idle_updates
+                    )
                 except Exception:
                     saved_ok = False
                 if not saved_ok:
@@ -3828,7 +4172,17 @@ def evaluate_hook(
                         cache_hit_pct,
                         toast_sender=toast_sender,
                         desktop_toast=desktop_toast,
+                        dry_run=dry_run,
                     )
+
+                if (
+                    not should_block
+                    and dedup_enabled
+                    and _sibling_recently_notified(
+                        state_path, conversation_id, app_dir, now_epoch
+                    )
+                ):
+                    return {}
 
                 _record_history_event(
                     app_dir,
@@ -3841,6 +4195,7 @@ def evaluate_hook(
                         "totalInput": total_input,
                         "ctxCap": ctx_cap,
                         "cacheHitPct": round(cache_hit_pct, 1),
+                        "idleMinutes": idle_elapsed_minutes,
                     },
                 )
 
@@ -3857,8 +4212,16 @@ def evaluate_hook(
                             mode=idle_mode,
                             at_handoff=at_handoff,
                         )
-                        sender = toast_sender if toast_sender is not None else send_desktop_toast
-                        sender(toast_title, toast_body)
+                        _send_toast(
+                            app_dir,
+                            conversation_id,
+                            tier_key,
+                            toast_title,
+                            toast_body,
+                            now=now_epoch,
+                            toast_sender=toast_sender,
+                            dry_run=dry_run,
+                        )
                     except Exception:
                         pass
 
@@ -3949,20 +4312,16 @@ def evaluate_hook(
     # Optional opt-in hard brake (once per cycle)
     brake_tok = resolved["hardBrakeAt"]
     if eff_cfg.get("hardBrake", False) and not brake_used and brake_tok is not None and total_input >= brake_tok:
-        brake_state = dict(conv_state)
-        brake_state.update(
-            {
-                "compactionCount": compactions,
-                "notified": notified,
-                "hardBrakeUsed": True,
-                "lastPct": round(pct, 1),
-                "updatedAt": now_ts,
-                "lastNotifiedAt": now_ts,
-                "lastNotifiedTier": "hard_brake",
-            }
-        )
-        all_state[conversation_id] = brake_state
-        if not _persist_state(state_path, all_state):
+        brake_updates: Dict[str, Any] = {
+            "compactionCount": compactions,
+            "notified": notified,
+            "hardBrakeUsed": True,
+            "lastPct": round(pct, 1),
+            "updatedAt": now_ts,
+            "lastNotifiedAt": now_ts,
+            "lastNotifiedTier": "hard_brake",
+        }
+        if not _commit_conversation_state(state_path, conversation_id, brake_updates):
             return {}
         return _emit_hard_brake_response(
             app_dir,
@@ -3976,6 +4335,7 @@ def evaluate_hook(
             ctx_cap,
             cache_hit_pct,
             toast_sender=toast_sender,
+            dry_run=dry_run,
         )
 
     # Evaluate tiers in descending priority
@@ -3983,6 +4343,8 @@ def evaluate_hook(
     hard_tok = resolved["hardCeiling"]
     sweet_tok = resolved["sweetSpot"]
     over_max_comp = max_comp > 0 and compactions >= max_comp
+    tier_dedup_enabled = bool(eff_cfg.get("deduplicateWithAutoCompact", True))
+    tier_claim_dir = _shared_claim_dir(state_path, app_dir, conversation_id)
 
     if hard_tok is not None and total_input >= hard_tok and "hard_ceiling" not in notified:
         tier_to_emit = "hard_ceiling"
@@ -3990,14 +4352,46 @@ def evaluate_hook(
             notified.append("sweet_spot")
         notified.append("hard_ceiling")
         if over_max_comp and "handoff" not in notified:
+            if tier_dedup_enabled and not _auto_compact_notified_handoff(
+                state_path, conversation_id, compactions, app_data_dir=app_dir
+            ):
+                try:
+                    _try_claim_handoff(
+                        state_path,
+                        conversation_id,
+                        compactions,
+                        now=now_epoch,
+                        claim_dir=tier_claim_dir,
+                        app_data_dir=app_dir,
+                    )
+                except Exception:
+                    pass
             notified.append("handoff")
     elif sweet_tok is not None and total_input >= sweet_tok and "sweet_spot" not in notified:
         tier_to_emit = "sweet_spot"
         notified.append("sweet_spot")
     elif max_comp > 0 and compactions >= max_comp and "handoff" not in notified:
-        if eff_cfg.get("deduplicateWithAutoCompact", True) and _auto_compact_notified_handoff(
-            state_path, conversation_id, compactions, app_data_dir=app_dir
-        ):
+        handoff_deduped = False
+        if tier_dedup_enabled:
+            if _auto_compact_notified_handoff(
+                state_path, conversation_id, compactions, app_data_dir=app_dir
+            ):
+                handoff_deduped = True
+            else:
+                try:
+                    claimed_handoff = _try_claim_handoff(
+                        state_path,
+                        conversation_id,
+                        compactions,
+                        now=now_epoch,
+                        claim_dir=tier_claim_dir,
+                        app_data_dir=app_dir,
+                    )
+                except Exception:
+                    claimed_handoff = True
+                if not claimed_handoff:
+                    handoff_deduped = True
+        if handoff_deduped:
             notified.append("handoff")
         else:
             tier_to_emit = "handoff"
@@ -4062,32 +4456,28 @@ def evaluate_hook(
         or cold_miss_suppressed_ts is not None
         or idle_cold_miss_suppressed_ts is not None
     ):
-        new_state = dict(conv_state)
-        new_state.update(
-            {
-                "compactionCount": compactions,
-                "notified": notified,
-                "hardBrakeUsed": brake_used,
-                "lastPct": round(pct, 1),
-                "updatedAt": now_ts,
-            }
-        )
+        tier_updates: Dict[str, Any] = {
+            "compactionCount": compactions,
+            "notified": notified,
+            "hardBrakeUsed": brake_used,
+            "lastPct": round(pct, 1),
+            "updatedAt": now_ts,
+        }
         if cold_miss_suppressed_ts is not None:
-            new_state["accountSwitchColdMissSuppressedTs"] = cold_miss_suppressed_ts
+            tier_updates["accountSwitchColdMissSuppressedTs"] = cold_miss_suppressed_ts
         if idle_cold_miss_suppressed_ts is not None:
-            new_state["idleColdReadColdMissSuppressedTs"] = idle_cold_miss_suppressed_ts
+            tier_updates["idleColdReadColdMissSuppressedTs"] = idle_cold_miss_suppressed_ts
         if tier_to_emit is not None:
-            new_state["lastNotifiedAt"] = now_ts
-            new_state["lastNotifiedTier"] = tier_to_emit
-        else:
-            if "lastNotifiedAt" in conv_state:
-                new_state["lastNotifiedAt"] = conv_state["lastNotifiedAt"]
-            if "lastNotifiedTier" in conv_state:
-                new_state["lastNotifiedTier"] = conv_state["lastNotifiedTier"]
-        all_state[conversation_id] = new_state
-        _save_state(state_path, all_state)
+            tier_updates["lastNotifiedAt"] = now_ts
+            tier_updates["lastNotifiedTier"] = tier_to_emit
+        _commit_conversation_state(state_path, conversation_id, tier_updates)
 
     if tier_to_emit is None:
+        return {}
+
+    if tier_dedup_enabled and _sibling_recently_notified(
+        state_path, conversation_id, app_dir, now_epoch
+    ):
         return {}
 
     _record_history_event(
@@ -4106,11 +4496,16 @@ def evaluate_hook(
 
     if eff_cfg.get("desktopToast", False):
         toast_title, toast_body = build_toast_content(tier_to_emit, metrics, pct, lang, eff_cfg)
-        sender = toast_sender if toast_sender is not None else send_desktop_toast
-        try:
-            sender(toast_title, toast_body)
-        except Exception:
-            pass
+        _send_toast(
+            app_dir,
+            conversation_id,
+            tier_to_emit,
+            toast_title,
+            toast_body,
+            now=now_epoch,
+            toast_sender=toast_sender,
+            dry_run=dry_run,
+        )
 
     if _coerce_notice_style(eff_cfg.get("noticeStyle", "card"), "card") == "off":
         return {}
@@ -4161,6 +4556,53 @@ def _auto_compact_own_enabled(
         if "enabled" in data and isinstance(data.get("enabled"), bool):
             return data["enabled"]
     return True
+
+
+def _resolve_auto_compact_account_switch_guard(
+    plugin_root: Optional[Path] = None,
+    workspace_dir: Optional[Path] = None,
+) -> Optional[str]:
+    raw_env = os.environ.get("AUTO_COMPACT_ACCOUNT_SWITCH_GUARD")
+    if raw_env is not None and raw_env.strip() != "":
+        env_mode = raw_env.strip().lower()
+        if env_mode in VALID_ACCOUNT_SWITCH_MODES:
+            return env_mode
+    candidates: List[Path] = [Path.home() / ".gemini" / "config" / "auto-compact.json"]
+    if workspace_dir is not None:
+        candidates.append(
+            Path(workspace_dir).expanduser() / ".agents" / "auto-compact.json"
+        )
+    root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parent.parent
+    bases: List[Path] = []
+    env_root = os.environ.get("PLUGIN_ROOT")
+    if env_root and env_root.strip():
+        bases.append(Path(env_root).expanduser().parent)
+    bases.append(root.parent)
+    bases.append(Path.home() / ".gemini" / "config" / "plugins")
+    seen_bases = set()
+    seen_candidates = {str(path) for path in candidates}
+    for base in bases:
+        try:
+            base_key = str(base.resolve())
+        except Exception:
+            base_key = str(base)
+        if base_key in seen_bases:
+            continue
+        seen_bases.add(base_key)
+        for folder in ("auto-compact", "antigravity-auto-compact"):
+            cfg_path = base / folder / "config.json"
+            key = str(cfg_path)
+            if key not in seen_candidates:
+                seen_candidates.add(key)
+                candidates.append(cfg_path)
+    for path in candidates:
+        data = _load_json_dict(path)
+        if "accountSwitchGuard" not in data:
+            continue
+        raw_mode = data.get("accountSwitchGuard")
+        if isinstance(raw_mode, str) and raw_mode.strip().lower() in VALID_ACCOUNT_SWITCH_MODES:
+            return raw_mode.strip().lower()
+    return None
 
 
 def detect_sibling_auto_compact(
@@ -4356,6 +4798,8 @@ def compute_health_warnings(
     *,
     ls_log_found: Optional[bool] = None,
     ctx_cap: int = DEFAULT_CTX_CAP,
+    sibling_auto_compact_detected: bool = False,
+    sibling_account_switch_guard: Optional[str] = None,
 ) -> List[Dict[str, str]]:
     warnings: List[Dict[str, str]] = []
     if not isinstance(cfg, dict):
@@ -4420,6 +4864,17 @@ def compute_health_warnings(
             "Account-switch guard is enabled but language_server.log was not found; set COMPACT_GUARD_LS_LOG_PATH or check the log path.",
             "换号冷读保护已启用，但未找到 language_server.log；请设置 COMPACT_GUARD_LS_LOG_PATH 或检查日志路径。",
         )
+
+    if sibling_auto_compact_detected and isinstance(sibling_account_switch_guard, str):
+        sibling_sw_mode = sibling_account_switch_guard.strip().lower()
+        if sibling_sw_mode in VALID_ACCOUNT_SWITCH_MODES and (
+            (sw_mode == "guard") != (sibling_sw_mode == "guard")
+        ):
+            _add(
+                "dual_plugin_account_switch_conflict",
+                f"compact-guard and auto-compact are both active but accountSwitchGuard differs (compact-guard='{sw_mode}', auto-compact='{sibling_sw_mode}'); one plugin may block turns independently while the other only advises or is off. Align both settings to avoid surprising blocks.",
+                f"compact-guard 与 auto-compact 同时启用，但 accountSwitchGuard 设置不一致（compact-guard='{sw_mode}'，auto-compact='{sibling_sw_mode}'）；一个插件会独立拦截发送，而另一个仅提示或已关闭。请将两侧设置对齐，避免意外拦截。",
+            )
 
     idle_minutes = _coerce_idle_cold_read_minutes(cfg.get("idleColdReadMinutes", 0), 0)
     idle_mode = _coerce_idle_cold_read_mode(cfg.get("idleColdReadMode", "advise"), "advise")
@@ -4527,6 +4982,18 @@ def build_doctor_report(
     idle_minutes = _coerce_idle_cold_read_minutes(cfg.get("idleColdReadMinutes", 0), 0)
     idle_threshold = cfg.get("idleColdReadThreshold", "35%")
     history_events = load_history(app_dir)
+    sibling_detected = detect_sibling_auto_compact(
+        plugin_root=plugin_root,
+        app_data_dir=app_dir,
+        workspace_dir=workspace_dir,
+    )
+    sibling_sw_guard = (
+        _resolve_auto_compact_account_switch_guard(
+            plugin_root=plugin_root, workspace_dir=workspace_dir
+        )
+        if sibling_detected
+        else None
+    )
     return {
         "version": VERSION,
         "pythonVersion": platform.python_version(),
@@ -4577,7 +5044,11 @@ def build_doctor_report(
             ),
         },
         "healthWarnings": compute_health_warnings(
-            cfg, ls_log_found=log_found, ctx_cap=DEFAULT_CTX_CAP
+            cfg,
+            ls_log_found=log_found,
+            ctx_cap=DEFAULT_CTX_CAP,
+            sibling_auto_compact_detected=sibling_detected,
+            sibling_account_switch_guard=sibling_sw_guard,
         ),
         "configSources": sources,
         "effectiveConfig": cfg,
@@ -4585,11 +5056,7 @@ def build_doctor_report(
         "resolvedOn200k": _resolve_preview_map(cfg, 200_000),
         "recentHistory": history_events,
         "historySummary": summarize_history(history_events),
-        "siblingAutoCompactDetected": detect_sibling_auto_compact(
-            plugin_root=plugin_root,
-            app_data_dir=app_dir,
-            workspace_dir=workspace_dir,
-        ),
+        "siblingAutoCompactDetected": sibling_detected,
         "recentConversations": collect_recent_conversations(app_dir, limit=8),
     }
 

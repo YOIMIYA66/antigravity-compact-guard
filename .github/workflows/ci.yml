@@ -130,7 +130,7 @@ jobs:
         run: |
           python scripts/compact_guard.py --show
           python scripts/compact_guard.py --doctor
-          python -c "import json, subprocess, sys
+          python -c "import json, pathlib, subprocess, sys
           hook_input = json.dumps({'conversationId': 'ci-smoke', 'invocationNum': 0})
           hook = subprocess.run([sys.executable, 'scripts/compact_guard.py'], input=hook_input, text=True, capture_output=True, timeout=30)
           assert hook.returncode == 0, hook.stderr
@@ -141,5 +141,6 @@ jobs:
           proc = subprocess.run([sys.executable, 'scripts/settings_mcp.py'], input=json.dumps(req) + '\n', text=True, capture_output=True, timeout=30)
           assert proc.returncode == 0, proc.stderr
           resp = json.loads(proc.stdout.strip().splitlines()[0])
-          assert resp['result']['serverInfo']['version'] == '1.6.0', resp
+          plugin_version = json.loads(pathlib.Path('plugin.json').read_text(encoding='utf-8'))['version']
+          assert resp['result']['serverInfo']['version'] == plugin_version, resp
           print('MCP initialize smoke passed')"

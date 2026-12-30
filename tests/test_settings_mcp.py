@@ -1431,6 +1431,100 @@ console.log("UI_BEHAVIOR_OK");
         self.assertIn("idleColdReadLastAction", html)
         self.assertIn("idleColdReadLastMinutes", html)
 
+    def test_settings_ui_idle_badge_and_danger_contrast_markers(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        self.assertIn('idleAction === "idle_blocked"', html)
+        self.assertIn('idleAction === "idle_advised"', html)
+        self.assertIn('idleAction !== "suppressed_by_switch"', html)
+        self.assertNotIn('idleAction === "guard_blocked"', html)
+        self.assertNotIn('idleAction === "advised"', html)
+        self.assertIn("--danger-fg: #ffffff;", html)
+        self.assertIn("--danger-fg: #0f1318;", html)
+        self.assertIn(
+            ".btn-danger-ghost.armed { background: var(--danger); color: var(--danger-fg);",
+            html,
+        )
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("plugin_version", ci)
+        self.assertNotIn("serverInfo']['version'] == '1.6.0'", ci)
+
+    def test_save_and_reset_settings_use_locked_file_and_reset_retries(self) -> None:
+        lock_paths: list[Path] = []
+        real_locked = cg._locked_file
+
+        def spy_locked(path: Path):
+            lock_paths.append(Path(path))
+            return real_locked(path)
+
+        with mock.patch.object(cg, "_locked_file", side_effect=spy_locked):
+            save = self.call_tool(
+                "save_settings", {"updates": {"noticeStyle": "compact"}}
+            )["result"]
+            self.assertNotIn("isError", save)
+            self.assertEqual(save["structuredContent"]["effectiveConfig"]["noticeStyle"], "compact")
+            self.assertIn(self.ufile, lock_paths)
+            save2 = self.call_tool(
+                "save_settings", {"updates": {"desktopToast": True}}
+            )["result"]
+            self.assertNotIn("isError", save2)
+            self.assertEqual(
+                json.loads(self.ufile.read_text(encoding="utf-8"))["desktopToast"], True
+            )
+            lock_paths.clear()
+
+            real_unlink = Path.unlink
+            attempts = {"n": 0}
+
+            def flaky_unlink(self_path, *args, **kwargs):
+                if self_path == self.ufile:
+                    attempts["n"] += 1
+                    if attempts["n"] < 3:
+                        raise PermissionError("locked")
+                return real_unlink(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", flaky_unlink), mock.patch.object(
+                sm.time, "sleep"
+            ):
+                reset = self.call_tool("reset_settings")["result"]
+            self.assertNotIn("isError", reset)
+            self.assertTrue(reset["structuredContent"]["reset"])
+            self.assertEqual(attempts["n"], 3)
+            self.assertFalse(self.ufile.exists())
+            self.assertIn(self.ufile, lock_paths)
+
+    def test_plugin_data_model_keys_emit_null_tombstone(self) -> None:
+        ws = self.tmp / "ws-plugin-data"
+        ws.mkdir()
+        pd = self.tmp / "plugin-data"
+        pd.mkdir()
+        (pd / "config.json").write_text(
+            json.dumps({"thresholdsByModel": {"claude": {"sweetSpot": "45%"}}}),
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"PLUGIN_DATA": str(pd)}, clear=False):
+            snap = self.call_tool("get_settings", {"cwd": str(ws)})["result"][
+                "structuredContent"
+            ]
+            self.assertIn("claude", [k.lower() for k in snap["lowerLayerModelKeys"]])
+            self.assertIn(
+                "claude",
+                [k.lower() for k in snap["effectiveConfig"]["thresholdsByModel"]],
+            )
+            save = self.call_tool(
+                "save_settings",
+                {"thresholdsByModel": {"claude": None}, "cwd": str(ws)},
+            )["result"]
+            self.assertNotIn("isError", save)
+            sc = save["structuredContent"]
+            self.assertTrue(sc["ok"])
+            self.assertNotIn(
+                "claude",
+                [k.lower() for k in sc["effectiveConfig"]["thresholdsByModel"]],
+            )
+            persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+            self.assertIn("claude", persisted["thresholdsByModel"])
+            self.assertIsNone(persisted["thresholdsByModel"]["claude"])
+
 
 if __name__ == "__main__":
     unittest.main()

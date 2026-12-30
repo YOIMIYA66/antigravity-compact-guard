@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -916,14 +917,15 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         raise ToolValidationError("'includeDoctor' must be a boolean (true or false).")
 
     ufile = cg.user_config_path()
-    existing = _read_user_config(ufile, strict=True)
-    for key in cleaned_remove:
-        existing.pop(key, None)
-    existing.update(validated)
-    for legacy_key, canonical_key in cg._LEGACY_KEY_MAP.items():
-        if canonical_key in validated or canonical_key in cleaned_remove:
-            existing.pop(legacy_key, None)
-    cg._atomic_write_json_file(ufile, existing, trailing_newline=True)
+    with cg._locked_file(ufile):
+        existing = _read_user_config(ufile, strict=True)
+        for key in cleaned_remove:
+            existing.pop(key, None)
+        existing.update(validated)
+        for legacy_key, canonical_key in cg._LEGACY_KEY_MAP.items():
+            if canonical_key in validated or canonical_key in cleaned_remove:
+                existing.pop(legacy_key, None)
+        cg._atomic_write_json_file(ufile, existing, trailing_newline=True)
 
     snapshot = build_state_snapshot(cwd=args.get("cwd"), include_doctor=include_doctor)
     structured = dict(snapshot)
@@ -943,12 +945,20 @@ def _tool_save_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 def _tool_reset_settings(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     ufile = cg.user_config_path()
     removed = False
-    if ufile.is_file():
-        try:
-            ufile.unlink()
-            removed = True
-        except OSError as exc:
-            raise ToolValidationError(f"Could not remove user config at {ufile}: {exc}")
+    with cg._locked_file(ufile):
+        if ufile.is_file():
+            try:
+                for attempt in range(5):
+                    try:
+                        ufile.unlink(missing_ok=True)
+                        removed = True
+                        break
+                    except PermissionError:
+                        if attempt >= 4:
+                            raise
+                        time.sleep(0.02 * (attempt + 1))
+            except OSError as exc:
+                raise ToolValidationError(f"Could not remove user config at {ufile}: {exc}")
     snapshot = build_state_snapshot(cwd=args.get("cwd"))
     structured = dict(snapshot)
     structured["ok"] = True
