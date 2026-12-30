@@ -745,7 +745,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.6.3")
+            self.assertEqual(report["version"], "1.6.4")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -776,7 +776,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.6.3")
+            self.assertEqual(sub_report["version"], "1.6.4")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1106,7 +1106,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.6.3")
+        self.assertEqual(cg.VERSION, "1.6.4")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1115,7 +1115,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.6.3")
+        self.assertEqual(plugin["version"], "1.6.4")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -2140,7 +2140,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.6.3")
+            self.assertEqual(report["version"], "1.6.4")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")
@@ -7249,6 +7249,7 @@ class CompactGuardTests(unittest.TestCase):
         usage: tuple[int, int] = (5_000, 145_000),
         compactions: int = 4,
         now: float = 1_700_000_400.0,
+        plugin_present: bool = True,
     ) -> tuple:
         fake_home = tmp / "case-home"
         fake_home.mkdir(parents=True, exist_ok=True)
@@ -7257,6 +7258,16 @@ class CompactGuardTests(unittest.TestCase):
         (ws / ".agents" / "auto-compact.json").write_text(
             json.dumps(sibling_cfg), encoding="utf-8"
         )
+        plugins = tmp / "plugins"
+        cg_root = plugins / "compact-guard"
+        cg_root.mkdir(parents=True, exist_ok=True)
+        (tmp / "config.json").write_text(json.dumps({"plugins": {}}), encoding="utf-8")
+        if plugin_present:
+            ac_root = plugins / "auto-compact"
+            ac_root.mkdir(parents=True, exist_ok=True)
+            (ac_root / "plugin.json").write_text(
+                '{"name":"auto-compact"}', encoding="utf-8"
+            )
         app_dir, art_dir = create_mock_env(
             tmp, cid, usage[0], usage[1], compactions=compactions
         )
@@ -7294,6 +7305,7 @@ class CompactGuardTests(unittest.TestCase):
                 toast_sender=lambda t, b: sent.append((t, b)),
                 ls_log_path=tmp / "missing.log",
                 now=now,
+                plugin_root=cg_root,
             )
         return app_dir, art_dir, res, sent
 
@@ -7485,6 +7497,46 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertIn("handoff", state_hc[cid_hc]["notified"])
             self.assertEqual(state_hc[cid_hc]["lastNotifiedTier"], "hard_ceiling")
+
+            # 8. Plugin absent (leftover auto-compact.json with mode=auto/ask) must
+            #    NOT suppress the manual handoff notice, toast, or claim.
+            for idx, ho_mode in enumerate(("auto", "ask")):
+                with self.subTest(case=f"plugin-absent-{ho_mode}"):
+                    cid_absent = f"a1000000-8888-8888-8888-{idx + 1:012d}"
+                    app_absent, art_absent, res_absent, sent_absent = (
+                        self._run_sibling_handoff_case(
+                            tmp / f"plugin-absent-{ho_mode}",
+                            cid=cid_absent,
+                            sibling_cfg=dict(base_sibling_cfg, autoHandoffMode=ho_mode),
+                            sibling_state=sibling_state,
+                            plugin_present=False,
+                        )
+                    )
+                    md_absent = res_absent["injectSteps"][0]["systemMessage"]["metadata"][
+                        "user_markdown"
+                    ]
+                    self.assertTrue(md_absent.startswith("> [!IMPORTANT]\n"))
+                    self.assertIn("建议交接", md_absent)
+                    self.assertNotIn("自动交接已就绪", md_absent)
+                    self.assertNotIn("交接草案已就绪", md_absent)
+                    self.assertEqual(len(sent_absent), 1)
+                    self.assertIn("建议交接", sent_absent[0][0])
+                    self.assertTrue(
+                        (
+                            art_absent
+                            / "scratch"
+                            / f".agy_handoff_{cg._safe_conversation_id(cid_absent)}_4.claim"
+                        ).is_file()
+                    )
+                    state_absent = json.loads(
+                        (art_absent / "scratch" / ".compact_guard_state.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(
+                        state_absent[cid_absent]["lastNotifiedTier"], "handoff"
+                    )
+                    self.assertEqual(cg.load_history(app_absent)[0]["tier"], "handoff")
 
     def test_armed_handoff_notice_styles_bilingual_and_off(self) -> None:
         metrics = {

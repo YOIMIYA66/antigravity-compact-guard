@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard v1.6.3: Zero-injection, ban-safe, fully customizable context advisor.
+"""Compact Guard v1.6.4: Zero-injection, ban-safe, fully customizable context advisor.
 
 Official Antigravity PreInvocation lifecycle hook:
 - Reads local conversation SQLite strictly read-only (?mode=ro, immutable=1 fallback).
@@ -56,7 +56,7 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 VALID_NOTICE_STYLES = ("card", "compact", "detailed", "off")
 VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
 VALID_IDLE_COLD_READ_MODES = ("advise", "guard", "off")
@@ -3897,6 +3897,7 @@ def evaluate_hook(
     ls_log_path: Optional[Any] = None,
     now: Optional[float] = None,
     dry_run: bool = False,
+    plugin_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("invocationNum", 0) != 0:
         return {}
@@ -3908,7 +3909,11 @@ def evaluate_hook(
 
     last_input = str(payload.get("lastUserInput") or "")
     workspace_dir = resolve_workspace_dir(payload)
-    base_cfg = cfg if cfg is not None else load_config(workspace_dir=workspace_dir)
+    base_cfg = (
+        cfg
+        if cfg is not None
+        else load_config(plugin_root=plugin_root, workspace_dir=workspace_dir)
+    )
     app_dir = app_data_dir if app_data_dir is not None else resolve_app_data_dir(payload)
     now_epoch = float(now) if now is not None else time.time()
     now_ts = int(now_epoch)
@@ -4632,6 +4637,7 @@ def evaluate_hook(
                     compactions=compactions,
                     ctx_cap=ctx_cap,
                     workspace_dir=workspace_dir,
+                    plugin_root=plugin_root,
                     sibling_entry=_get_sibling_conv(),
                 )
                 if armed_info.get("armed"):
@@ -4725,6 +4731,7 @@ def evaluate_hook(
                             compactions=compactions,
                             ctx_cap=ctx_cap,
                             workspace_dir=workspace_dir,
+                            plugin_root=plugin_root,
                             sibling_entry=_get_sibling_conv(),
                         )
                         if armed_info.get("armed"):
@@ -5152,10 +5159,12 @@ def _sibling_auto_handoff_state(
     plugin_root: Optional[Path] = None,
     sibling_entry: Optional[Dict[str, Any]] = None,
     resolved_cfg: Optional[Dict[str, Any]] = None,
+    sibling_detected: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Resolve whether the sibling Auto Compact plugin has an armed auto-handoff.
 
-    Mirrors auto-compact's ``auto_ho_armed`` gate: enabled + mode in {ask, auto}
+    Mirrors auto-compact's ``auto_ho_armed`` gate: plugin installed/enabled
+    (via ``detect_sibling_auto_compact``) + mode in {ask, auto}
     + maxAutoCompactions > 0 + compactions >= maxAutoCompactions + resolvable
     trigger + not already autoHandoffTriggered + no budget block.
     """
@@ -5194,6 +5203,19 @@ def _sibling_auto_handoff_state(
     config_armed = (
         enabled and mode in ("ask", "auto") and max_auto > 0 and trigger_tok is not None
     )
+    if config_armed:
+        sibling_active = sibling_detected if isinstance(sibling_detected, bool) else None
+        if sibling_active is None:
+            try:
+                sibling_active = detect_sibling_auto_compact(
+                    plugin_root=plugin_root,
+                    app_data_dir=app_data_dir,
+                    workspace_dir=workspace_dir,
+                )
+            except Exception:
+                sibling_active = False
+        if not sibling_active:
+            config_armed = False
     armed = (
         config_armed
         and int(compactions) >= max_auto
@@ -5737,6 +5759,7 @@ def build_doctor_report(
             ctx_cap=DEFAULT_CTX_CAP,
             plugin_root=plugin_root,
             resolved_cfg=sibling_handoff_cfg,
+            sibling_detected=sibling_detected,
         )
         sibling_trigger_raw = sibling_handoff_state.get("trigger")
         sibling_auto_handoff_status = {

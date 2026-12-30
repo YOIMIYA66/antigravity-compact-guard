@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v163">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v164">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.6.3** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
+**Compact Guard v1.6.4** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）** 与 **切号冷读智能保护**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,8 +44,16 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.3 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.4 零注入架构图" width="100%" />
 </picture>
+
+---
+
+## v1.6.4 重点升级
+
+- **自动交接联动**：当 Auto-Compact 插件已安装启用且自动交接就绪（`autoHandoffMode` 为 `ask`/`auto`）时，Compact Guard 仅显示平静的就绪提示，不再发出冲突的手动交接卡片、桌面通知或抢占交接锁；反之未安装或已禁用时，残留的 `auto-compact.json` 不再误抑制手动交接提醒。
+- **仅关键档位桌面 Toast**：原生桌面通知仅在关键档位（交接与硬刹车）触发，消除非关键提醒的弹窗打扰，内联卡片保持不变。
+- **切号缓存与诊断加固**：过期的切号缓存遵循 TTL 失效，日志尾读加固追加与 inode 轮转识别，`--doctor` 新增 `siblingAutoHandoff` 状态与健康告警。
 
 ---
 
@@ -103,7 +111,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.6.3）
+## 可视化设置面板（MCP App v1.6.4）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 

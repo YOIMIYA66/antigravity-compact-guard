@@ -10,7 +10,7 @@
     <a href="#compact-guard-vs-auto-compact">Plugin Matrix</a> ·
     <a href="#quick-install">Quick Install</a> ·
     <a href="#configuration-4-persistent-layers">Configuration</a> ·
-    <a href="#visual-settings-panel-mcp-app-v163">Visual Settings Panel</a>
+    <a href="#visual-settings-panel-mcp-app-v164">Visual Settings Panel</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.6.3** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
+**Compact Guard v1.6.4** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -44,8 +44,16 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.3 Zero-Injection Pipeline" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.4 Zero-Injection Pipeline" width="100%" />
 </picture>
+
+---
+
+## What's New in v1.6.4
+
+- **Armed Auto-Handoff Awareness**: When an installed/enabled Auto-Compact plugin has an armed auto-handoff (`autoHandoffMode` `ask`/`auto`), Compact Guard shows only a calm armed note instead of a conflicting manual handoff notice, toast, or claim — and leftover `auto-compact.json` configs no longer suppress manual handoffs when Auto-Compact is absent or disabled.
+- **Critical-Only Desktop Toasts**: Native desktop toasts now fire only for critical tiers (handoff and hard brake), eliminating advisory notification noise while inline cards stay unchanged.
+- **Account-Switch Cache & Diagnostics Hardening**: Stale account-switch cache entries now honor the TTL, log tailing hardens append and inode-rotation handling, and `--doctor` reports `siblingAutoHandoff` status with health warnings.
 
 ---
 
@@ -104,7 +112,7 @@ Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accou
 
 ---
 
-## Visual Settings Panel (MCP App, v1.6.3)
+## Visual Settings Panel (MCP App, v1.6.4)
 
 Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
 

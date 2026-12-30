@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.6.3 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.6.4 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.3"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.4"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -135,7 +135,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.3")
+        self.assertEqual(snap["version"], "1.6.4")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
@@ -194,7 +194,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.3")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.4")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -430,11 +430,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.3")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.4")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.3")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.4")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -686,7 +686,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.6.3")
+        self.assertEqual(snap["version"], "1.6.4")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -705,7 +705,7 @@ class SettingsMcpTests(unittest.TestCase):
 
     def test_settings_ui_v150_polish_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.6.3"', html)
+        self.assertIn('APP_VERSION = "1.6.4"', html)
         self.assertNotIn('APP_VERSION = "1.5.0"', html)
         self.assertNotIn('APP_VERSION = "1.4.0"', html)
 
@@ -1237,7 +1237,7 @@ class SettingsMcpTests(unittest.TestCase):
         )
         loaded = self.call_tool("get_settings", {"cwd": str(ws)})["result"]
         snap = loaded["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.3")
+        self.assertEqual(snap["version"], "1.6.4")
         self.assertIn("Idle cold-read", loaded["content"][0]["text"])
         self.assertIn("resolvedAt1M", snap)
         for key in (
@@ -1348,7 +1348,7 @@ const scriptEnd = html.indexOf("</script>", scriptStart);
 const script = html.slice(scriptStart + "<script>".length, scriptEnd);
 function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
 const verMatch = /var APP_VERSION = "([^"]+)";/.exec(script);
-assert(verMatch && verMatch[1] === "1.6.3", "APP_VERSION must be 1.6.3");
+assert(verMatch && verMatch[1] === "1.6.4", "APP_VERSION must be 1.6.4");
 const i18nStart = script.indexOf("var I18N = ");
 const i18nEnd = script.indexOf("var state = {", i18nStart);
 assert(i18nStart !== -1 && i18nEnd !== -1, "I18N block not found");
@@ -1446,7 +1446,7 @@ console.log("UI_BEHAVIOR_OK");
         )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("plugin_version", ci)
-        self.assertNotIn("serverInfo']['version'] == '1.6.3'", ci)
+        self.assertNotIn("serverInfo']['version'] == '1.6.4'", ci)
 
     def test_save_and_reset_settings_use_locked_file_and_reset_retries(self) -> None:
         lock_paths: list[Path] = []
@@ -1558,7 +1558,7 @@ console.log("UI_BEHAVIOR_OK");
         self.assertEqual(sc["doctor"]["recentHistory"], [])
         self.assertIsInstance(sc["healthWarnings"], list)
         self.assertEqual(sc["doctor"]["healthWarnings"], sc["healthWarnings"])
-        self.assertEqual(sc["version"], "1.6.3")
+        self.assertEqual(sc["version"], "1.6.4")
 
         with mock.patch.object(
             sm.cg, "build_doctor_report", wraps=sm.cg.build_doctor_report
@@ -1571,24 +1571,24 @@ console.log("UI_BEHAVIOR_OK");
         bad = self.call_tool("get_settings", {"includeDoctor": "no"})["result"]
         self.assertTrue(bad.get("isError") is True)
 
-    def test_version_1_6_3_parity_across_allowed_artifacts(self) -> None:
+    def test_version_1_6_4_parity_across_allowed_artifacts(self) -> None:
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertEqual(plugin["version"], "1.6.3")
-        self.assertEqual(cg.VERSION, "1.6.3")
-        self.assertEqual(sm.VERSION, "1.6.3")
-        self.assertIn('APP_VERSION = "1.6.3"', html)
+        self.assertEqual(plugin["version"], "1.6.4")
+        self.assertEqual(cg.VERSION, "1.6.4")
+        self.assertEqual(sm.VERSION, "1.6.4")
+        self.assertIn('APP_VERSION = "1.6.4"', html)
         for rel in ("README.md", "README_zh.md", "skills/compact-guard/SKILL.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("1.6.3", text, rel)
+            self.assertIn("1.6.4", text, rel)
             self.assertNotIn("1.6.2 visual", text, rel)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("Auto-Compact v1.7.2", readme)
-        self.assertIn("#visual-settings-panel-mcp-app-v163", readme)
-        self.assertIn("Visual Settings Panel (MCP App, v1.6.3)", readme)
+        self.assertIn("#visual-settings-panel-mcp-app-v164", readme)
+        self.assertIn("Visual Settings Panel (MCP App, v1.6.4)", readme)
         readme_zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")
-        self.assertIn("#可视化设置面板mcp-app-v163", readme_zh)
-        self.assertIn("可视化设置面板（MCP App v1.6.3）", readme_zh)
+        self.assertIn("#可视化设置面板mcp-app-v164", readme_zh)
+        self.assertIn("可视化设置面板（MCP App v1.6.4）", readme_zh)
 
     def test_settings_ui_wave2_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
@@ -1880,13 +1880,13 @@ function extractConst(name) {
   const summaryCtx = {
     state: {
       snapshot: {
-        version: "1.6.3",
+        version: "1.6.4",
         effectiveConfig: { idleColdReadMode: "advise" },
         doctor: { healthWarnings: [], lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc123" }, historySummary: {}, recentConversations: [] }
       },
       uiLang: "en"
     },
-    APP_VERSION: "1.6.3"
+    APP_VERSION: "1.6.4"
   };
   vm.runInNewContext(extractFunction("buildDiagnosticsSummary") + "\nglobalThis.__summary = buildDiagnosticsSummary;", summaryCtx);
   assert(summaryCtx.__summary().indexOf("lastCallTsProbe=ok cid=abc123") !== -1, "diagnostics summary missing lastCall probe");
