@@ -103,6 +103,16 @@ class ReleaseTitleTests(unittest.TestCase):
                 )
             )
 
+    def test_repo_plugin_json_version_is_validated_dynamically(self) -> None:
+        plugin_path = ROOT / "plugin.json"
+        version = json.loads(plugin_path.read_text(encoding="utf-8"))["version"]
+        title = f"Compact Guard v{version} {EM_DASH} Release Parity Check"
+        self.assertIsNone(
+            self.mod.check_title(
+                title, tag=f"v{version}", plugin_json=str(plugin_path)
+            )
+        )
+
     def test_cli_exit_codes_and_one_line_stderr(self) -> None:
         valid = subprocess.run(
             [

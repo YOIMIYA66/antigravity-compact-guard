@@ -745,7 +745,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.6.4")
+            self.assertEqual(report["version"], "1.7.0")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -776,7 +776,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.6.4")
+            self.assertEqual(sub_report["version"], "1.7.0")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1106,7 +1106,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.6.4")
+        self.assertEqual(cg.VERSION, "1.7.0")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1115,7 +1115,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.6.4")
+        self.assertEqual(plugin["version"], "1.7.0")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -2140,7 +2140,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.6.4")
+            self.assertEqual(report["version"], "1.7.0")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")
@@ -5526,6 +5526,7 @@ class CompactGuardTests(unittest.TestCase):
             cfg_off = dict(
                 cg.DEFAULT_CONFIG,
                 accountSwitchGuard="off",
+                modelSwitchGuard="off",
                 idleColdReadMinutes=0,
                 idleColdReadMode="advise",
                 idleColdReadThreshold="35%",
@@ -8392,6 +8393,796 @@ class CompactGuardTests(unittest.TestCase):
                     "dual_plugin_auto_handoff_suppression",
                     {w["code"] for w in report_off["healthWarnings"]},
                 )
+
+
+    def test_model_switch_canonical_keys_and_display_formatting(self) -> None:
+        self.assertEqual(
+            cg.canonical_model_key("Gemini Neon (High)"),
+            cg.canonical_model_key("gemini-4-neon-high"),
+        )
+        self.assertEqual(cg.canonical_model_key("gemini-4-neon-high"), "gemini-neon-high")
+        self.assertEqual(
+            cg.canonical_model_key("Claude Sonnet 5.5 (Medium)"),
+            cg.canonical_model_key("claude-sonnet-5-5-medium"),
+        )
+        self.assertEqual(
+            cg.canonical_model_key("Claude Sonnet 5.5 (Medium)"),
+            "claude-sonnet-5-5-medium",
+        )
+        self.assertNotEqual(
+            cg.canonical_model_key("gemini-4-neon-high"),
+            cg.canonical_model_key("gemini-4-neon-low"),
+        )
+        self.assertNotEqual(
+            cg.canonical_model_key("gemini-4-neon-high"),
+            cg.canonical_model_key("claude-sonnet-5-5-medium"),
+        )
+        for sentinel in ("", "   ", None, "auto", "default", "unknown"):
+            self.assertEqual(cg.canonical_model_key(sentinel), "")
+        self.assertEqual(
+            cg.format_model_display("gemini-4-neon-high"), "Gemini Neon (High)"
+        )
+        self.assertEqual(
+            cg.format_model_display("claude-sonnet-5-5-medium"),
+            "Claude Sonnet 5.5 (Medium)",
+        )
+        self.assertEqual(
+            cg.format_model_display("Claude Sonnet 5.5 (Medium)"),
+            "Claude Sonnet 5.5 (Medium)",
+        )
+        self.assertEqual(cg.format_model_display(""), "unknown")
+        self.assertEqual(cg.format_model_display(None), "unknown")
+
+    def test_model_switch_guard_soft_block_state_history_and_suppression(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            last_llm = 1_700_000_000
+            now = 1_700_000_400.0
+            missing_log = tmp / "missing.log"
+            cid = "e1000000-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(
+                tmp, cid, 10_000, 240_000, model_name="Gemini Neon (High)"
+            )
+            insert_step_row(
+                app_dir, cid, 10, 1, build_fake_step_metadata(last_llm, 10_000, 240_000)
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "modelName": "claude-sonnet-5-5-medium",
+                "lastUserInput": "继续排查问题",
+            }
+            cfg = dict(cg.DEFAULT_CONFIG, idleColdReadMinutes=0, idleColdReadMode="off")
+            res = cg.evaluate_hook(
+                payload,
+                cfg=cfg,
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=now,
+            )
+            self.assertEqual(res.get("terminationBehavior"), "terminate")
+            sm = res["injectSteps"][0]["systemMessage"]
+            self.assertEqual(sm["systemMessage"], "")
+            md = sm["metadata"]["user_markdown"]
+            self.assertTrue(md.startswith("> [!IMPORTANT]"))
+            self.assertIn("Compact Guard", md)
+            self.assertIn("换模型冷读保护", md)
+            self.assertIn("Gemini Neon (High) → Claude Sonnet 5.5 (Medium)", md)
+            self.assertIn("0%", md)
+            self.assertIn("handoff", md)
+            self.assertIn("/compact", md)
+            self.assertIn("250.0k / 512k", md)
+            self.assertIn("▰", md)
+            self.assertNotIn("Auto-Compact", md)
+
+            scratch = art_dir / "scratch"
+            state = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            conv = state[cid]
+            ms_key = "0:gemini-neon-high->claude-sonnet-5-5-medium"
+            self.assertEqual(conv["modelSwitchHandledKey"], ms_key)
+            self.assertEqual(conv["modelSwitchLastAction"], "guard_blocked")
+            self.assertEqual(conv["modelSwitchLastTier"], "high")
+            self.assertEqual(conv["modelSwitchLastFrom"], "gemini-neon-high")
+            self.assertEqual(conv["modelSwitchLastTo"], "claude-sonnet-5-5-medium")
+            self.assertEqual(conv["modelSwitchLastPct"], 48.8)
+            self.assertEqual(conv["lastNotifiedTier"], "model_switch_high")
+            self.assertEqual(conv["idleColdReadHandledLastCallTs"], last_llm)
+            self.assertEqual(conv["idleColdReadLastAction"], "suppressed_by_model_switch")
+            self.assertEqual(conv["updatedAt"], int(now))
+            self.assertTrue(list(scratch.glob(".agy_model_switch_*.claim")))
+            self.assertTrue(
+                (
+                    scratch
+                    / f".agy_idle_cold_{cg._safe_conversation_id(cid)}_{int(last_llm)}.claim"
+                ).is_file()
+            )
+            events = cg.load_history(app_dir)
+            self.assertEqual(events[0]["action"], "model_switch_blocked")
+            self.assertEqual(events[0]["tier"], "high")
+            self.assertEqual(events[0]["cidPrefix"], cid[:12])
+            summary = cg.summarize_history(events)
+            self.assertGreaterEqual(summary["coldReadsGuarded"], 1)
+
+            # Resend once proceeds; normal sweet-spot notice applies.
+            res2 = cg.evaluate_hook(
+                payload, cfg=cfg, app_data_dir=app_dir, ls_log_path=missing_log, now=now + 5
+            )
+            self.assertNotIn("terminationBehavior", res2)
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("甜品区", md2)
+            self.assertNotIn("Model-Switch", md2)
+
+            # Switching to a third model before the LLM ran still guards.
+            res3 = cg.evaluate_hook(
+                dict(payload, modelName="gemini-4-neon-low"),
+                cfg=cfg,
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=now + 10,
+            )
+            self.assertEqual(res3.get("terminationBehavior"), "terminate")
+            md3 = res3["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("Gemini Neon (High) → Gemini Neon (Low)", md3)
+            state3 = json.loads(
+                (scratch / ".compact_guard_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                state3[cid]["modelSwitchHandledKey"],
+                "0:gemini-neon-high->gemini-neon-low",
+            )
+
+    def test_model_switch_target_override_modes_off_advise_and_silent(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            missing_log = tmp / "missing.log"
+            base_cfg = dict(
+                cg.DEFAULT_CONFIG, idleColdReadMinutes=0, idleColdReadMode="off"
+            )
+
+            def _state(art_dir: Path, cid: str) -> Dict[str, Any]:
+                path = art_dir / "scratch" / ".compact_guard_state.json"
+                if not path.is_file():
+                    return {}
+                return json.loads(path.read_text(encoding="utf-8")).get(cid, {}) or {}
+
+            override_cfg = dict(
+                base_cfg,
+                thresholdsByModel={
+                    "claude": {"modelSwitchGuard": "guard", "modelSwitchThreshold": "20%"}
+                },
+            )
+            # 22.5% of 512k = 115,200. Switching into another Gemini uses global 35%: no trigger.
+            cid1 = "e2000000-1111-1111-1111-111111111111"
+            app1, art1 = create_mock_env(
+                tmp, cid1, 5_000, 110_200, model_name="claude-sonnet-5-5-medium"
+            )
+            payload1 = {
+                "conversationId": cid1,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art1),
+                "modelName": "gemini-4-neon-high",
+                "lastUserInput": "继续",
+            }
+            res1 = cg.evaluate_hook(
+                payload1,
+                cfg=override_cfg,
+                app_data_dir=app1,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res1, {})
+            conv1 = _state(art1, cid1)
+            self.assertNotIn("modelSwitchHandledKey", conv1)
+            self.assertNotIn("modelSwitchLastAction", conv1)
+
+            # Switching INTO Claude at 22.5% uses the target-model override 20% -> blocks.
+            cid2 = "e2000000-2222-2222-2222-222222222222"
+            app2, art2 = create_mock_env(
+                tmp, cid2, 5_000, 110_200, model_name="gemini-4-neon-high"
+            )
+            payload2 = dict(
+                payload1,
+                conversationId=cid2,
+                artifactDirectoryPath=str(art2),
+                modelName="claude-sonnet-5-5-medium",
+            )
+            res2 = cg.evaluate_hook(
+                payload2,
+                cfg=override_cfg,
+                app_data_dir=app2,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res2.get("terminationBehavior"), "terminate")
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("Claude Sonnet 5.5 (Medium)", md2)
+            self.assertIn("20% (~102k)", md2)
+            conv2 = _state(art2, cid2)
+            self.assertEqual(conv2["modelSwitchLastAction"], "guard_blocked")
+            self.assertEqual(conv2["modelSwitchLastTier"], "high")
+
+            # Per-model off: switching into Claude is off; switching into Gemini uses global guard.
+            off_model_cfg = dict(
+                base_cfg, thresholdsByModel={"claude": {"modelSwitchGuard": "off"}}
+            )
+            cid3 = "e2000000-3333-3333-3333-333333333333"
+            app3, art3 = create_mock_env(
+                tmp, cid3, 10_000, 170_000, model_name="gemini-4-neon-high"
+            )
+            payload3 = {
+                "conversationId": cid3,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art3),
+                "modelName": "claude-sonnet-5-5-medium",
+                "lastUserInput": "继续",
+            }
+            res3 = cg.evaluate_hook(
+                payload3,
+                cfg=off_model_cfg,
+                app_data_dir=app3,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res3, {})
+            self.assertNotIn("modelSwitchHandledKey", _state(art3, cid3))
+
+            cid4 = "e2000000-4444-4444-4444-444444444444"
+            app4, art4 = create_mock_env(
+                tmp, cid4, 10_000, 170_000, model_name="claude-sonnet-5-5-medium"
+            )
+            payload4 = dict(
+                payload3,
+                conversationId=cid4,
+                artifactDirectoryPath=str(art4),
+                modelName="gemini-4-neon-high",
+            )
+            res4 = cg.evaluate_hook(
+                payload4,
+                cfg=off_model_cfg,
+                app_data_dir=app4,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res4.get("terminationBehavior"), "terminate")
+            md4 = res4["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertIn("Gemini Neon (High)", md4)
+
+            # Global off: no model-switch notice or state.
+            cid5 = "e2000000-5555-5555-5555-555555555555"
+            app5, art5 = create_mock_env(
+                tmp, cid5, 10_000, 170_000, model_name="gemini-4-neon-high"
+            )
+            payload5 = dict(
+                payload3,
+                conversationId=cid5,
+                artifactDirectoryPath=str(art5),
+            )
+            res5 = cg.evaluate_hook(
+                payload5,
+                cfg=dict(base_cfg, modelSwitchGuard="off"),
+                app_data_dir=app5,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res5, {})
+            self.assertNotIn("modelSwitchHandledKey", _state(art5, cid5))
+
+            # Advise mode: non-blocking notice + history action model_switch_advised.
+            cid6 = "e2000000-6666-6666-6666-666666666666"
+            app6, art6 = create_mock_env(
+                tmp, cid6, 10_000, 170_000, model_name="gemini-4-neon-high"
+            )
+            payload6 = {
+                "conversationId": cid6,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art6),
+                "modelName": "claude-sonnet-5-5-medium",
+                "lastUserInput": "continue",
+            }
+            res6 = cg.evaluate_hook(
+                payload6,
+                cfg=dict(base_cfg, modelSwitchGuard="advise"),
+                app_data_dir=app6,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertNotIn("terminationBehavior", res6)
+            md6 = res6["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md6.startswith("> [!IMPORTANT]"))
+            self.assertIn("Model-Switch Cold-Read Alert", md6)
+            self.assertIn("advise mode: not blocking", md6)
+            conv6 = _state(art6, cid6)
+            self.assertEqual(conv6["modelSwitchLastAction"], "advised")
+            self.assertEqual(conv6["modelSwitchLastTier"], "high")
+            events6 = cg.load_history(app6)
+            self.assertEqual(events6[0]["action"], "model_switch_advised")
+            self.assertGreaterEqual(cg.summarize_history(events6)["coldReadsGuarded"], 1)
+
+            # Advise + noticeStyle off -> silent_skipped (no notice, no history, no claim).
+            cid7 = "e2000000-7777-7777-7777-777777777777"
+            app7, art7 = create_mock_env(
+                tmp, cid7, 10_000, 240_000, model_name="gemini-4-neon-high"
+            )
+            payload7 = {
+                "conversationId": cid7,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art7),
+                "modelName": "claude-sonnet-5-5-medium",
+                "lastUserInput": "继续",
+            }
+            res7 = cg.evaluate_hook(
+                payload7,
+                cfg=dict(base_cfg, modelSwitchGuard="advise", noticeStyle="off"),
+                app_data_dir=app7,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res7, {})
+            conv7 = _state(art7, cid7)
+            self.assertEqual(conv7["modelSwitchLastAction"], "silent_skipped")
+            self.assertEqual(conv7["modelSwitchLastTier"], "high")
+            self.assertNotIn("lastNotifiedTier", conv7)
+            self.assertNotIn("sweet_spot", conv7.get("notified", []))
+            self.assertFalse(
+                any(
+                    ev.get("cidPrefix") == cid7[:12]
+                    for ev in cg.load_history(app7)
+                )
+            )
+            self.assertEqual(
+                list((art7 / "scratch").glob(".agy_model_switch_*.claim")), []
+            )
+
+
+    def test_model_switch_notice_off_handoff_tiers_compact_exempt_and_subagent(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            missing_log = tmp / "missing.log"
+            cfg = dict(cg.DEFAULT_CONFIG, idleColdReadMinutes=0, idleColdReadMode="off")
+
+            def _state(art_dir: Path, cid: str) -> Dict[str, Any]:
+                path = art_dir / "scratch" / ".compact_guard_state.json"
+                if not path.is_file():
+                    return {}
+                return json.loads(path.read_text(encoding="utf-8")).get(cid, {}) or {}
+
+            # noticeStyle=off in guard mode falls back to plain errorMessage.
+            cid = "e3000000-1111-1111-1111-111111111111"
+            app_dir, art_dir = create_mock_env(
+                tmp, cid, 10_000, 240_000, model_name="Gemini Neon (High)"
+            )
+            payload = {
+                "conversationId": cid,
+                "invocationNum": 0,
+                "artifactDirectoryPath": str(art_dir),
+                "modelName": "claude-sonnet-5-5-medium",
+                "lastUserInput": "继续",
+            }
+            res = cg.evaluate_hook(
+                payload,
+                cfg=dict(cfg, noticeStyle="off"),
+                app_data_dir=app_dir,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res.get("terminationBehavior"), "terminate")
+            step = res["injectSteps"][0]
+            self.assertIn("errorMessage", step)
+            self.assertNotIn("systemMessage", step)
+            msg = step["errorMessage"]["userMessage"]
+            self.assertIn("Compact Guard", msg)
+            self.assertIn("Gemini Neon (High) → Claude Sonnet 5.5 (Medium)", msg)
+            self.assertIn("0%", msg)
+
+            # Handoff tier at maxCompactionsBeforeHandoff (4) uses [!WARNING] card.
+            cid2 = "e3000000-2222-2222-2222-222222222222"
+            app2, art2 = create_mock_env(
+                tmp,
+                cid2,
+                10_000,
+                240_000,
+                compactions=4,
+                model_name="Gemini Neon (High)",
+            )
+            payload2 = dict(payload, conversationId=cid2, artifactDirectoryPath=str(art2))
+            res2 = cg.evaluate_hook(
+                payload2,
+                cfg=cfg,
+                app_data_dir=app2,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res2.get("terminationBehavior"), "terminate")
+            md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md2.startswith("> [!WARNING]"))
+            self.assertIn("建议交接", md2)
+            self.assertIn("已压 `4` 次", md2)
+            conv2 = _state(art2, cid2)
+            self.assertEqual(conv2["modelSwitchLastTier"], "handoff")
+            self.assertEqual(conv2["lastNotifiedTier"], "model_switch_handoff")
+
+            # Handoff tier at hardCeiling (>= 62%) even without compactions.
+            cid3 = "e3000000-3333-3333-3333-333333333333"
+            app3, art3 = create_mock_env(
+                tmp, cid3, 32_800, 300_000, model_name="Gemini Neon (High)"
+            )
+            payload3 = dict(payload, conversationId=cid3, artifactDirectoryPath=str(art3))
+            res3 = cg.evaluate_hook(
+                payload3,
+                cfg=cfg,
+                app_data_dir=app3,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res3.get("terminationBehavior"), "terminate")
+            md3 = res3["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            self.assertTrue(md3.startswith("> [!WARNING]"))
+            self.assertIn("硬上限", md3)
+            conv3 = _state(art3, cid3)
+            self.assertEqual(conv3["modelSwitchLastTier"], "handoff")
+
+            # /compact and /handoff are always exempt and mark manual_compact.
+            for idx, cmd in enumerate((" /compact keep notes", "/handoff"), start=4):
+                cid_x = f"e3000000-{idx}{idx}{idx}{idx}-{idx}{idx}{idx}{idx}-{idx}{idx}{idx}{idx}-{idx}{idx}{idx}{idx}{idx}{idx}{idx}{idx}{idx}{idx}{idx}{idx}"
+                app_x, art_x = create_mock_env(
+                    tmp, cid_x, 10_000, 240_000, model_name="Gemini Neon (High)"
+                )
+                payload_x = {
+                    "conversationId": cid_x,
+                    "invocationNum": 0,
+                    "artifactDirectoryPath": str(art_x),
+                    "modelName": "claude-sonnet-5-5-medium",
+                    "lastUserInput": cmd,
+                }
+                res_x = cg.evaluate_hook(
+                    payload_x,
+                    cfg=cfg,
+                    app_data_dir=app_x,
+                    ls_log_path=missing_log,
+                    now=1_700_000_400.0,
+                )
+                self.assertEqual(res_x, {})
+                conv_x = _state(art_x, cid_x)
+                self.assertEqual(
+                    conv_x["modelSwitchHandledKey"],
+                    "0:gemini-neon-high->claude-sonnet-5-5-medium",
+                )
+                self.assertEqual(conv_x["modelSwitchLastAction"], "manual_compact")
+                self.assertEqual(conv_x["modelSwitchLastFrom"], "gemini-neon-high")
+                self.assertEqual(conv_x["modelSwitchLastTo"], "claude-sonnet-5-5-medium")
+                self.assertNotIn("modelSwitchLastTier", conv_x)
+                res_after = cg.evaluate_hook(
+                    dict(payload_x, lastUserInput="继续"),
+                    cfg=cfg,
+                    app_data_dir=app_x,
+                    ls_log_path=missing_log,
+                    now=1_700_000_405.0,
+                )
+                self.assertNotIn("terminationBehavior", res_after)
+                md_after = res_after["injectSteps"][0]["systemMessage"]["metadata"][
+                    "user_markdown"
+                ]
+                self.assertIn("甜品区", md_after)
+
+            # Subagent conversations are skipped entirely.
+            cid_s = "e3000000-9999-9999-9999-999999999999"
+            app_s, art_s = create_mock_env(
+                tmp,
+                cid_s,
+                10_000,
+                240_000,
+                nesting_depth=1,
+                model_name="Gemini Neon (High)",
+            )
+            payload_s = dict(
+                payload, conversationId=cid_s, artifactDirectoryPath=str(art_s)
+            )
+            res_s = cg.evaluate_hook(
+                payload_s,
+                cfg=cfg,
+                app_data_dir=app_s,
+                ls_log_path=missing_log,
+                now=1_700_000_400.0,
+            )
+            self.assertEqual(res_s, {})
+            self.assertFalse(
+                (art_s / "scratch" / ".compact_guard_state.json").exists()
+            )
+
+    def test_model_switch_sibling_dedup_and_claim_coordination(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            missing_log = tmp / "missing.log"
+            cfg = dict(cg.DEFAULT_CONFIG, idleColdReadMinutes=0, idleColdReadMode="off")
+            ms_key = "0:gemini-neon-high->claude-sonnet-5-5-medium"
+
+            def _run(cid: str, sibling_state: Optional[Dict[str, Any]] = None, preclaim: bool = False):
+                app_dir, art_dir = create_mock_env(
+                    tmp, cid, 10_000, 240_000, model_name="Gemini Neon (High)"
+                )
+                scratch = art_dir / "scratch"
+                scratch.mkdir(parents=True, exist_ok=True)
+                if sibling_state is not None:
+                    (scratch / ".auto_compact_state.json").write_text(
+                        json.dumps({cid: sibling_state}), encoding="utf-8"
+                    )
+                if preclaim:
+                    (scratch / cg._model_switch_claim_name(cid, ms_key)).write_text(
+                        "{}", encoding="utf-8"
+                    )
+                payload = {
+                    "conversationId": cid,
+                    "invocationNum": 0,
+                    "artifactDirectoryPath": str(art_dir),
+                    "modelName": "claude-sonnet-5-5-medium",
+                    "lastUserInput": "继续",
+                }
+                res = cg.evaluate_hook(
+                    payload,
+                    cfg=cfg,
+                    app_data_dir=app_dir,
+                    ls_log_path=missing_log,
+                    now=1_700_000_400.0,
+                )
+                state_path = scratch / ".compact_guard_state.json"
+                conv = (
+                    json.loads(state_path.read_text(encoding="utf-8")).get(cid, {})
+                    if state_path.is_file()
+                    else {}
+                )
+                return app_dir, scratch, res, conv
+
+            cid = "e4000000-1111-1111-1111-111111111111"
+            app_dir, scratch, res, conv = _run(
+                cid,
+                {
+                    "modelSwitchHandledKey": ms_key,
+                    "modelSwitchLastAction": "guard_blocked",
+                },
+            )
+            self.assertEqual(res, {})
+            self.assertEqual(conv["modelSwitchHandledKey"], ms_key)
+            self.assertEqual(conv["modelSwitchLastAction"], "deduped_by_sibling")
+            self.assertEqual(conv["modelSwitchLastFrom"], "gemini-neon-high")
+            self.assertEqual(conv["modelSwitchLastTo"], "claude-sonnet-5-5-medium")
+            self.assertEqual(list(scratch.glob(".agy_model_switch_*.claim")), [])
+            self.assertEqual(cg.load_history(app_dir), [])
+
+            # History-style sibling action names are accepted too.
+            cid2 = "e4000000-2222-2222-2222-222222222222"
+            _, scratch2, res2, conv2 = _run(
+                cid2,
+                {
+                    "modelSwitchHandledKey": ms_key,
+                    "modelSwitchLastAction": "model_switch_blocked",
+                },
+            )
+            self.assertEqual(res2, {})
+            self.assertEqual(conv2["modelSwitchLastAction"], "deduped_by_sibling")
+            self.assertEqual(list(scratch2.glob(".agy_model_switch_*.claim")), [])
+
+            # silent_skipped sibling action is not a real handled action -> still guards.
+            cid3 = "e4000000-3333-3333-3333-333333333333"
+            _, _, res3, conv3 = _run(
+                cid3,
+                {
+                    "modelSwitchHandledKey": ms_key,
+                    "modelSwitchLastAction": "silent_skipped",
+                },
+            )
+            self.assertEqual(res3.get("terminationBehavior"), "terminate")
+            self.assertEqual(conv3["modelSwitchLastAction"], "guard_blocked")
+
+            # Pre-existing atomic claim (other plugin won the race) -> deduped_by_sibling.
+            cid4 = "e4000000-4444-4444-4444-444444444444"
+            _, scratch4, res4, conv4 = _run(cid4, None, preclaim=True)
+            self.assertEqual(res4, {})
+            self.assertEqual(conv4["modelSwitchLastAction"], "deduped_by_sibling")
+            self.assertEqual(conv4["modelSwitchHandledKey"], ms_key)
+            self.assertEqual(len(list(scratch4.glob(".agy_model_switch_*.claim"))), 1)
+
+    def test_model_switch_guard_config_cli_env_doctor_and_health_warnings(self) -> None:
+        self.assertEqual(cg.DEFAULT_CONFIG["modelSwitchGuard"], "guard")
+        self.assertEqual(cg.DEFAULT_CONFIG["modelSwitchThreshold"], "35%")
+        self.assertEqual(cg.VALID_MODEL_SWITCH_MODES, ("guard", "advise", "off"))
+        self.assertIn("modelSwitchGuard", cg._MODEL_OVERRIDE_KEYS)
+        self.assertIn("modelSwitchThreshold", cg._MODEL_OVERRIDE_KEYS)
+        self.assertIn("modelSwitchThreshold", cg._THRESHOLD_KEYS)
+        self.assertIn("modelSwitchThreshold", cg._PREVIEW_THRESHOLD_KEYS)
+        self.assertEqual(cg._coerce_model_switch_mode("ADVISE", "guard"), "advise")
+        self.assertEqual(cg._coerce_model_switch_mode("bogus", "guard"), "guard")
+        bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(bundled["modelSwitchGuard"], "guard")
+        self.assertEqual(bundled["modelSwitchThreshold"], "35%")
+
+        base = dict(
+            cg.DEFAULT_CONFIG,
+            thresholdsByModel={
+                "claude": {"modelSwitchGuard": "guard", "modelSwitchThreshold": "20%"}
+            },
+        )
+        self.assertEqual(
+            cg.resolve_effective_config_for_model(base, "claude-sonnet-5-5-medium")[
+                "modelSwitchThreshold"
+            ],
+            "20%",
+        )
+        self.assertEqual(
+            cg.resolve_effective_config_for_model(base, "gemini-4-neon-high")[
+                "modelSwitchThreshold"
+            ],
+            "35%",
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._isolate_auto_compact_layers(tmp)
+            ufile = tmp / "user.json"
+            loaded = cg.load_config(plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile)
+            self.assertEqual(loaded["modelSwitchGuard"], "guard")
+            self.assertEqual(loaded["modelSwitchThreshold"], "35%")
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "COMPACT_GUARD_MODEL_SWITCH_GUARD": "ADVISE",
+                    "COMPACT_GUARD_MODEL_SWITCH_THRESHOLD": "40%",
+                },
+                clear=False,
+            ):
+                env_cfg, sources = cg._load_config_with_sources(
+                    plugin_root=ROOT,
+                    workspace_dir=tmp,
+                    user_cfg_file=tmp / "nouser.json",
+                )
+                self.assertEqual(env_cfg["modelSwitchGuard"], "advise")
+                self.assertEqual(env_cfg["modelSwitchThreshold"], "40%")
+                self.assertIn("COMPACT_GUARD_MODEL_SWITCH_GUARD", sources["env"])
+                self.assertIn("COMPACT_GUARD_MODEL_SWITCH_THRESHOLD", sources["env"])
+
+            with redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    [
+                        "--set",
+                        "modelSwitchGuard=advise",
+                        "--set",
+                        "modelSwitchThreshold=45%",
+                        "--set",
+                        'thresholdsByModel={"claude":{"modelSwitchGuard":"guard","modelSwitchThreshold":"20%"}}',
+                    ],
+                    user_cfg_file=ufile,
+                    workspace_dir=tmp,
+                )
+            self.assertEqual(rc, 0)
+            persisted = json.loads(ufile.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["modelSwitchGuard"], "advise")
+            self.assertEqual(persisted["modelSwitchThreshold"], "45%")
+            self.assertEqual(
+                persisted["thresholdsByModel"],
+                {
+                    "claude": {
+                        "modelSwitchGuard": "guard",
+                        "modelSwitchThreshold": "20%",
+                    }
+                },
+            )
+            reloaded = cg.load_config(
+                plugin_root=ROOT, workspace_dir=tmp, user_cfg_file=ufile
+            )
+            self.assertEqual(reloaded["modelSwitchGuard"], "advise")
+            self.assertEqual(reloaded["modelSwitchThreshold"], "45%")
+
+            before = ufile.read_text(encoding="utf-8")
+            invalid_pairs = (
+                ("modelSwitchGuard", "bogus"),
+                ("modelSwitchThreshold", "garbage"),
+                ("thresholdsByModel", '{"claude":{"modelSwitchGuard":"bogus"}}'),
+                ("thresholdsByModel", '{"claude":{"modelSwitchThreshold":"garbage"}}'),
+            )
+            for key, value in invalid_pairs:
+                with self.subTest(key=key, value=value):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        rc_bad = cg.run_cli_config(
+                            ["--set", f"{key}={value}"],
+                            user_cfg_file=ufile,
+                            workspace_dir=tmp,
+                        )
+                    self.assertEqual(rc_bad, 2)
+                    self.assertIn(key, err.getvalue())
+            self.assertEqual(ufile.read_text(encoding="utf-8"), before)
+
+            # Doctor report model-switch status + recent conversation fields.
+            doctor_user = tmp / "doctor-user.json"
+            doctor_user.write_text(
+                json.dumps(
+                    {
+                        "modelSwitchGuard": "advise",
+                        "modelSwitchThreshold": "40%",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            app_dir = tmp / "model-switch-doctor-app"
+            app_dir.mkdir()
+            cid_rc = "e5000000-1111-1111-1111-111111111111"
+            rc_scratch = app_dir / "brain" / cid_rc / "scratch"
+            rc_scratch.mkdir(parents=True)
+            (rc_scratch / ".compact_guard_state.json").write_text(
+                json.dumps(
+                    {
+                        cid_rc: {
+                            "updatedAt": 1_700_000_000,
+                            "modelSwitchLastAction": "guard_blocked",
+                            "modelSwitchLastTier": "high",
+                            "modelSwitchLastFrom": "gemini-neon-high",
+                            "modelSwitchLastTo": "claude-sonnet-5-5-medium",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            log_path = tmp / "doctor-ls.log"
+            log_path.write_text("ordinary log line\n", encoding="utf-8")
+            report = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=doctor_user,
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=1_700_000_100.0,
+            )
+            self.assertEqual(report["modelSwitchGuard"], "advise")
+            status = report["modelSwitchStatus"]
+            self.assertEqual(status["mode"], "advise")
+            self.assertEqual(status["threshold"], "40%")
+            self.assertEqual(status["resolvedOn512k"], 204_800)
+            self.assertEqual(status["resolvedOn200k"], 80_000)
+            self.assertEqual(status["resolvedLabelOn512k"], "40% (~205k)")
+            self.assertEqual(status["resolvedLabelOn200k"], "40% (~80k)")
+            self.assertIn("modelSwitchThreshold", report["resolvedOn512k"])
+            self.assertIn("modelSwitchThreshold", report["resolvedOn200k"])
+            self.assertEqual(report["healthWarnings"], [])
+            rec = report["recentConversations"][0]
+            self.assertEqual(rec["modelSwitchLastAction"], "guard_blocked")
+            self.assertEqual(rec["modelSwitchLastTier"], "high")
+            self.assertEqual(rec["modelSwitchLastFrom"], "gemini-neon-high")
+            self.assertEqual(rec["modelSwitchLastTo"], "claude-sonnet-5-5-medium")
+            recent = cg.collect_recent_conversations(app_dir)
+            self.assertEqual(recent[0]["modelSwitchLastAction"], "guard_blocked")
+            self.assertEqual(recent[0]["modelSwitchLastFrom"], "gemini-neon-high")
+            self.assertEqual(recent[0]["modelSwitchLastTo"], "claude-sonnet-5-5-medium")
+
+            # Health warning model_switch_above_hard.
+            warn_cfg = dict(cg.DEFAULT_CONFIG, modelSwitchThreshold="70%")
+            warnings = cg.compute_health_warnings(warn_cfg)
+            self.assertIn("model_switch_above_hard", {w["code"] for w in warnings})
+            ms_warn = next(
+                w for w in warnings if w["code"] == "model_switch_above_hard"
+            )
+            self.assertEqual(set(ms_warn.keys()), {"code", "severity", "en", "zh"})
+            self.assertIn("modelSwitchThreshold", ms_warn["en"])
+            self.assertIn("modelSwitchThreshold", ms_warn["zh"])
+            self.assertNotIn(
+                "model_switch_above_hard",
+                {
+                    w["code"]
+                    for w in cg.compute_health_warnings(
+                        dict(cg.DEFAULT_CONFIG, modelSwitchThreshold="70%", modelSwitchGuard="off")
+                    )
+                },
+            )
+            self.assertNotIn(
+                "model_switch_above_hard",
+                {w["code"] for w in cg.compute_health_warnings(dict(cg.DEFAULT_CONFIG))},
+            )
 
 
 if __name__ == "__main__":

@@ -4,8 +4,9 @@ description: >-
   Check, diagnose, and customize Compact Guard context-window thresholds,
   notice styles (card/compact/detailed/off), optional desktop toasts,
   per-model overrides, workspace overrides, cold-cache-miss alerts, the
-  account-switch cold-read guard, long-idle KV-cache TTL cold-read guard,
-  and the v1.6.4 visual MCP App settings panel for Antigravity (Desktop, Web,
+  account-switch cold-read guard, model-switch cold-read guard,
+  long-idle KV-cache TTL cold-read guard,
+  and the v1.7.0 visual MCP App settings panel for Antigravity (Desktop, Web,
   and Mobile Remote Control).
 ---
 
@@ -16,16 +17,16 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
 
-## Visual Settings Panel (MCP App, v1.6.4)
+## Visual Settings Panel (MCP App, v1.7.0)
 
 Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
 
 - **Left Sidebar > Plugins** full-page view (`global` entrypoint)
 - **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint)
 
-The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), the long-idle KV-cache TTL cold-read guard (`idleColdRead*`), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`), and live `--doctor` diagnostics with recent conversations, account-switch status, and last-switch metadata.
+The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), the model-switch cold-read guard (`modelSwitchGuard` mode chips + `modelSwitchThreshold` with `20%`/`25%`/`35%`/`150K` presets), the long-idle KV-cache TTL cold-read guard (`idleColdRead*`), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`, `modelSwitchGuard`, `modelSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`), a 7-tier live preview (`sweet_spot`/`hard_ceiling`/`cold_miss`/`handoff`/`account_switch`/`model_switch`/`idle_cold_read`), and live `--doctor` diagnostics with recent conversations, switch/model-switch status badges, and last-switch metadata.
 
-- v1.6.4 hardening: armed auto-handoff awareness defers only to an installed/enabled Auto-Compact plugin (stale `auto-compact.json` no longer suppresses manual handoff notices/toasts), desktop toasts fire only for critical tiers, and stale account-switch cache TTL + log append/inode hardening plus `--doctor` `siblingAutoHandoff` diagnostics are included.
+- v1.7.0 features: model-switch cold-read guard (`modelSwitchGuard`/`modelSwitchThreshold`, target-model `thresholdsByModel` overrides, `/compact` + `/handoff` exemption, sibling Auto-Compact dedup via `.agy_model_switch_*.claim`), 7-tier Visual Settings Panel parity, `--doctor` `modelSwitchStatus`/`modelSwitchGuard`, and `model_switch_above_hard` health warning.
 - v1.6.3 polish: fast saves (`save_settings(includeDoctor=false)`) with preserved in-memory doctor data and lazy `get_settings(includeDoctor=true)` refresh on the Diagnostics tab or Refresh, duplicate `+ Claude` / `+ Gemini` presets focus the existing rule instead of creating dead `claude-2` rules, per-model `idleColdReadMode` uses an inherit/advise/guard/off select, `account_switch` / `idle_cold_read` preview samples track draft thresholds, cosmetic env overrides no longer light the Diagnostics warning dot, and `dual_plugin_idle_cold_read_conflict` + `lastCallTsProbe` render with localized EN/ZH copy (Auto-Compact v1.7.2 parity).
 - v1.6.2 patch: fixed hidden tab panels in the visual settings sidebar blocking clicks, compacted the Antigravity Plugins page metadata/badge bar into a single line, and kept cross-plugin parity with Auto-Compact v1.7.1.
 - v1.6.1 hardening & cross-plugin parity: token-verified `_FileLock` (closes the fd on acquire, no Windows stale-lock spin-loop), read-only SQLite `sqlite_master` probe with `immutable=1` fallback, log-rotation `logHeaderHash` + 1 MiB incremental cap + 72h TTL, fixed cold-read idle badges (`idle_blocked` / `idle_advised` / `suppressed_by_switch`) and WCAG AA dark-mode danger contrast, plus full coexistence parity with Auto-Compact v1.7.2 (shared `.agy_handoff_*` atomic claim, shared `.agy_toast_dedup.json` `\x00` hash parity, bidirectional 5s notice dedup, `PLUGIN_DATA` tombstones, `idleMinutes` history telemetry, and dual-plugin guard conflict `--doctor` health warning).
@@ -49,6 +50,22 @@ Tiered `PreInvocation` protection (`accountSwitchGuard`, default `"guard"`; `acc
 - Per-model override: `thresholdsByModel` accepts `accountSwitchThreshold`.
 - Dual-plugin coordination: an atomic `O_CREAT | O_EXCL` claim file coordinates with Auto-Compact so the two plugins never double-block or double-notify the same switch.
 
+## Model-Switch Cold-Read Guard
+
+Switching models mid-session invalidates the warm KV prompt cache and triggers an expensive `0%` cold read at high context. Compact Guard compares the previous model recorded in conversation `gen_metadata` against the incoming payload `modelName` using normalized keys (`canonical_model_key()`), so display names (`Claude Sonnet 5.5 (Medium)`) and slugs (`claude-sonnet-5-5-medium`) never false-trigger.
+
+- **Default mode/threshold**: `modelSwitchGuard` defaults to `"guard"` and `modelSwitchThreshold` to `"35%"`.
+- **Modes**: `guard` (one-shot soft-block; resending proceeds), `advise` (inline reminder only), `off` (disabled).
+- **Tiering**: below `hardCeiling` emits a high-tier notice; at `maxCompactionsBeforeHandoff` or `>= hardCeiling` escalates to a handoff-tier card recommending a fresh `handoff`.
+- **`/compact` and `/handoff` are always exempt** and mark the pending switch as `manual_compact`.
+- **Target-model override**: `thresholdsByModel` accepts `modelSwitchGuard` and `modelSwitchThreshold`, resolved against the incoming target model (for example `{"claude":{"modelSwitchGuard":"guard","modelSwitchThreshold":"20%"}}`).
+- **Sibling dedup**: an atomic `.agy_model_switch_*.claim` file plus sibling state check coordinates with Auto-Compact so the two plugins never double-block or double-notify the same switch.
+- **CLI examples**:
+  ```bash
+  python scripts/compact_guard.py --set modelSwitchGuard=guard --set modelSwitchThreshold=35%
+  python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"modelSwitchGuard":"guard","modelSwitchThreshold":"20%"}}'
+  ```
+
 ## Long-Idle / KV-Cache TTL Cold-Read Guard
 
 Returning to a high-context session after a long pause can trigger an expensive cold KV prompt cache read once the server TTL expires (for example `5` minutes on Claude). Compact Guard's opt-in `PreInvocation` idle cold-read guard fires when a conversation has been idle longer than `idleColdReadMinutes` at or above `idleColdReadThreshold`.
@@ -70,7 +87,7 @@ Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
 
 - **Diagnostics**: `python scripts/compact_guard.py --doctor [--cwd <workspace>]`
   Reports Python/encoding info, active `noticeStyle`/`desktopToast`, 4-layer config
-  sources, resolved 512k/200k thresholds, `idleColdReadStatus`, sibling `auto-compact`
+  sources, resolved 512k/200k thresholds, `modelSwitchStatus`, `idleColdReadStatus`, sibling `auto-compact`
   detection, up to 8 recent conversations with live read-only SQLite metrics,
   sanitized 20-event `recentHistory`, and actionable `healthWarnings`.
 - **Show active config**: `python scripts/compact_guard.py --show [--cwd <workspace>]`
@@ -89,13 +106,16 @@ Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
 - **Account-switch cold-read guard**:
   `python scripts/compact_guard.py --set accountSwitchGuard=guard --set accountSwitchThreshold=40%`
   Accepts `guard`, `advise`, or `off` for the mode; `accountSwitchThreshold` accepts any threshold format or `off`.
+- **Model-switch cold-read guard**:
+  `python scripts/compact_guard.py --set modelSwitchGuard=guard --set modelSwitchThreshold=35%`
+  Accepts `guard`, `advise`, or `off` for the mode; `modelSwitchThreshold` accepts any threshold format or `off`.
 - **Long-idle cold-read guard**:
   `python scripts/compact_guard.py --set idleColdReadMinutes=15 --set idleColdReadMode=advise --set idleColdReadThreshold=35%`
   Accepts `advise`, `guard`, or `off` for the mode; `idleColdReadMinutes=0` or `off` disables the guard.
 - **Cold-cache-miss alert**:
   `--set coldMissEnabled=true --set coldMissMinTokens=180K --set coldMissMaxHitPct=20`
 - **Per-model overrides (`thresholdsByModel`)**:
-  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%","idleColdReadMinutes":5,"idleColdReadMode":"guard"},"gemini":{"sweetSpot":"50%","accountSwitchThreshold":"28%"}}'`
+  `python scripts/compact_guard.py --set 'thresholdsByModel={"claude":{"sweetSpot":"45%","hardCeiling":"60%","modelSwitchThreshold":"20%","idleColdReadMinutes":5,"idleColdReadMode":"guard"},"gemini":{"sweetSpot":"50%","accountSwitchThreshold":"28%"}}'`
   Matches case-insensitive substrings of the active model name (longest match wins).
 - **Atomic persistence**: runtime state files and CLI `--set` / `--reset` writes (plus MCP saves) use temp-file + atomic replace so concurrent hooks or sibling plugins never observe partial JSON.
 - **Reset user overrides**: `python scripts/compact_guard.py --reset`
