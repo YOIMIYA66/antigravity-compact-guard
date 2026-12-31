@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.6.4 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.7.0 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.6.4"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.7.0"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -135,15 +135,17 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.4")
+        self.assertEqual(snap["version"], "1.7.0")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
         self.assertEqual(snap["defaults"]["accountSwitchThreshold"], "40%")
+        self.assertEqual(snap["defaults"]["modelSwitchGuard"], "guard")
+        self.assertEqual(snap["defaults"]["modelSwitchThreshold"], "35%")
         self.assertEqual(snap["userConfig"], {})
         self.assertEqual(snap["userConfigPath"], str(self.ufile))
         self.assertIsInstance(snap["sources"]["envOverrides"], list)
-        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"):
+        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold", "modelSwitchThreshold"):
             self.assertIn(key, snap["resolvedAt512k"])
             entry = snap["resolvedAt512k"][key]
             self.assertEqual(set(entry.keys()), {"raw", "tokens", "label", "pct"})
@@ -152,12 +154,15 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(sweet["tokens"], 245_760)
         self.assertIn("48%", sweet["label"])
         self.assertAlmostEqual(sweet["pct"], 48.0, places=1)
-        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold"):
+        for key in ("sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold", "modelSwitchThreshold"):
             self.assertIn(key, snap["resolvedAt200k"])
         self.assertEqual(snap["resolvedAt200k"]["accountSwitchThreshold"], {"raw": "40%", "tokens": 80_000, "label": "40% (~80k)", "pct": 40.0})
         self.assertEqual(snap["validNoticeStyles"], list(cg.VALID_NOTICE_STYLES))
         self.assertEqual(snap["validAccountSwitchModes"], list(cg.VALID_ACCOUNT_SWITCH_MODES))
+        self.assertEqual(snap["validModelSwitchModes"], list(cg.VALID_MODEL_SWITCH_MODES))
         self.assertEqual(snap["modelOverrideKeys"], list(cg._MODEL_OVERRIDE_KEYS))
+        self.assertIn("modelSwitchGuard", snap["modelOverrideKeys"])
+        self.assertIn("modelSwitchThreshold", snap["modelOverrideKeys"])
         doctor = snap["doctor"]
         self.assertIn("siblingAutoCompactDetected", doctor)
         self.assertIn("recentConversations", doctor)
@@ -165,6 +170,8 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("resolvedOn512k", doctor)
         self.assertIn("accountSwitchGuard", doctor)
         self.assertIn("accountSwitchStatus", doctor)
+        self.assertIn("modelSwitchGuard", doctor)
+        self.assertIn("modelSwitchStatus", doctor)
         previews = snap["noticePreviews"]
         for style in ("card", "compact", "detailed", "off"):
             self.assertIn(style, previews)
@@ -177,7 +184,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(previews["off"]["zh"]["markdown"], "")
 
         by_tier = snap["noticePreviewsByTier"]
-        for tier in ("sweet_spot", "hard_ceiling", "cold_miss", "handoff", "account_switch"):
+        for tier in ("sweet_spot", "hard_ceiling", "cold_miss", "handoff", "account_switch", "model_switch"):
             self.assertIn(tier, by_tier)
             for style in ("card", "compact", "detailed", "off"):
                 self.assertIn(style, by_tier[tier])
@@ -192,9 +199,13 @@ class SettingsMcpTests(unittest.TestCase):
                         self.assertTrue(entry["markdown"])
         self.assertIn("Account Switch", by_tier["account_switch"]["card"]["en"]["markdown"])
         self.assertIn("换号冷读", by_tier["account_switch"]["card"]["zh"]["markdown"])
+        self.assertIn("Model-Switch", by_tier["model_switch"]["card"]["en"]["markdown"])
+        self.assertIn("换模型冷读", by_tier["model_switch"]["card"]["zh"]["markdown"])
+        self.assertIn("\u2192", by_tier["model_switch"]["card"]["en"]["markdown"])
+        self.assertIn("\u2192", by_tier["model_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.6.4")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.7.0")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -430,11 +441,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.6.4")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.7.0")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.6.4")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.7.0")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -686,7 +697,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.6.4")
+        self.assertEqual(snap["version"], "1.7.0")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -705,7 +716,7 @@ class SettingsMcpTests(unittest.TestCase):
 
     def test_settings_ui_v150_polish_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.6.4"', html)
+        self.assertIn('APP_VERSION = "1.7.0"', html)
         self.assertNotIn('APP_VERSION = "1.5.0"', html)
         self.assertNotIn('APP_VERSION = "1.4.0"', html)
 
@@ -818,6 +829,10 @@ class SettingsMcpTests(unittest.TestCase):
             "account_switch": (
                 "Compact Guard · 换号冷读保护",
                 "Compact Guard · Account Switch Cold-Read Guard",
+            ),
+            "model_switch": (
+                "Compact Guard · 换模型冷读保护",
+                "Compact Guard · Model-Switch Cold-Read Guard",
             ),
         }
         for tier, (zh_head, en_head) in expected.items():
@@ -1237,7 +1252,7 @@ class SettingsMcpTests(unittest.TestCase):
         )
         loaded = self.call_tool("get_settings", {"cwd": str(ws)})["result"]
         snap = loaded["structuredContent"]
-        self.assertEqual(snap["version"], "1.6.4")
+        self.assertEqual(snap["version"], "1.7.0")
         self.assertIn("Idle cold-read", loaded["content"][0]["text"])
         self.assertIn("resolvedAt1M", snap)
         for key in (
@@ -1348,7 +1363,7 @@ const scriptEnd = html.indexOf("</script>", scriptStart);
 const script = html.slice(scriptStart + "<script>".length, scriptEnd);
 function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
 const verMatch = /var APP_VERSION = "([^"]+)";/.exec(script);
-assert(verMatch && verMatch[1] === "1.6.4", "APP_VERSION must be 1.6.4");
+assert(verMatch && verMatch[1] === "1.7.0", "APP_VERSION must be 1.7.0");
 const i18nStart = script.indexOf("var I18N = ");
 const i18nEnd = script.indexOf("var state = {", i18nStart);
 assert(i18nStart !== -1 && i18nEnd !== -1, "I18N block not found");
@@ -1446,7 +1461,7 @@ console.log("UI_BEHAVIOR_OK");
         )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("plugin_version", ci)
-        self.assertNotIn("serverInfo']['version'] == '1.6.4'", ci)
+        self.assertNotIn("serverInfo']['version'] == '1.7.0'", ci)
 
     def test_save_and_reset_settings_use_locked_file_and_reset_retries(self) -> None:
         lock_paths: list[Path] = []
@@ -1558,7 +1573,7 @@ console.log("UI_BEHAVIOR_OK");
         self.assertEqual(sc["doctor"]["recentHistory"], [])
         self.assertIsInstance(sc["healthWarnings"], list)
         self.assertEqual(sc["doctor"]["healthWarnings"], sc["healthWarnings"])
-        self.assertEqual(sc["version"], "1.6.4")
+        self.assertEqual(sc["version"], "1.7.0")
 
         with mock.patch.object(
             sm.cg, "build_doctor_report", wraps=sm.cg.build_doctor_report
@@ -1571,24 +1586,173 @@ console.log("UI_BEHAVIOR_OK");
         bad = self.call_tool("get_settings", {"includeDoctor": "no"})["result"]
         self.assertTrue(bad.get("isError") is True)
 
-    def test_version_1_6_4_parity_across_allowed_artifacts(self) -> None:
+    def test_version_1_7_0_parity_across_allowed_artifacts(self) -> None:
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertEqual(plugin["version"], "1.6.4")
-        self.assertEqual(cg.VERSION, "1.6.4")
-        self.assertEqual(sm.VERSION, "1.6.4")
-        self.assertIn('APP_VERSION = "1.6.4"', html)
+        self.assertEqual(plugin["version"], "1.7.0")
+        self.assertEqual(cg.VERSION, "1.7.0")
+        self.assertEqual(sm.VERSION, "1.7.0")
+        self.assertIn('APP_VERSION = "1.7.0"', html)
         for rel in ("README.md", "README_zh.md", "skills/compact-guard/SKILL.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("1.6.4", text, rel)
+            self.assertIn("1.7.0", text, rel)
             self.assertNotIn("1.6.2 visual", text, rel)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("Auto-Compact v1.7.2", readme)
-        self.assertIn("#visual-settings-panel-mcp-app-v164", readme)
-        self.assertIn("Visual Settings Panel (MCP App, v1.6.4)", readme)
+        self.assertIn("#visual-settings-panel-mcp-app-v170", readme)
+        self.assertIn("Visual Settings Panel (MCP App, v1.7.0)", readme)
         readme_zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")
-        self.assertIn("#可视化设置面板mcp-app-v164", readme_zh)
-        self.assertIn("可视化设置面板（MCP App v1.6.4）", readme_zh)
+        self.assertIn("#可视化设置面板mcp-app-v170", readme_zh)
+        self.assertIn("可视化设置面板（MCP App v1.7.0）", readme_zh)
+
+    def test_save_settings_model_switch_keys_status_and_previews(self) -> None:
+        self.assertEqual(sm._validate_update_value("modelSwitchGuard", "Advise"), "advise")
+        self.assertEqual(sm._validate_update_value("modelSwitchThreshold", "20%"), "20%")
+        self.assertEqual(sm._validate_update_value("modelSwitchThreshold", "off"), "off")
+        self.assertEqual(
+            sm._validate_model_overrides(
+                "claude", {"modelSwitchGuard": "guard", "modelSwitchThreshold": "20%"}
+            ),
+            {"modelSwitchGuard": "guard", "modelSwitchThreshold": "20%"},
+        )
+        self.assertEqual(
+            sm._validate_model_overrides("claude", {"modelSwitchThreshold": 0}),
+            {"modelSwitchThreshold": "off"},
+        )
+
+        invalid_cases = [
+            {"updates": {"modelSwitchGuard": "automatic"}},
+            {"updates": {"modelSwitchThreshold": "garbage"}},
+            {"updates": {"modelSwitchThreshold": "150%"}},
+            {"thresholdsByModel": {"claude": {"modelSwitchGuard": "automatic"}}},
+            {"thresholdsByModel": {"claude": {"modelSwitchThreshold": "garbage"}}},
+        ]
+        for args in invalid_cases:
+            with self.subTest(args=str(args)):
+                res = self.call_tool("save_settings", args)["result"]
+                self.assertTrue(res.get("isError") is True)
+                self.assertFalse(res["structuredContent"]["ok"])
+        self.assertFalse(self.ufile.exists())
+
+        saved = self.call_tool(
+            "save_settings",
+            {
+                "updates": {
+                    "modelSwitchGuard": "advise",
+                    "modelSwitchThreshold": "40%",
+                },
+                "thresholdsByModel": {
+                    "claude": {
+                        "modelSwitchGuard": "guard",
+                        "modelSwitchThreshold": "20%",
+                    }
+                },
+            },
+        )["result"]
+        self.assertNotIn("isError", saved)
+        sc = saved["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["modelSwitchGuard"], "advise")
+        self.assertEqual(sc["effectiveConfig"]["modelSwitchThreshold"], "40%")
+        self.assertEqual(
+            sc["effectiveConfig"]["thresholdsByModel"]["claude"]["modelSwitchGuard"], "guard"
+        )
+        self.assertEqual(
+            sc["effectiveConfig"]["thresholdsByModel"]["claude"]["modelSwitchThreshold"], "20%"
+        )
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["modelSwitchGuard"], "advise")
+        self.assertEqual(persisted["modelSwitchThreshold"], "40%")
+        self.assertEqual(
+            persisted["thresholdsByModel"]["claude"]["modelSwitchGuard"], "guard"
+        )
+        self.assertEqual(
+            persisted["thresholdsByModel"]["claude"]["modelSwitchThreshold"], "20%"
+        )
+        reloaded = cg.load_config(user_cfg_file=self.ufile, workspace_dir=self.tmp)
+        self.assertEqual(reloaded["modelSwitchGuard"], "advise")
+        self.assertEqual(reloaded["modelSwitchThreshold"], "40%")
+
+        snap = self.call_tool("get_settings")["result"]["structuredContent"]
+        for status in (snap["modelSwitchStatus"], snap["doctor"]["modelSwitchStatus"]):
+            self.assertEqual(status["mode"], "advise")
+            self.assertEqual(status["threshold"], "40%")
+            self.assertEqual(status["resolvedOn512k"], 204_800)
+            self.assertEqual(status["resolvedOn200k"], 80_000)
+            self.assertEqual(status["resolvedLabelOn512k"], "40% (~205k)")
+            self.assertEqual(status["resolvedLabelOn200k"], "40% (~80k)")
+        self.assertEqual(snap["doctor"]["modelSwitchGuard"], "advise")
+
+        by_mode = snap["noticePreviewsByMode"]
+        self.assertIn("model_switch", by_mode)
+        ms_guard = by_mode["model_switch"]["guard"]["card"]["en"]
+        ms_advise = by_mode["model_switch"]["advise"]["card"]["en"]
+        self.assertNotEqual(ms_guard["markdown"], ms_advise["markdown"])
+        self.assertIn("Guard", ms_guard["headline"])
+        self.assertIn("Alert", ms_advise["headline"])
+        self.assertIn("advise", ms_advise["markdown"].lower())
+        self.assertIn("Compact Guard", ms_guard["markdown"])
+        self.assertIn("\u2192", ms_guard["markdown"])
+        self.assertIn("0%", ms_guard["markdown"])
+
+        fast = self.call_tool(
+            "save_settings",
+            {
+                "updates": {"modelSwitchGuard": "guard", "modelSwitchThreshold": "25%"},
+                "includeDoctor": False,
+            },
+        )["result"]["structuredContent"]
+        self.assertTrue(fast["ok"])
+        self.assertEqual(fast["doctor"]["modelSwitchStatus"]["mode"], "guard")
+        self.assertEqual(fast["doctor"]["modelSwitchStatus"]["threshold"], "25%")
+        self.assertEqual(fast["doctor"]["modelSwitchStatus"]["resolvedOn512k"], 128_000)
+        self.assertEqual(fast["doctor"]["modelSwitchStatus"]["resolvedOn200k"], 50_000)
+
+    def test_settings_ui_i18n_parity_and_model_switch_markers(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        lines = html.splitlines()
+
+        def i18n_keys(lang: str) -> set[str]:
+            start = next(i for i, line in enumerate(lines) if line.strip() == lang + ": {")
+            keys: set[str] = set()
+            for line in lines[start + 1 :]:
+                if line.strip() in ("},", "}"):
+                    break
+                match = re.match(r"^\s{6}([A-Za-z0-9_]+)\s*:", line)
+                if match:
+                    keys.add(match.group(1))
+            return keys
+
+        en_keys = i18n_keys("en")
+        zh_keys = i18n_keys("zh")
+        self.assertTrue(en_keys)
+        self.assertEqual(en_keys, zh_keys)
+
+        for marker in (
+            'APP_VERSION = "1.7.0"',
+            "modelSwitchGuard",
+            "modelSwitchThreshold",
+            "model_switch",
+            "sectionModelSwitch",
+            "set-ms-mode",
+            "model-switch-threshold-preset",
+            "probeModelSwitch",
+            "probeIdleColdRead",
+            "badgeModelGuardBlocked",
+            "badgeModelAdvised",
+            "badgeSilentSkipped",
+            "suppressed_by_model_switch",
+            "histModelSwitchBlocked",
+            "histModelSwitchAdvised",
+            "modelSwitchLastAction",
+            "modelSwitchLastTier",
+            "modelSwitchLastFrom",
+            "modelSwitchLastTo",
+            "modelSwitchStatus",
+            "tierModelSwitch",
+        ):
+            self.assertIn(marker, html, marker)
+        self.assertNotIn("1.6.4", html)
 
     def test_settings_ui_wave2_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
@@ -1880,13 +2044,13 @@ function extractConst(name) {
   const summaryCtx = {
     state: {
       snapshot: {
-        version: "1.6.4",
+        version: "1.7.0",
         effectiveConfig: { idleColdReadMode: "advise" },
         doctor: { healthWarnings: [], lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc123" }, historySummary: {}, recentConversations: [] }
       },
       uiLang: "en"
     },
-    APP_VERSION: "1.6.4"
+    APP_VERSION: "1.7.0"
   };
   vm.runInNewContext(extractFunction("buildDiagnosticsSummary") + "\nglobalThis.__summary = buildDiagnosticsSummary;", summaryCtx);
   assert(summaryCtx.__summary().indexOf("lastCallTsProbe=ok cid=abc123") !== -1, "diagnostics summary missing lastCall probe");

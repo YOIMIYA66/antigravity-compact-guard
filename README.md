@@ -10,7 +10,7 @@
     <a href="#compact-guard-vs-auto-compact">Plugin Matrix</a> ·
     <a href="#quick-install">Quick Install</a> ·
     <a href="#configuration-4-persistent-layers">Configuration</a> ·
-    <a href="#visual-settings-panel-mcp-app-v164">Visual Settings Panel</a>
+    <a href="#visual-settings-panel-mcp-app-v170">Visual Settings Panel</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 - **Compounding summary bloat** when a single thread is compacted `5+` times instead of handing off cleanly to a fresh session.
 - **No threshold slider in Antigravity App** (unlike Antigravity CLI, which supports `AGY_CLI_AUTO_COMPACT_OVERRIDE`).
 
-**Compact Guard v1.6.4** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, or **post-account-switch cold-read risk**.
+**Compact Guard v1.7.0** monitors your active session locally and renders crisp, customizable inline cards (with a 10-segment progress bar and optional native desktop toasts) across **Antigravity App, CLI, and Remote Control (Web & Mobile)** right when you hit your customizable **sweet spot (`48%`)**, **hard ceiling (`62%`)**, **session-aging handoff (`4` compactions)**, **high-context cold cache miss (`>= 180K`, `< 20%` hit)**, **post-account-switch cold-read risk**, or **post-model-switch cold-read risk (`35%`)**.
 
 > Want **Wait-for-Focus + 5-gate automatic `/compact` execution** on Antigravity Desktop too? Pair with our sister plugin **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)** (`48%` early heads-up → `55%` safe auto-compact → `62%` redline fallback, with automatic cross-plugin card deduplication!).
 
@@ -44,16 +44,16 @@ In long **Google Antigravity** sessions (especially on 512K-window models), buil
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.6.4 Zero-Injection Pipeline" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.7.0 Zero-Injection Pipeline" width="100%" />
 </picture>
 
 ---
 
-## What's New in v1.6.4
+## What's New in v1.7.0
 
-- **Armed Auto-Handoff Awareness**: When an installed/enabled Auto-Compact plugin has an armed auto-handoff (`autoHandoffMode` `ask`/`auto`), Compact Guard shows only a calm armed note instead of a conflicting manual handoff notice, toast, or claim — and leftover `auto-compact.json` configs no longer suppress manual handoffs when Auto-Compact is absent or disabled.
-- **Critical-Only Desktop Toasts**: Native desktop toasts now fire only for critical tiers (handoff and hard brake), eliminating advisory notification noise while inline cards stay unchanged.
-- **Account-Switch Cache & Diagnostics Hardening**: Stale account-switch cache entries now honor the TTL, log tailing hardens append and inode-rotation handling, and `--doctor` reports `siblingAutoHandoff` status with health warnings.
+- **Model-Switch Cold-Read Guard (`modelSwitchGuard`, `modelSwitchThreshold`)**: Switching models invalidates the warm KV cache and triggers a `0%` cold read. Compact Guard now detects model switches (normalizing display names and slugs), defaults to a one-shot soft-block at `35%` with `guard` / `advise` / `off` modes, escalates to a handoff-tier card at `maxCompactionsBeforeHandoff` or `hardCeiling`, and keeps `/compact` and `/handoff` always exempt.
+- **Target-Model Overrides & Sibling Auto-Compact Dedup**: `thresholdsByModel` accepts `modelSwitchGuard` and `modelSwitchThreshold` resolved against the incoming target model (for example `{"claude":{"modelSwitchGuard":"guard","modelSwitchThreshold":"20%"}}`), and an atomic `.agy_model_switch_*.claim` file plus sibling state check deduplicates with Auto-Compact.
+- **7-Tier Visual Settings Panel & Diagnostics Parity**: New **Model-Switch Cold-Read Guard** card with mode chips and quick presets (`20%`, `25%`, `35%`, `150K`), a `model_switch` live preview tier (7 tiers total), diagnostics status/badges/history labels, `--doctor` `modelSwitchStatus`, and a `model_switch_above_hard` health warning.
 
 ---
 
@@ -112,7 +112,7 @@ Tiered `PreInvocation` strategy (`accountSwitchGuard`, default `"guard"`; `accou
 
 ---
 
-## Visual Settings Panel (MCP App, v1.6.4)
+## Visual Settings Panel (MCP App, v1.7.0)
 
 Configure everything visually inside Antigravity App — no terminal required. Compact Guard ships a zero-dependency Antigravity MCP App (`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`):
 
@@ -121,14 +121,15 @@ Configure everything visually inside Antigravity App — no terminal required. C
   2. **Side panel > `+` menu** / **Overview > Plugins** (`aux_pane` entrypoint), or
   3. The plugin detail page's **Suggested Prompts** chip: **Open Compact Guard visual settings panel** (`open_settings`).
 - **What it configures**:
-  - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **6-tier interactive live preview** (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `idle_cold_read`) and live `guard` / `advise` mode switching aligned with backend output,
+  - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **7-tier interactive live preview** (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `model_switch` / `idle_cold_read`) and live `guard` / `advise` mode switching aligned with backend output,
   - `desktopToast` toggle with one-click **Send Test Toast**,
   - `language` (`auto` / `zh` / `en`),
   - All context thresholds (`sweetSpot`, `hardCeiling`, `resetBelow`, `maxCompactionsBeforeHandoff`, `hardBrake` / `hardBrakeAt`, `coldMiss*`) with live resolved 512K badges and staggered ruler pins,
   - **Account-Switch Cold-Read Guard** (`accountSwitchGuard` mode chips, `accountSwitchThreshold` with quick presets),
+  - **Model-Switch Cold-Read Guard** (`modelSwitchGuard` mode chips, `modelSwitchThreshold` with `20%` / `25%` / `35%` / `150K` presets),
   - **Long-Idle / KV-Cache TTL Cold-Read Guard** (`idleColdReadMinutes`, `idleColdReadMode`, `idleColdReadThreshold`),
-  - Per-model `thresholdsByModel` rules (including `accountSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`),
-  - Live `--doctor` diagnostics (sibling Auto-Compact detection, active config layers, recent conversations, last account-switch probe, per-session switch action badges, `idleColdReadStatus`, 20-event `recentHistory`, and `healthWarnings`).
+  - Per-model `thresholdsByModel` rules (including `accountSwitchThreshold`, `modelSwitchGuard`, `modelSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`),
+  - Live `--doctor` diagnostics (sibling Auto-Compact detection, active config layers, recent conversations, last account-switch probe, per-session switch and model-switch action badges, `modelSwitchStatus`, `idleColdReadStatus`, 20-event `recentHistory`, and `healthWarnings`).
 - **App-only tools**: `open_settings` is visible to the model and UI entrypoints; `get_settings`, `save_settings`, `reset_settings`, and `test_toast` use `"visibility": ["app"]`, so they stay hidden from the model in Antigravity App. Saving validates every value and atomically writes to `~/.gemini/config/compact-guard.json`.
 - **Zero external dependencies**: the UI is a single self-contained HTML file, the MCP server is pure Python 3 stdlib (reusing `compact_guard.py` config/threshold logic), and `scripts/mcp_launcher.mjs` uses Node.js built-ins only (Antigravity falls back to its bundled Node runtime).
 - **Prefer zero MCP processes?** Disable only the settings server with `agy mcp disable compact-guard_settings` — 100% of hook functionality (`hooks.json` + `scripts/compact_guard.py`) keeps working unchanged.

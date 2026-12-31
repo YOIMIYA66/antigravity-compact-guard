@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.6.4).
+"""Compact Guard Settings MCP App server (v1.7.0).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -26,7 +26,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.6.4"
+VERSION = "1.7.0"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -42,6 +42,7 @@ _THRESHOLD_KEYS = (
     "hardBrakeAt",
     "coldMissMinTokens",
     "accountSwitchThreshold",
+    "modelSwitchThreshold",
     "idleColdReadThreshold",
 )
 _BOOL_KEYS = (
@@ -87,6 +88,15 @@ _PREVIEW_TIER_METRICS = {
         "compactionCount": 1,
         "pct": 45.0,
     },
+    "model_switch": {
+        "totalInput": 180_000,
+        "ctxCap": 512_000,
+        "cacheHitPct": 0.0,
+        "compactionCount": 1,
+        "pct": 35.2,
+        "fromModel": "Gemini Neon (High)",
+        "toModel": "Claude Sonnet 5.5 (Medium)",
+    },
     "idle_cold_read": {
         "totalInput": 200_000,
         "ctxCap": 512_000,
@@ -100,7 +110,7 @@ _PREVIEW_TIER_METRICS = {
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.6.4",
+    "description": "Visual settings panel for Compact Guard v1.7.0",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -111,8 +121,8 @@ TOOLS: List[Dict[str, Any]] = [
         "title": "Compact Guard Settings",
         "description": (
             f"Open the Compact Guard v{VERSION} visual settings panel to configure notice styles, "
-            "desktop toasts, thresholds, account-switch cold-read guard, per-model overrides, "
-            "and live diagnostics."
+            "desktop toasts, thresholds, account-switch, model-switch, and idle cold-read guards, "
+            "per-model overrides, and live diagnostics."
         ),
         "inputSchema": {
             "type": "object",
@@ -361,6 +371,16 @@ def _validate_update_value(key: str, value: Any) -> Any:
                 f"{', '.join(cg.VALID_ACCOUNT_SWITCH_MODES)}."
             )
         return value.strip().lower()
+    if key == "modelSwitchGuard":
+        if (
+            not isinstance(value, str)
+            or value.strip().lower() not in cg.VALID_MODEL_SWITCH_MODES
+        ):
+            raise ToolValidationError(
+                f"Invalid modelSwitchGuard {value!r}. Must be one of: "
+                f"{', '.join(cg.VALID_MODEL_SWITCH_MODES)}."
+            )
+        return value.strip().lower()
     if key == "idleColdReadMode":
         return _validate_idle_mode(key, value)
     if key == "idleColdReadMinutes":
@@ -443,6 +463,16 @@ def _validate_model_overrides(pattern: str, overrides: Any) -> Optional[Dict[str
             )
         if key in _THRESHOLD_KEYS:
             cleaned[key] = _validate_threshold(key, value)
+        elif key == "modelSwitchGuard":
+            if (
+                not isinstance(value, str)
+                or value.strip().lower() not in cg.VALID_MODEL_SWITCH_MODES
+            ):
+                raise ToolValidationError(
+                    f"Invalid modelSwitchGuard {value!r}. Must be one of: "
+                    f"{', '.join(cg.VALID_MODEL_SWITCH_MODES)}."
+                )
+            cleaned[key] = value.strip().lower()
         elif key == "idleColdReadMinutes":
             cleaned[key] = _validate_idle_minutes(key, value)
         elif key == "idleColdReadMode":
@@ -535,6 +565,7 @@ _PREVIEW_TIERS = (
     "cold_miss",
     "handoff",
     "account_switch",
+    "model_switch",
     "idle_cold_read",
 )
 
@@ -572,6 +603,10 @@ def _preview_metrics_for_tier(tier: str) -> Tuple[Dict[str, Any], float]:
     }
     if "idleMinutes" in spec:
         metrics["idleMinutes"] = spec["idleMinutes"]
+    if "fromModel" in spec:
+        metrics["fromModel"] = spec["fromModel"]
+    if "toModel" in spec:
+        metrics["toModel"] = spec["toModel"]
     return metrics, float(spec["pct"])
 
 
@@ -588,6 +623,8 @@ def _build_preview_entry(
     if mode in ("guard", "advise"):
         if tier == "account_switch":
             style_cfg["accountSwitchGuard"] = mode
+        elif tier == "model_switch":
+            style_cfg["modelSwitchGuard"] = mode
         elif tier == "idle_cold_read":
             style_cfg["idleColdReadMode"] = mode
     metrics, pct = _preview_metrics_for_tier(tier)
@@ -601,6 +638,17 @@ def _build_preview_entry(
             style_cfg,
             resolved,
             idle_minutes=idle_minutes,
+            mode=mode if mode in ("guard", "advise") else None,
+        )
+    elif tier == "model_switch":
+        markdown = cg.build_model_switch_notice(
+            "high",
+            metrics,
+            pct,
+            lang,
+            style_cfg,
+            from_model=metrics.get("fromModel", "Gemini Neon (High)"),
+            to_model=metrics.get("toModel", "Claude Sonnet 5.5 (Medium)"),
             mode=mode if mode in ("guard", "advise") else None,
         )
     else:
@@ -625,6 +673,7 @@ def _build_preview_entry(
         "cold_miss": "coldMissMinTokens",
         "handoff": "hardCeiling",
         "account_switch": "accountSwitchThreshold",
+        "model_switch": "modelSwitchThreshold",
         "idle_cold_read": "idleColdReadThreshold",
     }
     label_key = label_key_by_tier.get(tier, "sweetSpot")
@@ -674,6 +723,7 @@ def _build_preview_entry(
                 "cold_miss": "note",
                 "handoff": "important",
                 "account_switch": "warning",
+                "model_switch": "important",
                 "idle_cold_read": "warning",
             }
             entry["alertType"] = alert_map.get(tier, "tip")
@@ -754,7 +804,7 @@ def build_notice_previews_by_mode(
 ) -> Dict[str, Dict[str, Dict[str, Dict[str, Dict[str, Any]]]]]:
     resolved = _preview_resolved(cfg)
     previews: Dict[str, Dict[str, Dict[str, Dict[str, Dict[str, Any]]]]] = {}
-    for tier in ("account_switch", "idle_cold_read"):
+    for tier in ("account_switch", "model_switch", "idle_cold_read"):
         previews[tier] = {}
         for mode in ("guard", "advise"):
             previews[tier][mode] = {}
@@ -766,6 +816,16 @@ def build_notice_previews_by_mode(
                     for lang in ("zh", "en")
                 }
     return previews
+
+
+def _model_switch_status(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    threshold = cfg.get("modelSwitchThreshold", "35%")
+    return {
+        "mode": cg._coerce_model_switch_mode(cfg.get("modelSwitchGuard", "guard"), "guard"),
+        "threshold": threshold,
+        "resolvedOn512k": cg.parse_threshold(threshold, 512_000),
+        "resolvedOn200k": cg.parse_threshold(threshold, 200_000),
+    }
 
 
 def _idle_cold_read_status(cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -817,6 +877,10 @@ def build_state_snapshot(
                 "resolvedOn512k": cg.parse_threshold(sw_threshold, 512_000),
                 "resolvedOn200k": cg.parse_threshold(sw_threshold, 200_000),
             },
+            "modelSwitchGuard": cg._coerce_model_switch_mode(
+                cfg.get("modelSwitchGuard", "guard"), "guard"
+            ),
+            "modelSwitchStatus": _model_switch_status(cfg),
             "idleColdReadStatus": _idle_cold_read_status(cfg),
             "healthWarnings": cg.compute_health_warnings(cfg),
             "recentHistory": [],
@@ -824,6 +888,7 @@ def build_state_snapshot(
             "recentConversations": [],
             "siblingAutoCompactDetected": False,
         }
+    doctor.setdefault("modelSwitchStatus", _model_switch_status(cfg))
     doctor.setdefault("idleColdReadStatus", _idle_cold_read_status(cfg))
     doctor.setdefault("recentHistory", [])
     doctor.setdefault(
@@ -847,11 +912,13 @@ def build_state_snapshot(
         "resolvedAt1M": _build_resolved_structured(cfg, 1_000_000),
         "validNoticeStyles": list(cg.VALID_NOTICE_STYLES),
         "validAccountSwitchModes": list(cg.VALID_ACCOUNT_SWITCH_MODES),
+        "validModelSwitchModes": list(cg.VALID_MODEL_SWITCH_MODES),
         "validIdleColdReadModes": list(cg.VALID_IDLE_COLD_READ_MODES),
         "modelOverrideKeys": list(cg._MODEL_OVERRIDE_KEYS),
         "lowerLayerModelKeys": lower_layer_model_keys,
         "doctor": doctor,
         "doctorDeferred": not include_doctor,
+        "modelSwitchStatus": doctor.get("modelSwitchStatus"),
         "idleColdReadStatus": doctor.get("idleColdReadStatus"),
         "recentHistory": doctor.get("recentHistory", []),
         "historySummary": doctor.get("historySummary"),
@@ -888,6 +955,8 @@ def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
         f"Reset below: {_label('resetBelow')}\n"
         f"Account switch guard: {eff.get('accountSwitchGuard', 'guard')} | "
         f"Threshold: {_label('accountSwitchThreshold')}\n"
+        f"Model switch guard: {eff.get('modelSwitchGuard', 'guard')} | "
+        f"Threshold: {_label('modelSwitchThreshold')}\n"
         f"Idle cold-read: {idle_mode} | Minutes: {idle_minutes} | "
         f"Threshold: {_label('idleColdReadThreshold')}\n"
         f"User config: {snapshot['userConfigPath']}"

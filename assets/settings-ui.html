@@ -1067,7 +1067,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.6.4";
+  var APP_VERSION = "1.7.0";
   var SAMPLE_PCT = 48.8;
   var SAMPLE_CAP = 512000;
   var SMALL_CAP = 200000;
@@ -1078,6 +1078,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { id: "cold_miss", labelKey: "tierColdMiss" },
     { id: "handoff", labelKey: "tierHandoff" },
     { id: "account_switch", labelKey: "tierAccountSwitch" },
+    { id: "model_switch", labelKey: "tierModelSwitch" },
     { id: "idle_cold_read", labelKey: "tierIdleColdRead" }
   ];
   var RULER_SCALES = [
@@ -1091,6 +1092,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     cold_miss: { usedTokens: 200000, ctxCap: 512000, cacheHitPct: 8.0, compactions: 1, pct: 39.1 },
     handoff: { usedTokens: 266240, ctxCap: 512000, cacheHitPct: 82.0, compactions: 4, pct: 52.0 },
     account_switch: { usedTokens: 230400, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 45.0 },
+    model_switch: { usedTokens: 180000, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 35.2, fromModel: "Gemini Neon (High)", toModel: "Claude Sonnet 5.5 (Medium)" },
     idle_cold_read: { usedTokens: 200000, ctxCap: 512000, cacheHitPct: 0.0, compactions: 1, pct: 39.1, idleMinutes: 25 }
   };
 
@@ -1111,6 +1113,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     coldMissMaxHitPct: 20,
     accountSwitchGuard: "guard",
     accountSwitchThreshold: "40%",
+    modelSwitchGuard: "guard",
+    modelSwitchThreshold: "35%",
     idleColdReadMinutes: 0,
     idleColdReadMode: "advise",
     idleColdReadThreshold: "35%",
@@ -1123,10 +1127,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     "hardBrake", "hardBrakeAt", "coldMissEnabled", "coldMissMinTokens",
     "coldMissMaxHitPct", "skipSubagents", "deduplicateWithAutoCompact",
     "accountSwitchGuard", "accountSwitchThreshold",
+    "modelSwitchGuard", "modelSwitchThreshold",
     "idleColdReadMode", "idleColdReadMinutes", "idleColdReadThreshold"
   ];
   var OVERVIEW_KEYS = ["noticeStyle", "desktopToast", "language"];
-  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold", "idleColdReadThreshold"];
+  var THRESHOLD_FIELDS = ["sweetSpot", "hardCeiling", "resetBelow", "hardBrakeAt", "coldMissMinTokens", "accountSwitchThreshold", "modelSwitchThreshold", "idleColdReadThreshold"];
   var MODEL_FIELDS = [
     { key: "sweetSpot", labelKey: "mSweetSpot", placeholder: "48%" },
     { key: "hardCeiling", labelKey: "mHardCeiling", placeholder: "62%" },
@@ -1136,6 +1141,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     { key: "coldMissMaxHitPct", labelKey: "mColdMissMaxHitPct", placeholder: "20", type: "number" },
     { key: "maxCompactionsBeforeHandoff", labelKey: "mMaxCompactions", placeholder: "4", type: "number" },
     { key: "accountSwitchThreshold", labelKey: "mAccountSwitch", type: "text", placeholder: "40%" },
+    { key: "modelSwitchThreshold", labelKey: "mModelSwitchThreshold", type: "text", placeholder: "20%" },
+    { key: "modelSwitchGuard", labelKey: "mModelSwitchGuard", type: "select" },
     { key: "idleColdReadThreshold", labelKey: "mIdleColdReadThreshold", type: "text", placeholder: "35%" },
     { key: "idleColdReadMinutes", labelKey: "mIdleColdReadMinutes", placeholder: "0", type: "number" },
     { key: "idleColdReadMode", labelKey: "mIdleColdReadMode", type: "select" }
@@ -1254,14 +1261,20 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMaxHitPct: "Cold-miss max %",
       mMaxCompactions: "Max compactions",
       mAccountSwitch: "Switch Guard",
+      mModelSwitchThreshold: "Model switch",
+      mModelSwitchGuard: "Model switch mode",
       mIdleColdReadThreshold: "Idle ctx",
       mIdleColdReadMinutes: "Idle min",
       mIdleColdReadMode: "Idle mode",
       errIdleMinutes: "Enter a whole number between 0 and 1440.",
       errIdleMode: "Use advise, guard, or off.",
+      errModelMode: "Use guard, advise, or off.",
       badgeIdleGuardBlocked: "Idle Guard Blocked",
       badgeIdleAdvised: "Idle Advised",
       badgeIdleMinutes: "{n}m idle",
+      badgeModelGuardBlocked: "Model Blocked",
+      badgeModelAdvised: "Model Advised",
+      badgeSilentSkipped: "Silent Skipped",
       sectionDiagStatus: "Environment & config layers",
       sectionDiagSessions: "Recent conversations",
       siblingDetected: "Auto-Compact detected",
@@ -1309,6 +1322,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       tierColdMiss: "Cold Miss",
       tierHandoff: "Handoff",
       tierAccountSwitch: "Account Switch",
+      tierModelSwitch: "Model Switch",
       tierIdleColdRead: "Idle Cold-Read",
       tierGroupAria: "Preview tier",
       sectionIdleColdRead: "Long-Idle Cold-Read Guard (KV-Cache TTL)",
@@ -1358,8 +1372,24 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       presetGroupAria: "Quick threshold presets",
       ariaStyleGroup: "Notice style",
       swInactiveNote: "Guard is off — pick Guard or Advise to activate this threshold.",
+      sectionModelSwitch: "Model-Switch Cold-Read Guard",
+      sectionModelSwitchDesc: "Switching models invalidates the warm KV cache and triggers a 0% cold read; tiered PreInvocation protection by default (0 tokens injected).",
+      msModeLabel: "Protection mode",
+      msModeGuard: "Guard",
+      msModeAdvise: "Advise",
+      msModeOff: "Off",
+      msModeAria: "Model-switch protection mode",
+      msModeHintGuard: "Below threshold: allow. At/above threshold: one-shot soft-block; resending proceeds. /compact and /handoff are always exempt.",
+      msModeHintAdvise: "Never blocks sends; only shows an inline reminder after a model switch at high context.",
+      msModeHintOff: "Model-switch guard is off; no model-switch notices or blocks.",
+      msThresholdLabel: "Model-switch threshold",
+      msThresholdDesc: "Context level where switching models triggers the cold-read guard (e.g. 35%).",
+      msPresetAria: "Quick model-switch threshold presets",
+      msInactiveNote: "Guard is off — pick Guard or Advise to activate this threshold.",
       probeLastSwitch: "Last Account Switch",
       probeSwitchMode: "Switch Guard Mode",
+      probeModelSwitch: "Model-Switch Guard",
+      probeIdleColdRead: "Idle Cold-Read",
       probeLastCall: "Last LLM Call Probe",
       probeLastCallOk: "Detected",
       probeLastCallUnchecked: "No active conversation",
@@ -1371,6 +1401,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeManualCompact: "Manual Compact",
       sectionDiagHealth: "Health Warnings",
       warnDualIdleConflict: "Dual-plugin idle cold-read conflict",
+      warnModelSwitchAboveHard: "Model-switch threshold above hard ceiling",
+      histModelSwitchBlocked: "Model Switch Blocked",
+      histModelSwitchAdvised: "Model Switch Advised",
       sectionDiagHistory: "Event History ROI",
       historyTitle: "Event history ROI",
       historySummaryFmt: "Recent: {a} advisories · {b} cold reads guarded · {c} handoffs",
@@ -1497,14 +1530,20 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       mColdMissMaxHitPct: "冷读命中 %",
       mMaxCompactions: "最大压缩",
       mAccountSwitch: "切号阈值",
+      mModelSwitchThreshold: "换模型阈值",
+      mModelSwitchGuard: "换模型模式",
       mIdleColdReadThreshold: "闲置阈值",
       mIdleColdReadMinutes: "闲置分钟",
       mIdleColdReadMode: "闲置模式",
       errIdleMinutes: "请输入 0 到 1440 之间的整数。",
       errIdleMode: "请填写 advise、guard 或 off。",
+      errModelMode: "请填写 guard、advise 或 off。",
       badgeIdleGuardBlocked: "闲置冷读拦截",
       badgeIdleAdvised: "闲置冷读提示",
       badgeIdleMinutes: "闲置 {n} 分钟",
+      badgeModelGuardBlocked: "换模型拦截",
+      badgeModelAdvised: "换模型提示",
+      badgeSilentSkipped: "静默跳过",
       sectionDiagStatus: "运行状态与配置层级",
       sectionDiagSessions: "近期会话遥测",
       siblingDetected: "已检测到 Auto-Compact",
@@ -1552,6 +1591,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       tierColdMiss: "缓存未命中",
       tierHandoff: "交接上限",
       tierAccountSwitch: "切号保护",
+      tierModelSwitch: "换模型保护",
       tierIdleColdRead: "闲置冷读",
       tierGroupAria: "预览档位",
       sectionIdleColdRead: "长闲置冷读保护（KV 缓存 TTL）",
@@ -1601,8 +1641,24 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       presetGroupAria: "快捷阈值预设",
       ariaStyleGroup: "提醒样式",
       swInactiveNote: "保护已关闭 —— 切换为分档拦截或仅提示后此阈值才会生效。",
+      sectionModelSwitch: "换模型冷读智能保护",
+      sectionModelSwitchDesc: "切换模型会失效热缓存并触发 0% 冷读；默认分档 PreInvocation 保护（0 Token 注入）。",
+      msModeLabel: "保护模式",
+      msModeGuard: "分档拦截",
+      msModeAdvise: "仅提示",
+      msModeOff: "关闭",
+      msModeAria: "换模型保护模式",
+      msModeHintGuard: "低于阈值：放行；达到阈值：单次软拦截，重新发送即可继续；/compact 与 /handoff 始终豁免。",
+      msModeHintAdvise: "从不拦截发送，仅在换模型且上下文较高时展示内联提示。",
+      msModeHintOff: "已关闭换模型冷读保护，不再提示或拦截。",
+      msThresholdLabel: "换模型保护阈值",
+      msThresholdDesc: "切换模型时达到该上下文阈值触发冷读保护（如 35%）。",
+      msPresetAria: "快捷换模型阈值预设",
+      msInactiveNote: "保护已关闭 —— 切换为分档拦截或仅提示后此阈值才会生效。",
       probeLastSwitch: "最近一次切号",
       probeSwitchMode: "切号保护模式",
+      probeModelSwitch: "换模型冷读保护",
+      probeIdleColdRead: "闲置冷读保护",
       probeLastCall: "最近模型调用探针",
       probeLastCallOk: "已检测到",
       probeLastCallUnchecked: "暂无活跃会话",
@@ -1614,6 +1670,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       badgeManualCompact: "手动压缩",
       sectionDiagHealth: "配置健康警告",
       warnDualIdleConflict: "双插件闲置冷读冲突",
+      warnModelSwitchAboveHard: "换模型阈值高于硬上限",
+      histModelSwitchBlocked: "换模型拦截",
+      histModelSwitchAdvised: "换模型提示",
       sectionDiagHistory: "事件历史 ROI",
       historyTitle: "事件历史 ROI",
       historySummaryFmt: "近期：{a} 次提醒 · {b} 次冷读保护 · {c} 次交接建议",
@@ -2117,6 +2176,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   function draftFromConfig(cfg) {
     var c = cfg || DEFAULT_CFG;
     var swGuard = c.accountSwitchGuard === "advise" || c.accountSwitchGuard === "off" ? c.accountSwitchGuard : "guard";
+    var msGuard = c.modelSwitchGuard === "advise" || c.modelSwitchGuard === "off" ? c.modelSwitchGuard : "guard";
     var idleMode = c.idleColdReadMode === "guard" || c.idleColdReadMode === "off" ? c.idleColdReadMode : "advise";
     var idleMins = Number(c.idleColdReadMinutes == null ? 0 : c.idleColdReadMinutes);
     var draft = {
@@ -2130,6 +2190,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       skipSubagents: !!c.skipSubagents,
       deduplicateWithAutoCompact: !!c.deduplicateWithAutoCompact,
       accountSwitchGuard: swGuard,
+      modelSwitchGuard: msGuard,
       idleColdReadMode: idleMode,
       idleColdReadMinutes: isFinite(idleMins) ? idleMins : 0,
       modelRows: rowsFromMap(c.thresholdsByModel)
@@ -2161,6 +2222,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (["advise", "guard", "off"].indexOf(state.draft.idleColdReadMode) === -1) {
       errs.idleColdReadMode = t("idleModeLabel");
     }
+    if (["advise", "guard", "off"].indexOf(state.draft.modelSwitchGuard) === -1) {
+      errs.modelSwitchGuard = t("errModelMode");
+    }
     var seen = {};
     (state.draft.modelRows || []).forEach(function (row, idx) {
       var pat = String(row.pattern || "").trim();
@@ -2186,6 +2250,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           if (def.key === "idleColdReadMode") {
             if (["advise", "guard", "off"].indexOf(raw.toLowerCase()) === -1) {
               errs["m-" + idx + "-" + def.key] = t("errIdleMode");
+            }
+          } else if (def.key === "modelSwitchGuard") {
+            if (["advise", "guard", "off"].indexOf(raw.toLowerCase()) === -1) {
+              errs["m-" + idx + "-" + def.key] = t("errModelMode");
             }
           } else {
             var tm = validateThreshold(raw);
@@ -2231,7 +2299,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         var raw = String(row[def.key] == null ? "" : row[def.key]).trim();
         if (!raw) return;
         if (def.type === "number") ov[def.key] = Number(raw);
-        else if (def.key === "idleColdReadMode") ov[def.key] = raw.toLowerCase();
+        else if (def.key === "idleColdReadMode" || def.key === "modelSwitchGuard") ov[def.key] = raw.toLowerCase();
         else ov[def.key] = isOffToken(raw) ? "off" : raw;
       });
       if (Object.keys(ov).length > 0) out[pattern] = ov;
@@ -2332,6 +2400,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         recentHistory: [],
         historySummary: { totalEvents: 0, advisories: 0, coldReadsGuarded: 0, handoffs: 0 },
         accountSwitchStatus: {},
+        modelSwitchStatus: { mode: "guard", threshold: "35%" },
         idleColdReadStatus: { mode: "advise", minutes: 0, threshold: "35%" },
         lastCallTsProbe: { checked: false, ok: false, cidPrefix: "" }
       },
@@ -2638,9 +2707,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 
   function draftTierSamplePct(tier) {
     var local = PREVIEW_SAMPLE_METRICS[tier] || PREVIEW_SAMPLE_METRICS.sweet_spot;
-    if (tier !== "account_switch" && tier !== "idle_cold_read") return local.pct;
+    if (tier !== "account_switch" && tier !== "model_switch" && tier !== "idle_cold_read") return local.pct;
     var d = state.draft || {};
-    var key = tier === "account_switch" ? "accountSwitchThreshold" : "idleColdReadThreshold";
+    var key = tier === "account_switch" ? "accountSwitchThreshold" : (tier === "model_switch" ? "modelSwitchThreshold" : "idleColdReadThreshold");
     var thresholdPct = pctOf(d[key] == null ? "" : d[key], SAMPLE_CAP);
     if (thresholdPct === null || !isFinite(thresholdPct)) return local.pct;
     return Math.round(Math.min(95, thresholdPct + 5) * 10) / 10;
@@ -2650,6 +2719,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var mode = null;
     if (tier === "account_switch") {
       mode = state.draft && state.draft.accountSwitchGuard === "guard" ? "guard" : "advise";
+    } else if (tier === "model_switch") {
+      mode = state.draft && state.draft.modelSwitchGuard === "guard" ? "guard" : "advise";
     } else if (tier === "idle_cold_read") {
       mode = state.draft && state.draft.idleColdReadMode === "guard" ? "guard" : "advise";
     }
@@ -2660,7 +2731,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     var eff = (state.snapshot && state.snapshot.effectiveConfig) || {};
     var d = state.draft || {};
     var pairs = [];
-    ["sweetSpot", "hardCeiling", "coldMissMinTokens", "accountSwitchThreshold", "idleColdReadThreshold"].forEach(function (key) {
+    ["sweetSpot", "hardCeiling", "coldMissMinTokens", "accountSwitchThreshold", "modelSwitchThreshold", "idleColdReadThreshold"].forEach(function (key) {
       var oldLbl = serverThresholdLabel(eff[key] != null ? eff[key] : DEFAULT_CFG[key], SAMPLE_CAP);
       var newLbl = serverThresholdLabel(d[key] != null ? d[key] : DEFAULT_CFG[key], SAMPLE_CAP);
       if (oldLbl !== newLbl) pairs.push([oldLbl, newLbl]);
@@ -2671,7 +2742,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       pairs.push(["`" + oldMax + "`-compaction", "`" + newMax + "`-compaction"]);
       pairs.push(["`" + oldMax + "` 次压缩", "`" + newMax + "` 次压缩"]);
     }
-    if (tier === "account_switch" || tier === "idle_cold_read") {
+    if (tier === "account_switch" || tier === "model_switch" || tier === "idle_cold_read") {
       var basePct = Number(entry.pct);
       if (!isFinite(basePct)) basePct = draftTierSamplePct(tier);
       var newPct = draftTierSamplePct(tier);
@@ -2742,7 +2813,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     if (!isFinite(hit)) hit = local.cacheHitPct;
     if (!isFinite(comp)) comp = local.compactions;
     if (!isFinite(pct)) pct = local.pct;
-    if (tier === "account_switch" || tier === "idle_cold_read") {
+    if (tier === "account_switch" || tier === "model_switch" || tier === "idle_cold_read") {
       pct = draftTierSamplePct(tier);
       used = Math.round((pct / 100) * cap);
     }
@@ -2985,6 +3056,13 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       var itActive = idleThChips[k].getAttribute("data-value") === idleThVal;
       idleThChips[k].classList.toggle("active", itActive);
       idleThChips[k].setAttribute("aria-pressed", itActive ? "true" : "false");
+    }
+    var msThVal = String(state.draft.modelSwitchThreshold == null ? "" : state.draft.modelSwitchThreshold).trim();
+    var msThChips = document.querySelectorAll('[data-action="model-switch-threshold-preset"]');
+    for (var m = 0; m < msThChips.length; m++) {
+      var msActive = msThChips[m].getAttribute("data-value") === msThVal;
+      msThChips[m].classList.toggle("active", msActive);
+      msThChips[m].setAttribute("aria-pressed", msActive ? "true" : "false");
     }
     updateFooter();
     reportSize();
@@ -3306,6 +3384,50 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     );
   }
 
+  function renderModelSwitchSection(d) {
+    var mode = d.modelSwitchGuard === "advise" || d.modelSwitchGuard === "off" ? d.modelSwitchGuard : "guard";
+    var hintKey = mode === "guard" ? "msModeHintGuard" : (mode === "off" ? "msModeHintOff" : "msModeHintAdvise");
+    var modeChips = [
+      { id: "guard", labelKey: "msModeGuard" },
+      { id: "advise", labelKey: "msModeAdvise" },
+      { id: "off", labelKey: "msModeOff" }
+    ].map(function (m) {
+      var active = mode === m.id;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="set-ms-mode" data-mode="' + m.id +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(t(m.labelKey)) + '</button>';
+    }).join("");
+    var msThresholdValue = String(d.modelSwitchThreshold == null ? "" : d.modelSwitchThreshold).trim();
+    var thresholdPresets = ["20%", "25%", "35%", "150K"].map(function (val) {
+      var active = msThresholdValue === val;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-action="model-switch-threshold-preset" data-value="' + val +
+        '" aria-pressed="' + (active ? "true" : "false") + '">' + esc(val) + '</button>';
+    }).join("");
+    return (
+      '<section class="panel-group">' +
+        '<div class="group-head"><div><h2 class="group-title">' + esc(t("sectionModelSwitch")) + '</h2>' +
+          '<p class="group-desc">' + esc(t("sectionModelSwitchDesc")) + '</p></div></div>' +
+        '<div class="group-body">' +
+          '<div class="row">' +
+            '<div class="row-text"><div class="row-title">' + esc(t("msModeLabel")) + '</div>' +
+              '<div class="row-desc">' + esc(t(hintKey)) + '</div></div>' +
+            '<div class="row-right"><div class="preset-chips" role="group" aria-label="' + esc(t("msModeAria")) + '">' + modeChips + '</div></div>' +
+          '</div>' +
+          '<div class="sub-block' + (mode === "off" ? " dimmed" : "") + '">' +
+            '<div class="field">' +
+              '<div class="field-head"><label class="field-label" for="f-modelSwitchThreshold">' + esc(t("msThresholdLabel")) + '</label>' +
+                '<span class="token-pill' + (parseThresholdLocal(d.modelSwitchThreshold, rulerCap()) === null ? " off" : "") + '" data-badge="modelSwitchThreshold">' + esc(tokenBadge(d.modelSwitchThreshold, rulerCap())) + '</span></div>' +
+              '<input class="input mono" id="f-modelSwitchThreshold" type="text" data-field="modelSwitchThreshold" data-err-key="modelSwitchThreshold" value="' + esc(d.modelSwitchThreshold) + '" placeholder="35%" spellcheck="false">' +
+              '<div class="field-error" id="err-modelSwitchThreshold"></div>' +
+              '<span class="field-hint">' + esc(t("msThresholdDesc")) + '</span>' +
+              '<div class="preset-chips" role="group" aria-label="' + esc(t("msPresetAria")) + '" style="margin-top:6px">' + thresholdPresets + '</div>' +
+            '</div>' +
+            (mode === "off" ? '<div class="field-hint" style="margin-top:6px">' + esc(t("msInactiveNote")) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+      '</section>'
+    );
+  }
+
   function renderThresholdsPanel() {
     var d = state.draft;
     var swGuard = d.accountSwitchGuard === "advise" || d.accountSwitchGuard === "off" ? d.accountSwitchGuard : "guard";
@@ -3360,6 +3482,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           '</div>' +
         '</div>' +
       '</section>' +
+      renderModelSwitchSection(d) +
       renderIdleColdReadSection(d) +
       '<section class="panel-group">' +
         '<div class="group-head"><h2 class="group-title">' + esc(t("sectionGuards")) + '</h2></div>' +
@@ -3421,11 +3544,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
             var fieldControl;
             if (def.type === "select") {
               var currentMode = String(row[def.key] == null ? "" : row[def.key]).trim().toLowerCase();
+              var isModelSwitchSelect = def.key === "modelSwitchGuard";
               var modeOptions = [
                 { value: "", labelKey: "modelInherit" },
-                { value: "advise", labelKey: "idleModeAdvise" },
-                { value: "guard", labelKey: "idleModeGuard" },
-                { value: "off", labelKey: "idleModeOff" }
+                { value: "advise", labelKey: isModelSwitchSelect ? "msModeAdvise" : "idleModeAdvise" },
+                { value: "guard", labelKey: isModelSwitchSelect ? "msModeGuard" : "idleModeGuard" },
+                { value: "off", labelKey: isModelSwitchSelect ? "msModeOff" : "idleModeOff" }
               ].map(function (opt) {
                 return '<option value="' + opt.value + '"' + (currentMode === opt.value ? " selected" : "") + '>' + esc(t(opt.labelKey)) + '</option>';
               }).join("");
@@ -3493,6 +3617,36 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       var swText = swModeLabel + " · " + (swTok === null ? t("disabled") : thresholdLabel(swThreshRaw));
       swPillHtml = '<span class="pill ' + swPillCls + '">' + esc(swText) + '</span>';
     }
+    var msStatus = doc.modelSwitchStatus && typeof doc.modelSwitchStatus === "object"
+      ? doc.modelSwitchStatus
+      : (snap.modelSwitchStatus && typeof snap.modelSwitchStatus === "object" ? snap.modelSwitchStatus : {});
+    var msMode = msStatus.mode || draft.modelSwitchGuard || "guard";
+    var msThreshRaw = msStatus.threshold != null ? msStatus.threshold : (draft.modelSwitchThreshold != null ? draft.modelSwitchThreshold : "35%");
+    var msModeLabel = msMode === "advise" ? t("msModeAdvise") : (msMode === "off" ? t("msModeOff") : t("msModeGuard"));
+    var msPillHtml;
+    if (msMode === "off") {
+      msPillHtml = '<span class="pill pill-muted">' + esc(t("swModeOffProbe")) + '</span>';
+    } else {
+      var msTok = parseThresholdLocal(msThreshRaw, SAMPLE_CAP);
+      var msPillCls = msMode === "advise" ? "pill-info" : "pill-ok";
+      var msText = msModeLabel + " · " + (msTok === null ? t("disabled") : thresholdLabel(msThreshRaw));
+      msPillHtml = '<span class="pill ' + msPillCls + '">' + esc(msText) + '</span>';
+    }
+    var idleStatus = doc.idleColdReadStatus && typeof doc.idleColdReadStatus === "object" ? doc.idleColdReadStatus : {};
+    var idleStMode = idleStatus.mode || draft.idleColdReadMode || "advise";
+    var idleStMinutesRaw = idleStatus.minutes != null ? idleStatus.minutes : (draft.idleColdReadMinutes == null ? 0 : draft.idleColdReadMinutes);
+    var idleStMinutes = Number(idleStMinutesRaw);
+    var idleStThreshRaw = idleStatus.threshold != null ? idleStatus.threshold : (draft.idleColdReadThreshold != null ? draft.idleColdReadThreshold : "35%");
+    var idleStModeLabel = idleStMode === "guard" ? t("idleModeGuard") : (idleStMode === "off" ? t("idleModeOff") : t("idleModeAdvise"));
+    var idlePillHtml;
+    if (idleStMode === "off" || !(isFinite(idleStMinutes) && idleStMinutes > 0)) {
+      idlePillHtml = '<span class="pill pill-muted">' + esc(t("swModeOffProbe")) + '</span>';
+    } else {
+      var idleStTok = parseThresholdLocal(idleStThreshRaw, SAMPLE_CAP);
+      var idlePillCls = idleStMode === "advise" ? "pill-info" : "pill-ok";
+      var idleStText = idleStModeLabel + " · " + (idleStTok === null ? t("disabled") : thresholdLabel(idleStThreshRaw));
+      idlePillHtml = '<span class="pill ' + idlePillCls + '">' + esc(idleStText) + '</span>';
+    }
     var lastTs = swStatus.lastSwitchTimestamp;
     var lastAttempt = swStatus.lastSwitchAttempt;
     var lastSwitchText = t("notDetected");
@@ -3517,12 +3671,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         '<div class="probe-val">' + esc(lastSwitchText) + '</div></div>' +
       '<div class="probe-cell"><div class="probe-label">' + esc(t("probeSwitchMode")) + '</div>' +
         '<div class="probe-val">' + swPillHtml + '</div></div>' +
+      '<div class="probe-cell"><div class="probe-label">' + esc(t("probeModelSwitch")) + '</div>' +
+        '<div class="probe-val">' + msPillHtml + '</div></div>' +
+      '<div class="probe-cell"><div class="probe-label">' + esc(t("probeIdleColdRead")) + '</div>' +
+        '<div class="probe-val">' + idlePillHtml + '</div></div>' +
       '<div class="probe-cell"><div class="probe-label">' + esc(t("probeLastCall")) + '</div>' +
         '<div class="probe-val">' + callProbeHtml + '</div></div>' +
     '</div>';
     var uiZh = state.uiLang === "zh";
     var healthWarnings = doc.healthWarnings || snap.healthWarnings || [];
-    var warnLabelKeys = { dual_plugin_idle_cold_read_conflict: "warnDualIdleConflict" };
+    var warnLabelKeys = { dual_plugin_idle_cold_read_conflict: "warnDualIdleConflict", model_switch_above_hard: "warnModelSwitchAboveHard" };
     var healthHtml = (healthWarnings && healthWarnings.length)
       ? '<div class="health-banner" role="alert"><div class="health-banner-title">' + esc(t("sectionDiagHealth")) + '</div>' +
         '<ul class="health-list">' + healthWarnings.map(function (w) {
@@ -3540,6 +3698,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       : '';
     var histSummary = doc.historySummary || snap.historySummary || {};
     var histEvents = doc.recentHistory || snap.recentHistory || [];
+    var historyActionLabels = {
+      model_switch_blocked: t("histModelSwitchBlocked"),
+      model_switch_advised: t("histModelSwitchAdvised")
+    };
     var histPctNum = function (n) { return (n < 10 ? "0" : "") + n; };
     var historyListHtml = histEvents.length
       ? '<div class="history-list">' + histEvents.slice(0, 6).map(function (ev) {
@@ -3550,10 +3712,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
             : "";
           var evPct = ev && ev.pct != null && isFinite(Number(ev.pct)) ? Number(ev.pct).toFixed(1) + "%" : "";
           var evHit = ev && ev.cacheHitPct != null && isFinite(Number(ev.cacheHitPct)) ? Number(ev.cacheHitPct).toFixed(1) + "%" : "";
+          var evActionRaw = ev && ev.action ? String(ev.action) : "";
+          var evActionLabel = historyActionLabels[evActionRaw] || evActionRaw;
           return '<div class="history-item">' +
             '<div class="history-item-main">' +
               (ev && ev.cidPrefix ? '<span class="session-id">' + esc(ev.cidPrefix) + '</span>' : '') +
-              (ev && ev.action ? '<span class="pill pill-muted">' + esc(ev.action) + '</span>' : '') +
+              (evActionRaw ? '<span class="pill pill-muted">' + esc(evActionLabel) + '</span>' : '') +
               (ev && ev.tier ? '<span class="pill pill-info">' + esc(tierLabel(ev.tier)) + '</span>' : '') +
             '</div>' +
             '<div class="history-item-main">' +
@@ -3644,16 +3808,30 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
           else if (swAction === "advised") swBadge = '<span class="pill pill-info">' + esc(t("badgeAdvised")) + '</span>';
           else if (swAction === "deduped_by_sibling") swBadge = '<span class="pill pill-muted">' + esc(t("badgeSiblingDeduped")) + '</span>';
           else if (swAction === "manual_compact") swBadge = '<span class="pill pill-muted">' + esc(t("badgeManualCompact")) + '</span>';
+          var msAction = c.modelSwitchLastAction ? String(c.modelSwitchLastAction) : "";
+          var msBadge = "";
+          var msRoute = "";
+          var msTier = c.modelSwitchLastTier ? String(c.modelSwitchLastTier) : "";
+          if (c.modelSwitchLastFrom || c.modelSwitchLastTo) {
+            msRoute = (c.modelSwitchLastFrom ? String(c.modelSwitchLastFrom) : "?") + " \u2192 " + (c.modelSwitchLastTo ? String(c.modelSwitchLastTo) : "?");
+          }
+          if (msTier) msRoute = msRoute ? msRoute + " \u00b7 " + msTier : msTier;
+          var msTitleAttr = msRoute ? ' title="' + esc(msRoute) + '"' : "";
+          if (msAction === "guard_blocked") msBadge = '<span class="pill pill-warn"' + msTitleAttr + '>' + esc(t("badgeModelGuardBlocked")) + '</span>';
+          else if (msAction === "advised") msBadge = '<span class="pill pill-info"' + msTitleAttr + '>' + esc(t("badgeModelAdvised")) + '</span>';
+          else if (msAction === "deduped_by_sibling") msBadge = '<span class="pill pill-muted"' + msTitleAttr + '>' + esc(t("badgeSiblingDeduped")) + '</span>';
+          else if (msAction === "manual_compact") msBadge = '<span class="pill pill-muted"' + msTitleAttr + '>' + esc(t("badgeManualCompact")) + '</span>';
+          else if (msAction === "silent_skipped") msBadge = '<span class="pill pill-muted"' + msTitleAttr + '>' + esc(t("badgeSilentSkipped")) + '</span>';
           var idleAction = c.idleColdReadLastAction ? String(c.idleColdReadLastAction) : "";
           var idleBadge = "";
-          if (idleAction !== "suppressed_by_switch") {
+          if (idleAction !== "suppressed_by_switch" && idleAction !== "suppressed_by_model_switch") {
             if (idleAction === "idle_blocked") idleBadge = '<span class="pill pill-warn">' + esc(t("badgeIdleGuardBlocked")) + '</span>';
             else if (idleAction === "idle_advised") idleBadge = '<span class="pill pill-info">' + esc(t("badgeIdleAdvised")) + '</span>';
             else if (idleAction === "deduped_by_sibling") idleBadge = '<span class="pill pill-muted">' + esc(t("badgeSiblingDeduped")) + '</span>';
             else if (idleAction === "manual_compact") idleBadge = '<span class="pill pill-muted">' + esc(t("badgeManualCompact")) + '</span>';
           }
           var idleMinsRaw = c.idleColdReadLastMinutes;
-          if (idleAction !== "suppressed_by_switch" && idleMinsRaw != null && isFinite(Number(idleMinsRaw))) {
+          if (idleAction !== "suppressed_by_switch" && idleAction !== "suppressed_by_model_switch" && idleMinsRaw != null && isFinite(Number(idleMinsRaw))) {
             idleBadge += '<span class="pill pill-muted">' + esc(t("badgeIdleMinutes", { n: Number(idleMinsRaw) })) + '</span>';
           }
           var compWarn = maxComp > 0 && comp >= maxComp;
@@ -3662,6 +3840,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
               '<div class="session-head">' + headHtml + '</div>' +
               '<div class="session-badges">' +
                 swBadge +
+                msBadge +
                 idleBadge +
                 cacheBadge +
                 tierBadge +
@@ -3988,6 +4167,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     lines.push("sweetSpot=" + String(eff.sweetSpot || "off") + " hardCeiling=" + String(eff.hardCeiling || "off") + " resetBelow=" + String(eff.resetBelow || "off") + " hardBrake=" + (eff.hardBrake ? "on" : "off") + " hardBrakeAt=" + String(eff.hardBrakeAt || "off"));
     lines.push("coldMissEnabled=" + (eff.coldMissEnabled ? "on" : "off") + " coldMissMinTokens=" + String(eff.coldMissMinTokens || "off") + " coldMissMaxHitPct=" + String(eff.coldMissMaxHitPct == null ? "" : eff.coldMissMaxHitPct));
     lines.push("accountSwitchGuard=" + String(eff.accountSwitchGuard || "guard") + " accountSwitchThreshold=" + String(eff.accountSwitchThreshold || "off"));
+    lines.push("modelSwitchGuard=" + String(eff.modelSwitchGuard || "guard") + " modelSwitchThreshold=" + String(eff.modelSwitchThreshold || "off"));
     lines.push("idleColdReadMode=" + String(eff.idleColdReadMode || "advise") + " idleColdReadMinutes=" + String(eff.idleColdReadMinutes == null ? 0 : eff.idleColdReadMinutes) + " idleColdReadThreshold=" + String(eff.idleColdReadThreshold || "off"));
     lines.push("maxCompactionsBeforeHandoff=" + String(eff.maxCompactionsBeforeHandoff == null ? 4 : eff.maxCompactionsBeforeHandoff) + " thresholdsByModel=" + Object.keys(eff.thresholdsByModel || {}).length);
     var warns = doc.healthWarnings || snap.healthWarnings || [];
@@ -4252,6 +4432,24 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         state.draft.accountSwitchGuard = swMode;
         renderAll();
         focusSelector('[data-action="set-sw-mode"][data-mode="' + swMode + '"]');
+      }
+      return;
+    }
+    if (action === "set-ms-mode") {
+      var msMode = target.getAttribute("data-mode");
+      if (msMode === "guard" || msMode === "advise" || msMode === "off") {
+        state.draft.modelSwitchGuard = msMode;
+        renderAll();
+        focusSelector('[data-action="set-ms-mode"][data-mode="' + msMode + '"]');
+      }
+      return;
+    }
+    if (action === "model-switch-threshold-preset") {
+      var msTh = target.getAttribute("data-value");
+      if (msTh) {
+        state.draft.modelSwitchThreshold = msTh;
+        renderAll();
+        focusSelector('[data-action="model-switch-threshold-preset"][data-value="' + msTh + '"]');
       }
       return;
     }
