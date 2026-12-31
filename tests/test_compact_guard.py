@@ -745,7 +745,7 @@ class CompactGuardTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             report = json.loads(out_buf.getvalue())
-            self.assertEqual(report["version"], "1.7.0")
+            self.assertEqual(report["version"], "1.8.0")
             self.assertEqual(report["noticeStyle"], "card")
             self.assertFalse(report["desktopToast"])
             self.assertIn("pythonVersion", report)
@@ -776,7 +776,7 @@ class CompactGuardTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
             sub_report = json.loads(proc.stdout.decode("utf-8"))
-            self.assertEqual(sub_report["version"], "1.7.0")
+            self.assertEqual(sub_report["version"], "1.8.0")
 
     def test_collect_recent_conversations_resolves_titles(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1106,7 +1106,7 @@ class CompactGuardTests(unittest.TestCase):
 
 
     def test_version_and_account_switch_config_defaults(self) -> None:
-        self.assertEqual(cg.VERSION, "1.7.0")
+        self.assertEqual(cg.VERSION, "1.8.0")
         self.assertEqual(cg.VALID_ACCOUNT_SWITCH_MODES, ("guard", "advise", "off"))
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchGuard"], "guard")
         self.assertEqual(cg.DEFAULT_CONFIG["accountSwitchThreshold"], "40%")
@@ -1115,7 +1115,7 @@ class CompactGuardTests(unittest.TestCase):
         self.assertIn("accountSwitchThreshold", cg._THRESHOLD_KEYS)
 
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.7.0")
+        self.assertEqual(plugin["version"], "1.8.0")
         self.assertIn("account-switch", plugin["description"].lower())
         bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(bundled["accountSwitchGuard"], "guard")
@@ -2140,7 +2140,7 @@ class CompactGuardTests(unittest.TestCase):
                 ls_log_path=log_path,
                 now=now,
             )
-            self.assertEqual(report["version"], "1.7.0")
+            self.assertEqual(report["version"], "1.8.0")
             self.assertEqual(report["accountSwitchGuard"], "guard")
             status = report["accountSwitchStatus"]
             self.assertEqual(status["guardMode"], "guard")
@@ -2395,7 +2395,11 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(status["lastSwitchTimestamp"], switch_ts)
             self.assertEqual(status["lastSwitchAttempt"], 4)
             self.assertEqual(cache_path.read_text(encoding="utf-8"), cache_content)
-            self.assertFalse(mock_write.called)
+            written_paths = [
+                Path(call.args[0]) for call in mock_write.call_args_list if call.args
+            ]
+            self.assertNotIn(cache_path, written_paths)
+            self.assertIn(app_dir / cg.TOKEN_SAVINGS_CACHE_FILENAME, written_paths)
 
     def test_account_switch_low_context_never_blocks_at_compaction_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -9183,6 +9187,410 @@ class CompactGuardTests(unittest.TestCase):
                 "model_switch_above_hard",
                 {w["code"] for w in cg.compute_health_warnings(dict(cg.DEFAULT_CONFIG))},
             )
+
+
+class TokenSavingsAnalyticsTests(unittest.TestCase):
+    @staticmethod
+    def _write_db(
+        app_dir: Path,
+        name: str,
+        rows: list[tuple[int, int, int, str]],
+        *,
+        compactions: int = 0,
+        gen_table: bool = True,
+        steps_table: bool = True,
+    ) -> Path:
+        conv_dir = app_dir / "conversations"
+        conv_dir.mkdir(parents=True, exist_ok=True)
+        db_path = conv_dir / f"{name}.db"
+        con = sqlite3.connect(db_path)
+        try:
+            if gen_table:
+                con.execute(
+                    "CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)"
+                )
+                con.execute("DELETE FROM gen_metadata")
+                for idx, (uncached, cached, ctx_cap, model) in enumerate(rows):
+                    blob = build_fake_gen_metadata(
+                        uncached, cached, ctx_cap=ctx_cap, model_name=model
+                    )
+                    con.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, blob))
+            if steps_table:
+                con.execute(
+                    "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER)"
+                )
+                con.execute("DELETE FROM steps")
+                for idx in range(compactions):
+                    con.execute(
+                        "INSERT INTO steps VALUES (?, ?)", (idx, cg.COMPACTION_STEP_TYPE)
+                    )
+            con.commit()
+        finally:
+            con.close()
+        return db_path
+
+    def test_token_savings_roi_attribution_and_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_dir = tmp / "antigravity"
+            now_ts = 1_700_000_000.0
+            gem = "Gemini Neon (High)"
+            claude = "Claude Sonnet 5.5 (Medium)"
+            rows_a = [
+                (10_000, 200_000, 512_000, gem),
+                (5_000, 250_000, 512_000, gem),
+                (5_000, 25_000, 512_000, gem),
+                (5_000, 40_000, 512_000, gem),
+                (10_000, 180_000, 512_000, gem),
+                (5_000, 190_000, 512_000, gem),
+            ]
+            rows_b = [
+                (10_000, 0, 512_000, gem),
+                (60_000, 0, 512_000, gem),
+                (5_000, 180_000, 512_000, gem),
+                (140_000, 0, 512_000, claude),
+            ]
+            db_a = self._write_db(app_dir, "convA", rows_a, compactions=1)
+            db_b = self._write_db(app_dir, "convB", rows_b, compactions=0)
+            mtime_a = now_ts - 2 * 86_400
+            mtime_b = now_ts - 20 * 86_400
+            os.utime(db_a, (mtime_a, mtime_a))
+            os.utime(db_b, (mtime_b, mtime_b))
+            history = [
+                {"action": "switch_advised", "cacheHitPct": 0.0, "totalInput": 200_000},
+                {"action": "switch_advised", "cacheHitPct": 80.0, "totalInput": 100_000},
+                {"action": "switch_blocked", "totalInput": 220_000},
+                {"action": "model_switch_advised", "totalInput": 150_000},
+                {"action": "model_switch_blocked", "totalInput": 180_000},
+                {"action": "idle_advised", "totalInput": 90_000},
+                {"action": "idle_blocked", "totalInput": 120_000},
+                {"action": "sweet_spot", "totalInput": 50_000},
+            ]
+            result = cg.compute_token_savings_and_attribution(
+                app_dir, history_events=history, now=now_ts
+            )
+            self.assertEqual(result["schemaVersion"], 1)
+            self.assertEqual(
+                result["cacheStats"],
+                {"scannedDbs": 2, "cachedDbs": 0, "totalDbs": 2},
+            )
+            summary = result["tokenSavingsSummary"]
+            self.assertEqual(summary["methodology"], "dual_metric_uncached_equiv")
+            life = summary["lifetime"]
+            self.assertEqual(life["conversations"], 2)
+            self.assertEqual(life["compactedConversations"], 1)
+            self.assertEqual(life["compactions"], 1)
+            self.assertEqual(life["matchedDrops"], 1)
+            self.assertEqual(life["positiveRoiDrops"], 1)
+            self.assertEqual(life["positiveRoiPct"], 100.0)
+            self.assertEqual(life["llmCalls"], 10)
+            self.assertEqual(life["totalInput"], 1_320_000)
+            self.assertEqual(life["cachedInput"], 1_065_000)
+            self.assertEqual(life["uncachedInput"], 255_000)
+            self.assertEqual(life["cacheHitPct"], 80.7)
+            self.assertEqual(life["grossInputAvoided"], 900_000)
+            self.assertEqual(life["netUncachedEquivSaved"], 25_000)
+            self.assertEqual(summary["last7d"]["conversations"], 1)
+            self.assertEqual(summary["last7d"]["grossInputAvoided"], 900_000)
+            self.assertEqual(summary["last7d"]["netUncachedEquivSaved"], 25_000)
+            self.assertEqual(summary["last30d"]["conversations"], 2)
+            self.assertEqual(summary["last30d"]["totalInput"], 1_320_000)
+
+            attribution = result["cacheMissAttribution"]
+            self.assertEqual(attribution["totalUncached"], 455_000)
+            buckets = attribution["buckets"]
+            self.assertEqual(
+                set(buckets.keys()),
+                {
+                    "newContent",
+                    "compactionRebuild",
+                    "modelSwitch",
+                    "accountSwitch",
+                    "idleTtlOrCold",
+                },
+            )
+            self.assertEqual(buckets["newContent"]["calls"], 7)
+            self.assertEqual(buckets["newContent"]["uncached"], 50_000)
+            self.assertEqual(buckets["newContent"]["sharePct"], 11.0)
+            self.assertEqual(buckets["compactionRebuild"]["calls"], 1)
+            self.assertEqual(buckets["compactionRebuild"]["uncached"], 5_000)
+            self.assertEqual(buckets["compactionRebuild"]["sharePct"], 1.1)
+            self.assertEqual(buckets["modelSwitch"]["calls"], 1)
+            self.assertEqual(buckets["modelSwitch"]["uncached"], 140_000)
+            self.assertEqual(buckets["modelSwitch"]["sharePct"], 30.8)
+            self.assertEqual(buckets["accountSwitch"]["calls"], 1)
+            self.assertEqual(buckets["accountSwitch"]["uncached"], 200_000)
+            self.assertEqual(buckets["accountSwitch"]["sharePct"], 44.0)
+            self.assertEqual(buckets["idleTtlOrCold"]["calls"], 1)
+            self.assertEqual(buckets["idleTtlOrCold"]["uncached"], 60_000)
+            self.assertEqual(buckets["idleTtlOrCold"]["sharePct"], 13.2)
+            guarded = attribution["guardedEvents"]
+            self.assertEqual(guarded["accountSwitchBlocked"], 1)
+            self.assertEqual(guarded["accountSwitchAdvised"], 2)
+            self.assertEqual(guarded["modelSwitchBlocked"], 1)
+            self.assertEqual(guarded["modelSwitchAdvised"], 1)
+            self.assertEqual(guarded["idleBlocked"], 1)
+            self.assertEqual(guarded["idleAdvised"], 1)
+            self.assertEqual(guarded["totalColdReadsGuarded"], 7)
+            self.assertEqual(guarded["estimatedColdReadTokensGuarded"], 520_000)
+
+            cache_path = app_dir / cg.TOKEN_SAVINGS_CACHE_FILENAME
+            self.assertTrue(cache_path.is_file())
+            cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+            self.assertEqual(cache_data["schemaVersion"], 1)
+            self.assertEqual(set(cache_data["dbs"].keys()), {"convA", "convB"})
+            self.assertEqual(cache_data["dbs"]["convA"]["grossInputAvoided"], 900_000)
+            self.assertEqual(cache_data["dbs"]["convA"]["netUncachedEquivSaved"], 25_000)
+            self.assertEqual(cache_data["dbs"]["convA"]["positiveRoiDrops"], 1)
+
+    def test_token_savings_cache_hit_invalidation_pruning_and_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_dir = tmp / "antigravity"
+            gem = "Gemini Neon (High)"
+            self._write_db(
+                app_dir,
+                "convA",
+                [
+                    (10_000, 200_000, 512_000, gem),
+                    (5_000, 250_000, 512_000, gem),
+                ],
+                compactions=1,
+            )
+            db_b = self._write_db(
+                app_dir, "convB", [(10_000, 0, 512_000, gem)], compactions=0
+            )
+            cache_path = app_dir / cg.TOKEN_SAVINGS_CACHE_FILENAME
+
+            with mock.patch.object(cg, "_locked_file", wraps=cg._locked_file) as spy_lock:
+                first = cg.compute_token_savings_and_attribution(
+                    app_dir, history_events=[], now=1_700_000_000.0
+                )
+            self.assertEqual(
+                first["cacheStats"],
+                {"scannedDbs": 2, "cachedDbs": 0, "totalDbs": 2},
+            )
+            self.assertTrue(
+                any(
+                    call.args and Path(call.args[0]) == cache_path
+                    for call in spy_lock.call_args_list
+                )
+            )
+            self.assertTrue(cache_path.is_file())
+
+            second = cg.compute_token_savings_and_attribution(
+                app_dir, history_events=[], now=1_700_000_000.0
+            )
+            self.assertEqual(
+                second["cacheStats"],
+                {"scannedDbs": 0, "cachedDbs": 2, "totalDbs": 2},
+            )
+            self.assertEqual(
+                second["tokenSavingsSummary"]["lifetime"],
+                first["tokenSavingsSummary"]["lifetime"],
+            )
+
+            con = sqlite3.connect(db_b)
+            try:
+                blob = build_fake_gen_metadata(
+                    20_000, 30_000, ctx_cap=512_000, model_name=gem
+                )
+                con.execute("INSERT INTO gen_metadata VALUES (?, ?)", (1, blob))
+                con.commit()
+            finally:
+                con.close()
+            modified = cg.compute_token_savings_and_attribution(
+                app_dir, history_events=[], now=1_700_000_000.0
+            )
+            self.assertEqual(
+                modified["cacheStats"],
+                {"scannedDbs": 1, "cachedDbs": 1, "totalDbs": 2},
+            )
+
+            db_b.unlink()
+            pruned = cg.compute_token_savings_and_attribution(
+                app_dir, history_events=[], now=1_700_000_000.0
+            )
+            self.assertEqual(
+                pruned["cacheStats"],
+                {"scannedDbs": 0, "cachedDbs": 1, "totalDbs": 1},
+            )
+            self.assertEqual(
+                pruned["tokenSavingsSummary"]["lifetime"]["conversations"], 1
+            )
+            cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+            self.assertEqual(set(cache_data["dbs"].keys()), {"convA"})
+
+            missing = cg.compute_token_savings_and_attribution(
+                tmp / "does-not-exist",
+                history_events=[{"action": "switch_blocked", "totalInput": 1000}],
+                now=1_700_000_000.0,
+            )
+            self.assertEqual(
+                missing["cacheStats"],
+                {"scannedDbs": 0, "cachedDbs": 0, "totalDbs": 0},
+            )
+            self.assertEqual(
+                missing["tokenSavingsSummary"]["lifetime"]["conversations"], 0
+            )
+            self.assertEqual(missing["cacheMissAttribution"]["totalUncached"], 0)
+            self.assertEqual(
+                set(missing["cacheMissAttribution"]["buckets"].keys()),
+                {
+                    "newContent",
+                    "compactionRebuild",
+                    "modelSwitch",
+                    "accountSwitch",
+                    "idleTtlOrCold",
+                },
+            )
+            self.assertEqual(
+                missing["cacheMissAttribution"]["guardedEvents"]["totalColdReadsGuarded"],
+                1,
+            )
+            self.assertEqual(
+                missing["cacheMissAttribution"]["guardedEvents"][
+                    "estimatedColdReadTokensGuarded"
+                ],
+                1000,
+            )
+
+            bad_dir = tmp / "bad"
+            (bad_dir / "conversations").mkdir(parents=True)
+            (bad_dir / "conversations" / "corrupt.db").write_bytes(
+                b"not a sqlite database"
+            )
+            corrupt = cg.compute_token_savings_and_attribution(
+                bad_dir, history_events=[], now=1_700_000_000.0
+            )
+            self.assertEqual(
+                corrupt["cacheStats"],
+                {"scannedDbs": 1, "cachedDbs": 0, "totalDbs": 1},
+            )
+            self.assertEqual(corrupt["tokenSavingsSummary"]["lifetime"]["llmCalls"], 0)
+            self.assertEqual(
+                corrupt["tokenSavingsSummary"]["lifetime"]["conversations"], 1
+            )
+
+            no_meta_dir = tmp / "nometa"
+            self._write_db(
+                no_meta_dir, "noMeta", [], compactions=1, gen_table=False
+            )
+            no_meta = cg.compute_token_savings_and_attribution(
+                no_meta_dir, history_events=[], now=1_700_000_000.0
+            )
+            self.assertEqual(
+                no_meta["tokenSavingsSummary"]["lifetime"]["compactions"], 0
+            )
+
+            with mock.patch.object(
+                cg, "_atomic_write_json_file", side_effect=OSError("disk full")
+            ):
+                unwritable = cg.compute_token_savings_and_attribution(
+                    app_dir, history_events=[], now=1_700_000_000.0
+                )
+            self.assertEqual(
+                unwritable["tokenSavingsSummary"]["lifetime"]["conversations"], 1
+            )
+
+    def test_doctor_report_includes_token_savings_and_attribution(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_dir = tmp / "antigravity"
+            now_ts = 1_700_000_000.0
+            gem = "Gemini Neon (High)"
+            db_path = self._write_db(
+                app_dir,
+                "convDoctor",
+                [
+                    (10_000, 200_000, 512_000, gem),
+                    (5_000, 250_000, 512_000, gem),
+                    (5_000, 25_000, 512_000, gem),
+                    (5_000, 40_000, 512_000, gem),
+                    (10_000, 180_000, 512_000, gem),
+                    (5_000, 190_000, 512_000, gem),
+                ],
+                compactions=1,
+            )
+            os.utime(db_path, (now_ts - 3600, now_ts - 3600))
+            (app_dir / cg._HISTORY_FILENAME).write_text(
+                json.dumps(
+                    [
+                        {
+                            "ts": now_ts,
+                            "action": "switch_blocked",
+                            "totalInput": 120_000,
+                            "cacheHitPct": 0.0,
+                        },
+                        {
+                            "ts": now_ts,
+                            "action": "switch_advised",
+                            "totalInput": 80_000,
+                            "cacheHitPct": 5.0,
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            log_path = tmp / "doctor-ls.log"
+            log_path.write_text("ordinary log line\n", encoding="utf-8")
+            ufile = tmp / "doctor-user.json"
+            report = cg.build_doctor_report(
+                plugin_root=ROOT,
+                workspace_dir=tmp,
+                user_cfg_file=ufile,
+                app_data_dir=app_dir,
+                ls_log_path=log_path,
+                now=now_ts,
+            )
+            self.assertEqual(
+                report["tokenSavingsSummary"]["methodology"],
+                "dual_metric_uncached_equiv",
+            )
+            life = report["tokenSavingsSummary"]["lifetime"]
+            self.assertEqual(life["compactions"], 1)
+            self.assertEqual(life["grossInputAvoided"], 900_000)
+            self.assertEqual(life["netUncachedEquivSaved"], 25_000)
+            self.assertEqual(
+                report["tokenSavingsCacheStats"],
+                {"scannedDbs": 1, "cachedDbs": 0, "totalDbs": 1},
+            )
+            attr = report["cacheMissAttribution"]
+            self.assertEqual(
+                set(attr["buckets"].keys()),
+                {
+                    "newContent",
+                    "compactionRebuild",
+                    "modelSwitch",
+                    "accountSwitch",
+                    "idleTtlOrCold",
+                },
+            )
+            self.assertEqual(attr["buckets"]["compactionRebuild"]["uncached"], 5_000)
+            self.assertEqual(attr["buckets"]["accountSwitch"]["calls"], 1)
+            self.assertEqual(attr["buckets"]["accountSwitch"]["uncached"], 80_000)
+            self.assertEqual(attr["guardedEvents"]["totalColdReadsGuarded"], 2)
+            self.assertEqual(
+                attr["guardedEvents"]["estimatedColdReadTokensGuarded"], 120_000
+            )
+            self.assertTrue((app_dir / cg.TOKEN_SAVINGS_CACHE_FILENAME).is_file())
+
+            with mock.patch.object(
+                cg,
+                "compute_token_savings_and_attribution",
+                side_effect=RuntimeError("boom"),
+            ):
+                failed = cg.build_doctor_report(
+                    plugin_root=ROOT,
+                    workspace_dir=tmp,
+                    user_cfg_file=ufile,
+                    app_data_dir=app_dir,
+                    ls_log_path=log_path,
+                    now=now_ts,
+                )
+            self.assertIsNone(failed["tokenSavingsSummary"])
+            self.assertIsNone(failed["cacheMissAttribution"])
+            self.assertIsNone(failed["tokenSavingsCacheStats"])
 
 
 if __name__ == "__main__":

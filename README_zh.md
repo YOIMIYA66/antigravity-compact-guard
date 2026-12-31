@@ -10,7 +10,7 @@
     <a href="#双插件协同对比">双插件对比</a> ·
     <a href="#一分钟安装">快速安装</a> ·
     <a href="#自定义配置4-层持久优先级">自定义配置</a> ·
-    <a href="#可视化设置面板mcp-app-v170">可视化设置面板</a>
+    <a href="#可视化设置面板mcp-app-v180">可视化设置面板</a>
   </p>
 
   <p>
@@ -33,7 +33,7 @@
 2. **过度连续压缩导致底座膨胀**：单会话原地连续压缩 `5+` 次后，摘要底座会滚雪球膨胀。
 3. **App 桌面端没有自定义压缩阈值滑块**：无法像 Antigravity CLI 那样用 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 自定义红线。
 
-**Compact Guard v1.7.0** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**、**切号冷读智能保护** 与 **换模型冷读智能保护（`35%`）**。
+**Compact Guard v1.8.0** 用纯官方合规 Hook 监测当前会话真实上下文占用，在 **桌面端 App、CLI 以及 Remote Control（网页端 / 手机端）** 同步弹出可自定义的零注入提醒卡片（默认附带 10 格可视化进度条，并可选系统原生桌面 Toast 通知）——覆盖 **甜品区（`48%`）**、**硬上限（`62%`）**、**会话老化交接（`4` 次压缩）**、**高上下文冷读诊断（`>= 180K` 且命中 `< 20%`）**、**切号冷读智能保护** 与 **换模型冷读智能保护（`35%`）**。
 
 > 如希望桌面端同时具备 **失焦等待 + 五重安全闸门自动 `/compact`**，可搭配姊妹插件 **[Auto-Compact](https://github.com/YOIMIYA66/antigravity-auto-compact)**（`48%` 提前提醒 → `55%` 自动压缩 → `62%` 红线兜底，双插件自动去重不叠卡片）。
 
@@ -44,16 +44,16 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.7.0 零注入架构图" width="100%" />
+  <img src="./assets/architecture-light.svg" alt="Compact Guard v1.8.0 零注入架构图" width="100%" />
 </picture>
 
 ---
 
-## v1.7.0 重点升级
+## v1.8.0 重点升级
 
-- **换模型冷读智能保护（`modelSwitchGuard` / `modelSwitchThreshold`）**：切换模型会使热 KV 缓存失效并触发 `0%` 冷读；默认在 `35%` 单次软拦截，支持 `guard` / `advise` / `off` 三种模式，达到压缩上限或硬上限时升级为交接档卡片，`/compact` 与 `/handoff` 始终豁免。
-- **按目标模型覆盖与姊妹插件去重**：`thresholdsByModel` 支持 `modelSwitchGuard` / `modelSwitchThreshold`，并按即将切入的目标模型解析（例如 `{"claude":{"modelSwitchGuard":"guard","modelSwitchThreshold":"20%"}}`），配合原子 `.agy_model_switch_*.claim` 与 Auto-Compact 状态去重。
-- **7 档可视化设置面板与诊断**：新增 **换模型冷读智能保护** 卡片（模式切换 + `20%` / `25%` / `35%` / `150K` 快捷预设）、`model_switch` 实时预览档位（共 7 档）、诊断状态/徽章/历史标签、`--doctor` `modelSwitchStatus` 以及 `model_switch_above_hard` 健康告警。
+- **增量 Token 节省 ROI 引擎**：`--doctor` 以严格只读方式扫描本地 `conversations/*.db`，按 `7D` / `30D` / `lifetime` 窗口输出 `tokenSavingsSummary` 双指标——`grossInputAvoided`（避免的上下文载荷）与 `netUncachedEquivSaved`（扣除压缩重建与调用成本后的未缓存等效净节省），并通过加锁且原子写入的增量缓存 `.agy_token_savings_cache.json`（`schemaVersion: 1`，mtime + size 失效、自动清理已删除 DB）复用扫描结果；`evaluate_hook()` 从不调用该引擎，Hook 耗时保持不变。
+- **5 类缓存未命中归因**：`cacheMissAttribution` 将未缓存输入归因到 `newContent`、`compactionRebuild`、`modelSwitch`、`accountSwitch` 与 `idleTtlOrCold`，展示调用次数、未缓存 Token 数与占比，并附带 `guardedEvents` 计数与 `estimatedColdReadTokensGuarded`。
+- **诊断面板一致性与快速保存**：新增 **压缩 ROI 与预估节省 Token** 卡片（`7D` / `30D` / `全部` 窗口切换）、**缓存未命中归因（5 类根因）** 占比条与复制诊断行，完整 EN/ZH 对齐；`get_settings(includeDoctor=false)` 仍返回 `tokenSavingsSummary: null`，快速保存零数据库扫描。
 
 ---
 
@@ -111,7 +111,7 @@
 
 ---
 
-## 可视化设置面板（MCP App v1.7.0）
+## 可视化设置面板（MCP App v1.8.0）
 
 无需命令行，直接在 Antigravity App 内可视化配置全部选项。Compact Guard 内置零依赖 Antigravity MCP App（`mcp_config.json` + `scripts/settings_mcp.py` + `assets/settings-ui.html`）：
 
@@ -128,7 +128,7 @@
   - **换模型冷读智能保护**（`modelSwitchGuard` 模式切换、`modelSwitchThreshold` 快捷预设 `20%` / `25%` / `35%` / `150K`）；
   - **长时闲置 / KV 缓存 TTL 冷读守卫**（`idleColdReadMinutes`、`idleColdReadMode`、`idleColdReadThreshold`）；
   - 按模型覆盖 `thresholdsByModel`（含 `accountSwitchThreshold`、`modelSwitchGuard`、`modelSwitchThreshold`、`idleColdReadMinutes`、`idleColdReadMode`、`idleColdReadThreshold`）；
-  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标、最近切号探针、切号/换模型动作徽章、`modelSwitchStatus`、`idleColdReadStatus`、20 条 `recentHistory` 与 `healthWarnings`）。
+  - 实时 `--doctor` 诊断（姊妹插件 Auto-Compact 检测、当前生效配置层级、近期会话指标、最近切号探针、切号/换模型动作徽章、`modelSwitchStatus`、`idleColdReadStatus`、20 条 `recentHistory`、`tokenSavingsSummary` ROI（`7D` / `30D` / `全部` 窗口）、5 类 `cacheMissAttribution` 与 `healthWarnings`）。
 - **仅应用可见工具**：`open_settings` 对模型与 UI 入口可见；`get_settings`、`save_settings`、`reset_settings`、`test_toast` 均使用 `"visibility": ["app"]`，在 Antigravity App 中对模型隐藏。保存时会严格校验所有值并原子写入 `~/.gemini/config/compact-guard.json`。
 - **零外部依赖**：UI 为单个自包含 HTML 文件，MCP 服务端仅用 Python 3 标准库（复用 `compact_guard.py` 的配置与阈值解析逻辑），`scripts/mcp_launcher.mjs` 仅用 Node.js 内置模块（自动回退到 Antigravity 内置 Node 运行时）。
 - **希望完全不启动 MCP 进程？** 仅禁用设置服务即可：`agy mcp disable compact-guard_settings`，`hooks.json` + `scripts/compact_guard.py` 的 Hook 功能 100% 保持原样。

@@ -6,7 +6,7 @@ description: >-
   per-model overrides, workspace overrides, cold-cache-miss alerts, the
   account-switch cold-read guard, model-switch cold-read guard,
   long-idle KV-cache TTL cold-read guard,
-  and the v1.7.0 visual MCP App settings panel for Antigravity (Desktop, Web,
+  and the v1.8.0 visual MCP App settings panel for Antigravity (Desktop, Web,
   and Mobile Remote Control).
 ---
 
@@ -17,7 +17,7 @@ Compact Guard is a zero-injection `PreInvocation` advisor that shows inline
 breaking KV prompt cache. Hook stdout uses ASCII-escaped UTF-8 JSON so reminders
 render reliably across Windows CJK locales, Desktop, Web, and Mobile Remote Control.
 
-## Visual Settings Panel (MCP App, v1.7.0)
+## Visual Settings Panel (MCP App, v1.8.0)
 
 Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guard visual settings panel") to open the zero-dependency visual settings panel. The panel registers both Antigravity UI entrypoints:
 
@@ -26,7 +26,7 @@ Use `open_settings` (or the plugin detail page starter prompt "Open Compact Guar
 
 The panel configures every setting with live notice previews: `noticeStyle` (`card`/`compact`/`detailed`/`off`), `desktopToast` with one-click test toast, `language`, all context thresholds, `hardBrake`, `coldMiss*`, the account-switch cold-read guard (`accountSwitchGuard` mode chips + `accountSwitchThreshold` with quick presets), the model-switch cold-read guard (`modelSwitchGuard` mode chips + `modelSwitchThreshold` with `20%`/`25%`/`35%`/`150K` presets), the long-idle KV-cache TTL cold-read guard (`idleColdRead*`), deduplication, `skipSubagents`, per-model `thresholdsByModel` rows (including `accountSwitchThreshold`, `modelSwitchGuard`, `modelSwitchThreshold`, `idleColdReadMinutes`, `idleColdReadMode`, and `idleColdReadThreshold`), a 7-tier live preview (`sweet_spot`/`hard_ceiling`/`cold_miss`/`handoff`/`account_switch`/`model_switch`/`idle_cold_read`), and live `--doctor` diagnostics with recent conversations, switch/model-switch status badges, and last-switch metadata.
 
-- v1.7.0 features: model-switch cold-read guard (`modelSwitchGuard`/`modelSwitchThreshold`, target-model `thresholdsByModel` overrides, `/compact` + `/handoff` exemption, sibling Auto-Compact dedup via `.agy_model_switch_*.claim`), 7-tier Visual Settings Panel parity, `--doctor` `modelSwitchStatus`/`modelSwitchGuard`, and `model_switch_above_hard` health warning.
+- v1.8.0 features: incremental token-savings ROI engine (`tokenSavingsSummary` with `7D` / `30D` / `lifetime` windows, dual `grossInputAvoided` + `netUncachedEquivSaved` metrics, `.agy_token_savings_cache.json` schema 1 with mtime/size reuse and deleted-DB pruning), 5-category `cacheMissAttribution` (`newContent`, `compactionRebuild`, `modelSwitch`, `accountSwitch`, `idleTtlOrCold`) plus `guardedEvents`, Diagnostics **Compaction ROI & Estimated Token Savings** card with `7D` / `30D` / `All` selector and attribution bars, Copy Diagnostics ROI lines, and `includeDoctor=false` fast saves that skip all DB scanning.
 - v1.6.3 polish: fast saves (`save_settings(includeDoctor=false)`) with preserved in-memory doctor data and lazy `get_settings(includeDoctor=true)` refresh on the Diagnostics tab or Refresh, duplicate `+ Claude` / `+ Gemini` presets focus the existing rule instead of creating dead `claude-2` rules, per-model `idleColdReadMode` uses an inherit/advise/guard/off select, `account_switch` / `idle_cold_read` preview samples track draft thresholds, cosmetic env overrides no longer light the Diagnostics warning dot, and `dual_plugin_idle_cold_read_conflict` + `lastCallTsProbe` render with localized EN/ZH copy (Auto-Compact v1.7.2 parity).
 - v1.6.2 patch: fixed hidden tab panels in the visual settings sidebar blocking clicks, compacted the Antigravity Plugins page metadata/badge bar into a single line, and kept cross-plugin parity with Auto-Compact v1.7.1.
 - v1.6.1 hardening & cross-plugin parity: token-verified `_FileLock` (closes the fd on acquire, no Windows stale-lock spin-loop), read-only SQLite `sqlite_master` probe with `immutable=1` fallback, log-rotation `logHeaderHash` + 1 MiB incremental cap + 72h TTL, fixed cold-read idle badges (`idle_blocked` / `idle_advised` / `suppressed_by_switch`) and WCAG AA dark-mode danger contrast, plus full coexistence parity with Auto-Compact v1.7.2 (shared `.agy_handoff_*` atomic claim, shared `.agy_toast_dedup.json` `\x00` hash parity, bidirectional 5s notice dedup, `PLUGIN_DATA` tombstones, `idleMinutes` history telemetry, and dual-plugin guard conflict `--doctor` health warning).
@@ -89,7 +89,9 @@ Run from the plugin root (or via `$PLUGIN_ROOT/scripts/compact_guard.py`):
   Reports Python/encoding info, active `noticeStyle`/`desktopToast`, 4-layer config
   sources, resolved 512k/200k thresholds, `modelSwitchStatus`, `idleColdReadStatus`, sibling `auto-compact`
   detection, up to 8 recent conversations with live read-only SQLite metrics,
-  sanitized 20-event `recentHistory`, and actionable `healthWarnings`.
+  sanitized 20-event `recentHistory`, incremental `tokenSavingsSummary`
+  (`7D` / `30D` / `lifetime`) & 5-category `cacheMissAttribution`, and
+  actionable `healthWarnings`.
 - **Show active config**: `python scripts/compact_guard.py --show [--cwd <workspace>]`
 - **Customize thresholds**:
   `python scripts/compact_guard.py --set sweetSpot=260K --set hardCeiling=320K`
