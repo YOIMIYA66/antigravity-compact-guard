@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact Guard Settings MCP App server (v1.7.0).
+"""Compact Guard Settings MCP App server (v1.8.0).
 
 Pure Python 3 standard library stdio MCP server implementing:
 - MCP 2025-03-26 JSON-RPC over newline-delimited UTF-8 stdin/stdout
@@ -26,7 +26,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import compact_guard as cg  # noqa: E402
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 APP_VERSION = VERSION
 SERVER_NAME = "compact-guard-settings"
 APP_URI = "ui://compact-guard/settings.html"
@@ -110,7 +110,7 @@ _PREVIEW_TIER_METRICS = {
 RESOURCE_DEF: Dict[str, Any] = {
     "uri": APP_URI,
     "name": "Compact Guard Settings",
-    "description": "Visual settings panel for Compact Guard v1.7.0",
+    "description": "Visual settings panel for Compact Guard v1.8.0",
     "mimeType": APP_MIME,
     "_meta": {"ui": {"prefersBorder": False}},
 }
@@ -923,6 +923,8 @@ def build_state_snapshot(
         "recentHistory": doctor.get("recentHistory", []),
         "historySummary": doctor.get("historySummary"),
         "healthWarnings": doctor.get("healthWarnings", []),
+        "tokenSavingsSummary": doctor.get("tokenSavingsSummary") if include_doctor else None,
+        "cacheMissAttribution": doctor.get("cacheMissAttribution") if include_doctor else None,
         "noticePreviews": build_notice_previews(cfg),
         "noticePreviewsByTier": build_notice_previews_by_tier(cfg),
         "noticePreviewsByMode": build_notice_previews_by_mode(cfg),
@@ -932,6 +934,23 @@ def build_state_snapshot(
 # ---------------------------------------------------------------------------
 # Tool implementations
 # ---------------------------------------------------------------------------
+
+def _format_compact_tokens(value: Any) -> str:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "--"
+    if not math.isfinite(num):
+        return "--"
+    abs_num = abs(num)
+    if abs_num >= 1_000_000_000:
+        return f"{num / 1_000_000_000:.1f}B"
+    if abs_num >= 1_000_000:
+        return f"{num / 1_000_000:.1f}M"
+    if abs_num >= 1_000:
+        return f"{num / 1_000:.1f}K"
+    return str(int(round(num)))
+
 
 def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
     eff = snapshot["effectiveConfig"]
@@ -947,6 +966,25 @@ def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
     idle_status = snapshot.get("idleColdReadStatus") or {}
     idle_mode = idle_status.get("mode", eff.get("idleColdReadMode", "advise"))
     idle_minutes = idle_status.get("minutes", eff.get("idleColdReadMinutes", 0))
+    savings = snapshot.get("tokenSavingsSummary")
+    roi_line = ""
+    if isinstance(savings, dict):
+        lifetime = savings.get("lifetime") if isinstance(savings.get("lifetime"), dict) else {}
+        attribution = snapshot.get("cacheMissAttribution")
+        guarded = (
+            attribution.get("guardedEvents")
+            if isinstance(attribution, dict)
+            and isinstance(attribution.get("guardedEvents"), dict)
+            else {}
+        )
+        roi_line = (
+            f"\nROI (lifetime): compactions={int(lifetime.get('compactions', 0))} | "
+            f"positiveRoi={float(lifetime.get('positiveRoiPct', 0.0)):.1f}% | "
+            f"estNetSaved={_format_compact_tokens(lifetime.get('netUncachedEquivSaved', 0))} "
+            f"(uncached-equiv) | "
+            f"grossAvoided={_format_compact_tokens(lifetime.get('grossInputAvoided', 0))} | "
+            f"coldReadsGuarded={int(guarded.get('totalColdReadsGuarded', 0))}"
+        )
     return (
         f"{prefix}\n"
         f"Notice style: {eff.get('noticeStyle', 'card')} | Desktop toast: {toast_state} | "
@@ -959,7 +997,7 @@ def _snapshot_text(snapshot: Dict[str, Any], prefix: str) -> str:
         f"Threshold: {_label('modelSwitchThreshold')}\n"
         f"Idle cold-read: {idle_mode} | Minutes: {idle_minutes} | "
         f"Threshold: {_label('idleColdReadThreshold')}\n"
-        f"User config: {snapshot['userConfigPath']}"
+        f"User config: {snapshot['userConfigPath']}{roi_line}"
     )
 
 

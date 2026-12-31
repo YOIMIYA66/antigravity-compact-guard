@@ -1,4 +1,4 @@
-"""Unit tests for Compact Guard v1.7.0 Settings MCP App server."""
+"""Unit tests for Compact Guard v1.8.0 Settings MCP App server."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class SettingsMcpTests(unittest.TestCase):
         result = res["result"]
         self.assertEqual(result["protocolVersion"], "2025-11-25")
         self.assertEqual(result["capabilities"], {"tools": {}, "resources": {}})
-        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.7.0"})
+        self.assertEqual(result["serverInfo"], {"name": "compact-guard-settings", "version": "1.8.0"})
 
         default_init = self.rpc("initialize", {})
         self.assertEqual(default_init["result"]["protocolVersion"], "2025-03-26")
@@ -135,7 +135,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertNotIn("isError", result)
         self.assertTrue(result["content"][0]["text"])
         snap = result["structuredContent"]
-        self.assertEqual(snap["version"], "1.7.0")
+        self.assertEqual(snap["version"], "1.8.0")
         self.assertEqual(snap["effectiveConfig"]["noticeStyle"], "card")
         self.assertEqual(snap["defaults"]["sweetSpot"], "48%")
         self.assertEqual(snap["defaults"]["accountSwitchGuard"], "guard")
@@ -205,7 +205,7 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertIn("\u2192", by_tier["model_switch"]["card"]["zh"]["markdown"])
 
         loaded = self.call_tool("get_settings")
-        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.7.0")
+        self.assertEqual(loaded["result"]["structuredContent"]["version"], "1.8.0")
         self.assertIn("Compact Guard", loaded["result"]["content"][0]["text"])
 
         with mock.patch.dict(os.environ, {"COMPACT_GUARD_SWEET_SPOT": "200K"}, clear=False):
@@ -441,11 +441,11 @@ class SettingsMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr!r}")
         responses = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([resp["id"] for resp in responses], [1, 2, 3, 4])
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.7.0")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.8.0")
         tool_names = [tool["name"] for tool in responses[1]["result"]["tools"]]
         self.assertIn("open_settings", tool_names)
         self.assertEqual(responses[2]["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.7.0")
+        self.assertEqual(responses[3]["result"]["structuredContent"]["version"], "1.8.0")
 
     def test_node_launcher_when_node_available(self) -> None:
         node = shutil.which("node")
@@ -697,7 +697,7 @@ class SettingsMcpTests(unittest.TestCase):
         with mock.patch.object(sm.cg, "_load_config_with_sources", wraps=real_loader) as loader:
             snap = sm.build_state_snapshot(cwd=str(self.tmp))
         self.assertEqual(loader.call_count, 1)
-        self.assertEqual(snap["version"], "1.7.0")
+        self.assertEqual(snap["version"], "1.8.0")
 
         with mock.patch.object(sm, "_load_ui_html", side_effect=RuntimeError("boom")):
             resp = sm.handle_request(
@@ -716,7 +716,7 @@ class SettingsMcpTests(unittest.TestCase):
 
     def test_settings_ui_v150_polish_markers(self) -> None:
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.7.0"', html)
+        self.assertIn('APP_VERSION = "1.8.0"', html)
         self.assertNotIn('APP_VERSION = "1.5.0"', html)
         self.assertNotIn('APP_VERSION = "1.4.0"', html)
 
@@ -1252,7 +1252,7 @@ class SettingsMcpTests(unittest.TestCase):
         )
         loaded = self.call_tool("get_settings", {"cwd": str(ws)})["result"]
         snap = loaded["structuredContent"]
-        self.assertEqual(snap["version"], "1.7.0")
+        self.assertEqual(snap["version"], "1.8.0")
         self.assertIn("Idle cold-read", loaded["content"][0]["text"])
         self.assertIn("resolvedAt1M", snap)
         for key in (
@@ -1363,7 +1363,7 @@ const scriptEnd = html.indexOf("</script>", scriptStart);
 const script = html.slice(scriptStart + "<script>".length, scriptEnd);
 function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
 const verMatch = /var APP_VERSION = "([^"]+)";/.exec(script);
-assert(verMatch && verMatch[1] === "1.7.0", "APP_VERSION must be 1.7.0");
+assert(verMatch && verMatch[1] === "1.8.0", "APP_VERSION must be 1.8.0");
 const i18nStart = script.indexOf("var I18N = ");
 const i18nEnd = script.indexOf("var state = {", i18nStart);
 assert(i18nStart !== -1 && i18nEnd !== -1, "I18N block not found");
@@ -1461,7 +1461,7 @@ console.log("UI_BEHAVIOR_OK");
         )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("plugin_version", ci)
-        self.assertNotIn("serverInfo']['version'] == '1.7.0'", ci)
+        self.assertNotIn("serverInfo']['version'] == '1.8.0'", ci)
 
     def test_save_and_reset_settings_use_locked_file_and_reset_retries(self) -> None:
         lock_paths: list[Path] = []
@@ -1573,7 +1573,7 @@ console.log("UI_BEHAVIOR_OK");
         self.assertEqual(sc["doctor"]["recentHistory"], [])
         self.assertIsInstance(sc["healthWarnings"], list)
         self.assertEqual(sc["doctor"]["healthWarnings"], sc["healthWarnings"])
-        self.assertEqual(sc["version"], "1.7.0")
+        self.assertEqual(sc["version"], "1.8.0")
 
         with mock.patch.object(
             sm.cg, "build_doctor_report", wraps=sm.cg.build_doctor_report
@@ -1586,24 +1586,306 @@ console.log("UI_BEHAVIOR_OK");
         bad = self.call_tool("get_settings", {"includeDoctor": "no"})["result"]
         self.assertTrue(bad.get("isError") is True)
 
-    def test_version_1_7_0_parity_across_allowed_artifacts(self) -> None:
+    def test_version_1_8_0_parity_across_allowed_artifacts(self) -> None:
         plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
         html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
-        self.assertEqual(plugin["version"], "1.7.0")
-        self.assertEqual(cg.VERSION, "1.7.0")
-        self.assertEqual(sm.VERSION, "1.7.0")
-        self.assertIn('APP_VERSION = "1.7.0"', html)
+        self.assertEqual(plugin["version"], "1.8.0")
+        self.assertEqual(cg.VERSION, "1.8.0")
+        self.assertEqual(sm.VERSION, "1.8.0")
+        self.assertIn('APP_VERSION = "1.8.0"', html)
         for rel in ("README.md", "README_zh.md", "skills/compact-guard/SKILL.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("1.7.0", text, rel)
+            self.assertIn("1.8.0", text, rel)
             self.assertNotIn("1.6.2 visual", text, rel)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("Auto-Compact v1.7.2", readme)
-        self.assertIn("#visual-settings-panel-mcp-app-v170", readme)
-        self.assertIn("Visual Settings Panel (MCP App, v1.7.0)", readme)
+        self.assertIn("## What's New in v1.8.0", readme)
+        self.assertIn("#visual-settings-panel-mcp-app-v180", readme)
+        self.assertIn("Visual Settings Panel (MCP App, v1.8.0)", readme)
         readme_zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")
-        self.assertIn("#可视化设置面板mcp-app-v170", readme_zh)
-        self.assertIn("可视化设置面板（MCP App v1.7.0）", readme_zh)
+        self.assertIn("## v1.8.0 重点升级", readme_zh)
+        self.assertIn("#可视化设置面板mcp-app-v180", readme_zh)
+        self.assertIn("可视化设置面板（MCP App v1.8.0）", readme_zh)
+
+    def test_token_savings_exposure_fast_path_and_snapshot_text(self) -> None:
+        fake_summary = {
+            "last7d": {
+                "conversations": 1,
+                "compactedConversations": 1,
+                "compactions": 1,
+                "matchedDrops": 1,
+                "positiveRoiDrops": 1,
+                "positiveRoiPct": 100.0,
+                "llmCalls": 6,
+                "totalInput": 925_000,
+                "cachedInput": 885_000,
+                "uncachedInput": 40_000,
+                "cacheHitPct": 95.7,
+                "grossInputAvoided": 900_000,
+                "netUncachedEquivSaved": 25_000,
+            },
+            "last30d": {
+                "conversations": 3,
+                "compactedConversations": 2,
+                "compactions": 5,
+                "matchedDrops": 4,
+                "positiveRoiDrops": 3,
+                "positiveRoiPct": 75.0,
+                "llmCalls": 40,
+                "totalInput": 1_000_000,
+                "cachedInput": 800_000,
+                "uncachedInput": 200_000,
+                "cacheHitPct": 80.0,
+                "grossInputAvoided": 12_400_000,
+                "netUncachedEquivSaved": 450_000,
+            },
+            "lifetime": {
+                "conversations": 3,
+                "compactedConversations": 2,
+                "compactions": 5,
+                "matchedDrops": 4,
+                "positiveRoiDrops": 3,
+                "positiveRoiPct": 75.0,
+                "llmCalls": 40,
+                "totalInput": 1_000_000,
+                "cachedInput": 800_000,
+                "uncachedInput": 200_000,
+                "cacheHitPct": 80.0,
+                "grossInputAvoided": 12_400_000,
+                "netUncachedEquivSaved": 450_000,
+            },
+            "methodology": "dual_metric_uncached_equiv",
+        }
+        bucket_names = (
+            "newContent",
+            "compactionRebuild",
+            "modelSwitch",
+            "accountSwitch",
+            "idleTtlOrCold",
+        )
+        fake_attribution = {
+            "totalUncached": 200_000,
+            "buckets": {
+                name: {"calls": 1, "uncached": 40_000, "sharePct": 20.0}
+                for name in bucket_names
+            },
+            "guardedEvents": {
+                "accountSwitchBlocked": 1,
+                "accountSwitchAdvised": 1,
+                "modelSwitchBlocked": 0,
+                "modelSwitchAdvised": 0,
+                "idleBlocked": 0,
+                "idleAdvised": 0,
+                "totalColdReadsGuarded": 3,
+                "estimatedColdReadTokensGuarded": 320_000,
+            },
+        }
+        fake_doctor = {
+            "version": cg.VERSION,
+            "tokenSavingsSummary": fake_summary,
+            "cacheMissAttribution": fake_attribution,
+            "tokenSavingsCacheStats": {
+                "scannedDbs": 0,
+                "cachedDbs": 3,
+                "totalDbs": 3,
+            },
+        }
+
+        with mock.patch.object(
+            sm.cg, "build_doctor_report", return_value=dict(fake_doctor)
+        ):
+            snap = sm.build_state_snapshot(cwd=str(self.tmp), include_doctor=True)
+        self.assertEqual(snap["tokenSavingsSummary"], fake_summary)
+        self.assertEqual(snap["cacheMissAttribution"], fake_attribution)
+        self.assertEqual(snap["doctor"]["tokenSavingsSummary"], fake_summary)
+        self.assertEqual(snap["doctor"]["cacheMissAttribution"], fake_attribution)
+        text = sm._snapshot_text(snap, "loaded")
+        self.assertIn("ROI (lifetime):", text)
+        self.assertIn("compactions=5", text)
+        self.assertIn("positiveRoi=75.0%", text)
+        self.assertIn("estNetSaved=450.0K", text)
+        self.assertIn("grossAvoided=12.4M", text)
+        self.assertIn("coldReadsGuarded=3", text)
+
+        with mock.patch.object(
+            sm.cg,
+            "build_doctor_report",
+            side_effect=AssertionError("includeDoctor=false must skip doctor"),
+        ):
+            fast = sm.build_state_snapshot(cwd=str(self.tmp), include_doctor=False)
+        self.assertIsNone(fast["tokenSavingsSummary"])
+        self.assertIsNone(fast["cacheMissAttribution"])
+        self.assertNotIn("ROI (lifetime):", sm._snapshot_text(fast, "loaded"))
+
+    def test_token_savings_ui_markers_i18n_and_node_harness(self) -> None:
+        html = (ROOT / "assets" / "settings-ui.html").read_text(encoding="utf-8")
+        for marker in (
+            'data-action="savings-window"',
+            'data-window="last7d"',
+            'data-window="last30d"',
+            'data-window="lifetime"',
+            "savings-window",
+            "tokenSavingsSummary",
+            "cacheMissAttribution",
+            "cacheMissAttribution:",
+            "netUncachedEquivSaved",
+            "grossInputAvoided",
+            "positiveRoiPct",
+            "positiveRoiDrops",
+            "totalColdReadsGuarded",
+            "estimatedColdReadTokensGuarded",
+            "newContent",
+            "compactionRebuild",
+            "modelSwitch",
+            "accountSwitch",
+            "idleTtlOrCold",
+            "formatCompactTokens",
+            "savingsTitle",
+            "attrTitle",
+        ):
+            self.assertIn(marker, html, marker)
+
+        lines = html.splitlines()
+
+        def i18n_keys(lang: str) -> set[str]:
+            start = next(i for i, line in enumerate(lines) if line.strip() == lang + ": {")
+            keys: set[str] = set()
+            for line in lines[start + 1 :]:
+                if line.strip() in ("},", "}"):
+                    break
+                match = re.match(r"^\s{6}([A-Za-z0-9_]+)\s*:", line)
+                if match:
+                    keys.add(match.group(1))
+            return keys
+
+        en_keys = i18n_keys("en")
+        zh_keys = i18n_keys("zh")
+        self.assertEqual(en_keys, zh_keys)
+        for key in (
+            "savingsTitle",
+            "savingsWindow7d",
+            "savingsWindow30d",
+            "savingsWindowAll",
+            "savingsNetSaved",
+            "savingsGrossAvoided",
+            "savingsColdGuarded",
+            "attrTitle",
+            "attrNewContent",
+            "attrCompactionRebuild",
+            "attrModelSwitch",
+            "attrAccountSwitch",
+            "attrIdleTtlOrCold",
+        ):
+            self.assertIn(key, en_keys)
+            self.assertIn(key, zh_keys)
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const html = fs.readFileSync(process.env.CG_HTML_PATH, "utf8");
+const scriptStart = html.indexOf("<script>");
+const scriptEnd = html.indexOf("</script>", scriptStart);
+const script = html.slice(scriptStart + "<script>".length, scriptEnd);
+function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
+function extractFunction(name) {
+  const idx = script.indexOf("function " + name + "(");
+  assert(idx !== -1, "missing function " + name);
+  const brace = script.indexOf("{", idx);
+  let depth = 0;
+  for (let i = brace; i < script.length; i++) {
+    const ch = script[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return script.slice(idx, i + 1);
+    }
+  }
+  assert(false, "unterminated function " + name);
+}
+const fmtCtx = {};
+vm.runInNewContext(extractFunction("formatCompactTokens") + "\nglobalThis.__fmt = formatCompactTokens;", fmtCtx);
+const fmt = fmtCtx.__fmt;
+assert(fmt(639600000) === "639.6M", "639.6M got " + fmt(639600000));
+assert(fmt(12400000) === "12.4M", "12.4M got " + fmt(12400000));
+assert(fmt(450000) === "450K", "450K got " + fmt(450000));
+assert(fmt(1500) === "1.5K", "1.5K got " + fmt(1500));
+assert(fmt(999) === "999", "999 got " + fmt(999));
+assert(fmt("bad") === "--", "bad got " + fmt("bad"));
+
+const savings = {
+  last7d: { compactions: 1, positiveRoiPct: 100.0, netUncachedEquivSaved: 120000, grossInputAvoided: 900000 },
+  last30d: { compactions: 1, positiveRoiPct: 100.0, netUncachedEquivSaved: 120000, grossInputAvoided: 900000 },
+  lifetime: { compactions: 2, positiveRoiPct: 50.0, netUncachedEquivSaved: 450000, grossInputAvoided: 12400000 },
+  methodology: "dual_metric_uncached_equiv"
+};
+const attribution = {
+  totalUncached: 200000,
+  buckets: {
+    newContent: { calls: 3, uncached: 50000, sharePct: 25.0 },
+    compactionRebuild: { calls: 1, uncached: 50000, sharePct: 25.0 },
+    modelSwitch: { calls: 1, uncached: 50000, sharePct: 25.0 },
+    accountSwitch: { calls: 1, uncached: 25000, sharePct: 12.5 },
+    idleTtlOrCold: { calls: 1, uncached: 25000, sharePct: 12.5 }
+  },
+  guardedEvents: { totalColdReadsGuarded: 5, estimatedColdReadTokensGuarded: 300000 }
+};
+const ctx = {
+  state: {
+    snapshot: { doctor: { tokenSavingsSummary: savings, cacheMissAttribution: attribution } },
+    draft: { sweetSpot: "48%", hardCeiling: "62%", maxCompactionsBeforeHandoff: 4 },
+    savingsWindow: "lifetime",
+    uiLang: "en",
+    copyFallbackText: "",
+    standalone: true
+  },
+  SAMPLE_CAP: 512000,
+  t: function (key) { return key; },
+  esc: function (v) { return String(v == null ? "" : v); },
+  parseThresholdLocal: function () { return null; },
+  thresholdLabel: function () { return ""; },
+  tierLabel: function (x) { return String(x); },
+  pctOf: function () { return null; },
+  formatCompactTokens: fmt
+};
+vm.runInNewContext(extractFunction("renderDiagnosticsPanel") + "\nglobalThis.__render = renderDiagnosticsPanel;", ctx);
+const outLife = ctx.__render();
+assert(outLife.indexOf('data-action="savings-window"') !== -1, "missing savings-window action");
+assert(outLife.indexOf('data-window="last7d"') !== -1, "missing 7d window button");
+assert(outLife.indexOf('data-window="last30d"') !== -1, "missing 30d window button");
+assert(outLife.indexOf('data-window="lifetime"') !== -1, "missing lifetime window button");
+assert(outLife.indexOf('data-bucket="newContent"') !== -1, "missing newContent bucket");
+assert(outLife.indexOf('data-bucket="compactionRebuild"') !== -1, "missing compactionRebuild bucket");
+assert(outLife.indexOf('data-bucket="modelSwitch"') !== -1, "missing modelSwitch bucket");
+assert(outLife.indexOf('data-bucket="accountSwitch"') !== -1, "missing accountSwitch bucket");
+assert(outLife.indexOf('data-bucket="idleTtlOrCold"') !== -1, "missing idleTtlOrCold bucket");
+assert(outLife.indexOf("12.4M") !== -1, "lifetime gross should format as 12.4M: " + outLife.slice(0, 200));
+assert(outLife.indexOf("450K") !== -1, "lifetime net should format as 450K");
+assert(outLife.indexOf("50.0%") !== -1, "positive ROI pct missing");
+assert(outLife.indexOf("5") !== -1, "guarded count missing");
+ctx.state.savingsWindow = "last7d";
+const out7 = ctx.__render();
+assert(out7.indexOf("120K") !== -1, "7d net should format as 120K");
+assert(out7.indexOf("900K") !== -1, "7d gross should format as 900K");
+assert(out7.indexOf('data-window="last7d" aria-pressed="true"') !== -1, "7d button should be active");
+console.log("ROI_UI_OK");
+"""
+        env = os.environ.copy()
+        env["CG_HTML_PATH"] = str(ROOT / "assets" / "settings-ui.html")
+        proc = subprocess.run(
+            [node, "-"],
+            input=harness.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace")
+        )
+        self.assertIn("ROI_UI_OK", proc.stdout.decode("utf-8", "replace"))
 
     def test_save_settings_model_switch_keys_status_and_previews(self) -> None:
         self.assertEqual(sm._validate_update_value("modelSwitchGuard", "Advise"), "advise")
@@ -1729,7 +2011,7 @@ console.log("UI_BEHAVIOR_OK");
         self.assertEqual(en_keys, zh_keys)
 
         for marker in (
-            'APP_VERSION = "1.7.0"',
+            'APP_VERSION = "1.8.0"',
             "modelSwitchGuard",
             "modelSwitchThreshold",
             "model_switch",
@@ -2044,13 +2326,13 @@ function extractConst(name) {
   const summaryCtx = {
     state: {
       snapshot: {
-        version: "1.7.0",
+        version: "1.8.0",
         effectiveConfig: { idleColdReadMode: "advise" },
         doctor: { healthWarnings: [], lastCallTsProbe: { checked: true, ok: true, cidPrefix: "abc123" }, historySummary: {}, recentConversations: [] }
       },
       uiLang: "en"
     },
-    APP_VERSION: "1.7.0"
+    APP_VERSION: "1.8.0"
   };
   vm.runInNewContext(extractFunction("buildDiagnosticsSummary") + "\nglobalThis.__summary = buildDiagnosticsSummary;", summaryCtx);
   assert(summaryCtx.__summary().indexOf("lastCallTsProbe=ok cid=abc123") !== -1, "diagnostics summary missing lastCall probe");
