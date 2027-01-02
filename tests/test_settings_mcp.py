@@ -24,7 +24,10 @@ class SettingsMcpTests(unittest.TestCase):
     def setUp(self) -> None:
         self._orig_env = os.environ.copy()
         for key in list(os.environ):
-            if key.startswith("COMPACT_GUARD_") or key in ("PLUGIN_DATA", "PLUGIN_ROOT"):
+            if (
+                key.startswith("COMPACT_GUARD_")
+                or key in ("PLUGIN_DATA", "PLUGIN_ROOT", "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE")
+            ):
                 os.environ.pop(key, None)
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
@@ -32,6 +35,16 @@ class SettingsMcpTests(unittest.TestCase):
         self.tmp = Path(self._td.name)
         self.ufile = self.tmp / "user-compact-guard.json"
         os.environ["COMPACT_GUARD_CONFIG"] = str(self.ufile)
+        p_storage = mock.patch.object(
+            cg, "antigravity_app_storage_path", return_value=self.tmp / "missing-app-storage.json"
+        )
+        p_argv = mock.patch.object(
+            cg, "antigravity_argv_path", return_value=self.tmp / "missing-argv.json"
+        )
+        p_storage.start()
+        p_argv.start()
+        self.addCleanup(p_storage.stop)
+        self.addCleanup(p_argv.stop)
 
     def _restore_env(self) -> None:
         os.environ.clear()
@@ -407,7 +420,11 @@ class SettingsMcpTests(unittest.TestCase):
     def test_stdio_subprocess_jsonrpc_roundtrip(self) -> None:
         env = os.environ.copy()
         env["COMPACT_GUARD_CONFIG"] = str(self.ufile)
-        for key in ("PLUGIN_DATA", "PLUGIN_ROOT"):
+        env["APPDATA"] = str(self.tmp / "no-appdata")
+        env["XDG_CONFIG_HOME"] = str(self.tmp / "no-xdg")
+        env["HOME"] = str(self.tmp / "no-home")
+        env["USERPROFILE"] = str(self.tmp / "no-home")
+        for key in ("PLUGIN_DATA", "PLUGIN_ROOT", "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
             env.pop(key, None)
         lines = [
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
@@ -2352,6 +2369,155 @@ console.log("WAVE2_UI_OK");
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
         self.assertIn("WAVE2_UI_OK", proc.stdout.decode("utf-8", "replace"))
+
+    def test_language_client_sync_snapshot_save_toast_and_ui_smoke(self) -> None:
+        # 1) Tool schema enum includes "client"
+        tools = self.rpc("tools/list")["result"]["tools"]
+        toast_tool = next(t for t in tools if t["name"] == "test_toast")
+        self.assertEqual(
+            toast_tool["inputSchema"]["properties"]["language"]["enum"],
+            ["auto", "client", "zh", "en"],
+        )
+
+        # 2) save_settings accepts "client" and rejects "fr"
+        saved = self.call_tool("save_settings", {"updates": {"language": "client"}})["result"]
+        self.assertNotIn("isError", saved)
+        sc = saved["structuredContent"]
+        self.assertTrue(sc["ok"])
+        self.assertEqual(sc["effectiveConfig"]["language"], "client")
+        self.assertEqual(sc["validLanguages"], ["auto", "client", "zh", "en"])
+        self.assertIsNone(sc["detectedClientLanguage"])
+        persisted = json.loads(self.ufile.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["language"], "client")
+
+        rejected = self.call_tool("save_settings", {"updates": {"language": "fr"}})["result"]
+        self.assertTrue(rejected.get("isError") is True)
+        self.assertFalse(rejected["structuredContent"]["ok"])
+
+        # 3) build_state_snapshot exposes detectedClientLanguage from app_storage.json
+        storage = self.tmp / "missing-app-storage.json"
+        storage.write_text(json.dumps({"agy.locale": "zh-cn"}), encoding="utf-8")
+        snap_zh = sm.build_state_snapshot(cwd=str(self.tmp), include_doctor=False)
+        self.assertEqual(snap_zh["validLanguages"], ["auto", "client", "zh", "en"])
+        self.assertEqual(snap_zh["detectedClientLanguage"], "zh")
+
+        # 4) test_toast with language="client" resolves via detect_antigravity_locale()
+        with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True) as mocked:
+            toast_zh = self.call_tool(
+                "test_toast", {"language": "client", "locale": "en-US"}
+            )["result"]["structuredContent"]
+            self.assertEqual(toast_zh["language"], "zh")
+            self.assertIn("测试通知", toast_zh["title"])
+            mocked.assert_called_once()
+
+        storage.write_text(json.dumps({"agy.locale": "en-US"}), encoding="utf-8")
+        with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True):
+            toast_en = self.call_tool(
+                "test_toast", {"language": "client", "locale": "zh-CN"}
+            )["result"]["structuredContent"]
+            self.assertEqual(toast_en["language"], "en")
+            self.assertIn("Test Notification", toast_en["title"])
+
+        storage.unlink()
+        with mock.patch.object(sm.cg, "send_desktop_toast", return_value=True):
+            toast_fallback = self.call_tool(
+                "test_toast", {"language": "client", "locale": "zh-CN"}
+            )["result"]["structuredContent"]
+            self.assertEqual(toast_fallback["language"], "zh")
+
+        # 5) UI JS smoke test: 4 language dropdown options, EN/ZH parity, previewLang("client")
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const html = fs.readFileSync(process.env.CG_HTML_PATH, "utf8");
+const scriptStart = html.indexOf("<script>");
+const scriptEnd = html.indexOf("</script>", scriptStart);
+const script = html.slice(scriptStart + "<script>".length, scriptEnd);
+function assert(cond, msg) { if (!cond) { console.error("ASSERT: " + msg); process.exit(1); } }
+function extractFunction(name) {
+  const idx = script.indexOf("function " + name + "(");
+  assert(idx !== -1, "missing function " + name);
+  const brace = script.indexOf("{", idx);
+  let depth = 0;
+  for (let i = brace; i < script.length; i++) {
+    const ch = script[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return script.slice(idx, i + 1);
+    }
+  }
+  assert(false, "unterminated function " + name);
+}
+
+// Verify I18N parity and required keys
+const i18nStart = script.indexOf("var I18N = {");
+assert(i18nStart !== -1, "missing I18N");
+const i18nBrace = script.indexOf("{", i18nStart);
+let depth = 0, i18nEnd = -1;
+for (let i = i18nBrace; i < script.length; i++) {
+  if (script[i] === "{") depth++;
+  else if (script[i] === "}") { depth--; if (depth === 0) { i18nEnd = i + 1; break; } }
+}
+const i18nCtx = {};
+vm.runInNewContext("var I18N = " + script.slice(i18nBrace, i18nEnd) + "; globalThis.__I18N = I18N;", i18nCtx);
+const enKeys = Object.keys(i18nCtx.__I18N.en).sort();
+const zhKeys = Object.keys(i18nCtx.__I18N.zh).sort();
+assert(JSON.stringify(enKeys) === JSON.stringify(zhKeys), "EN/ZH i18n keys diverged");
+assert(i18nCtx.__I18N.en.langClient === "Follow Antigravity client", "en langClient mismatch");
+assert(i18nCtx.__I18N.zh.langClient === "跟随 Antigravity 客户端", "zh langClient mismatch");
+assert(i18nCtx.__I18N.en.langAuto === "Auto (match conversation)", "en langAuto mismatch");
+assert(i18nCtx.__I18N.zh.langAuto === "自动（智能跟随对话）", "zh langAuto mismatch");
+
+// Verify previewLang() behavior for all 4 modes
+const prevCtx = {
+  state: {
+    draft: { language: "client" },
+    uiLang: "en",
+    hostLocale: "en-US",
+    snapshot: { detectedClientLanguage: "zh" }
+  },
+  navigator: { language: "en-US" }
+};
+vm.runInNewContext(extractFunction("previewLang") + "\nglobalThis.__previewLang = previewLang;", prevCtx);
+assert(prevCtx.__previewLang() === "zh", "client mode should prefer snapshot.detectedClientLanguage=zh");
+prevCtx.state.snapshot.detectedClientLanguage = "en";
+prevCtx.state.hostLocale = "zh-CN";
+assert(prevCtx.__previewLang() === "en", "client mode should prefer snapshot.detectedClientLanguage=en");
+prevCtx.state.snapshot.detectedClientLanguage = null;
+prevCtx.state.hostLocale = "zh-CN";
+assert(prevCtx.__previewLang() === "zh", "client mode should fallback to hostLocale zh-CN");
+prevCtx.state.hostLocale = "";
+prevCtx.navigator = { language: "en-US" };
+assert(prevCtx.__previewLang() === "en", "client mode should fallback to navigator.language en-US");
+prevCtx.state.draft.language = "auto";
+prevCtx.state.uiLang = "zh";
+assert(prevCtx.__previewLang() === "zh", "auto mode should follow uiLang");
+prevCtx.state.draft.language = "en";
+assert(prevCtx.__previewLang() === "en", "explicit en mode");
+prevCtx.state.draft.language = "zh";
+assert(prevCtx.__previewLang() === "zh", "explicit zh mode");
+
+// Verify all 4 options exist in renderOverviewPanel
+assert(script.indexOf('["auto", t("langAuto")], ["client", t("langClient")], ["zh", t("langZh")], ["en", t("langEn")]') !== -1, "langOptions must contain all 4 options");
+
+console.log("LANG_CLIENT_UI_OK");
+"""
+        env = os.environ.copy()
+        env["CG_HTML_PATH"] = str(ROOT / "assets" / "settings-ui.html")
+        proc = subprocess.run(
+            [node, "-"],
+            input=harness.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("LANG_CLIENT_UI_OK", proc.stdout.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ APP_MIME = "text/html;profile=mcp-app"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25")
 
-VALID_LANGUAGES = ("auto", "zh", "en")
+VALID_LANGUAGES = ("auto", "client", "zh", "en")
 _THRESHOLD_KEYS = (
     "sweetSpot",
     "hardCeiling",
@@ -225,7 +225,7 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "language": {"type": "string", "enum": ["auto", "zh", "en"]},
+                "language": {"type": "string", "enum": ["auto", "client", "zh", "en"]},
                 "locale": {"type": "string"},
                 "cwd": {
                     "type": "string",
@@ -911,6 +911,8 @@ def build_state_snapshot(
         "resolvedAt200k": _build_resolved_structured(cfg, 200_000),
         "resolvedAt1M": _build_resolved_structured(cfg, 1_000_000),
         "validNoticeStyles": list(cg.VALID_NOTICE_STYLES),
+        "validLanguages": list(VALID_LANGUAGES),
+        "detectedClientLanguage": cg.detect_antigravity_locale(),
         "validAccountSwitchModes": list(cg.VALID_ACCOUNT_SWITCH_MODES),
         "validModelSwitchModes": list(cg.VALID_MODEL_SWITCH_MODES),
         "validIdleColdReadModes": list(cg.VALID_IDLE_COLD_READ_MODES),
@@ -1110,15 +1112,22 @@ def _tool_test_toast(args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         if raw_lang not in VALID_LANGUAGES:
             raw_lang = "auto"
 
-    if raw_lang == "auto":
-        locale = str(args.get("locale") or "").strip().lower()
-        if not locale:
-            for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
-                env_val = str(os.environ.get(env_key) or "").strip().lower()
-                if env_val:
-                    locale = env_val
-                    break
-        lang = "zh" if locale.startswith("zh") else "en"
+    if raw_lang == "client":
+        resolved_lang = (
+            cg.detect_antigravity_locale()
+            or cg._normalize_client_locale(args.get("locale"))
+            or cg._detect_os_locale()
+            or "en"
+        )
+        lang = "zh" if resolved_lang == "zh" else "en"
+    elif raw_lang == "auto":
+        resolved_lang = (
+            cg._normalize_client_locale(args.get("locale"))
+            or cg.detect_antigravity_locale()
+            or cg._detect_os_locale()
+            or "en"
+        )
+        lang = "zh" if resolved_lang == "zh" else "en"
     elif raw_lang == "zh":
         lang = "zh"
     else:

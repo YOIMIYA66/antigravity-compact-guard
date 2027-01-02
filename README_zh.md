@@ -122,7 +122,7 @@
 - **可配置内容**：
   - `noticeStyle`（`card` / `compact` / `detailed` / `off`）并带**七档交互式实时预览**（`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `model_switch` / `idle_cold_read`）与实时 `guard` / `advise` 模式切换，与后端实际输出保持一致；
   - `desktopToast` 开关与一键**发送测试通知**；
-  - `language`（`auto` / `zh` / `en`）；
+  - `language`（`auto` / `client` / `zh` / `en`）；
   - 全部上下文阈值（`sweetSpot`、`hardCeiling`、`resetBelow`、`maxCompactionsBeforeHandoff`、`hardBrake` / `hardBrakeAt`、`coldMiss*`），输入时实时显示 512K 窗口下的换算徽章与防重叠错位标尺；
   - **切号冷读智能保护**（`accountSwitchGuard` 模式切换、`accountSwitchThreshold` 快捷预设）；
   - **换模型冷读智能保护**（`modelSwitchGuard` 模式切换、`modelSwitchThreshold` 快捷预设 `20%` / `25%` / `35%` / `150K`）；
@@ -275,7 +275,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
 | `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | 模型子串 → 阈值覆盖映射（JSON 对象，支持 `idleColdReadMinutes`、`idleColdReadThreshold` 与 `idleColdReadMode`） |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
-| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` / `"zh"` / `"en"` |
+| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"`（会话粘性对话检测，中性输入回退客户端语言）/ `"client"`（跟随 Antigravity 客户端语言）/ `"zh"` / `"en"` |
 | `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"` / `"compact"` / `"detailed"` / `"off"` |
 | `desktopToast` | `COMPACT_GUARD_DESKTOP_TOAST` | `false` | `true` / `false`（系统原生桌面 Toast 通知） |
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | 可选单次硬刹车开关 |
