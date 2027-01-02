@@ -1247,8 +1247,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       toastSent: "Test toast sent.",
       toastUnsent: "Desktop toast is unavailable on this system.",
       languageLabel: "Notice language",
-      languageDesc: "Controls language for inline cards and desktop toasts.",
+      languageDesc: "Controls language for inline cards and desktop toasts (Auto remembers session language; Client follows Antigravity UI locale).",
       langAuto: "Auto (match conversation)",
+      langClient: "Follow Antigravity client",
       langZh: "中文",
       langEn: "English",
       sectionRuler: "Context window thresholds",
@@ -1539,8 +1540,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       toastSent: "测试通知已发送。",
       toastUnsent: "当前系统不支持或无法发送桌面通知。",
       languageLabel: "提醒语言",
-      languageDesc: "控制聊天卡片与桌面通知所使用的语言。",
-      langAuto: "自动（跟随对话语言）",
+      languageDesc: "控制聊天卡片与桌面通知语言（自动模式会记住当前会话语言；客户端模式跟随 Antigravity 界面语言）。",
+      langAuto: "自动（智能跟随对话）",
+      langClient: "跟随 Antigravity 客户端",
       langZh: "中文",
       langEn: "English",
       sectionRuler: "上下文窗口阈值",
@@ -2049,8 +2051,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       state.hostLocale = hostContext.locale;
       if (state.snapshot && !state.uiLangUserSet) {
         var cfgLang = state.draft ? state.draft.language : (state.snapshot.effectiveConfig || {}).language;
-        if (cfgLang === "auto") {
-          state.uiLang = /^zh/i.test(state.hostLocale) ? "zh" : "en";
+        if (cfgLang === "auto" || cfgLang === "client") {
+          var clientLang = cfgLang === "client" ? (state.snapshot.detectedClientLanguage || "") : "";
+          if (clientLang === "zh" || clientLang === "en") state.uiLang = clientLang;
+          else state.uiLang = /^zh/i.test(state.hostLocale) ? "zh" : "en";
           renderAll();
         }
       }
@@ -2469,6 +2473,12 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
   function previewLang() {
     var lang = state.draft ? state.draft.language : "auto";
     if (lang === "zh" || lang === "en") return lang;
+    if (lang === "client") {
+      var clientLang = state.snapshot && state.snapshot.detectedClientLanguage;
+      if (clientLang === "zh" || clientLang === "en") return clientLang;
+      var loc = state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "");
+      return /^zh/i.test(loc || "") ? "zh" : "en";
+    }
     return state.uiLang === "zh" ? "zh" : "en";
   }
 
@@ -2536,6 +2546,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       resolvedAt1M: {},
       lowerLayerModelKeys: [],
       validNoticeStyles: ["card", "compact", "detailed", "off"],
+      validLanguages: ["auto", "client", "zh", "en"],
+      detectedClientLanguage: null,
       modelOverrideKeys: MODEL_FIELDS.map(function (d) { return d.key; }),
       tokenSavingsSummary: mockSavings,
       cacheMissAttribution: mockAttribution,
@@ -2621,6 +2633,11 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         var cfgLang = (snapshot.effectiveConfig || {}).language || "auto";
         if (cfgLang === "zh") state.uiLang = "zh";
         else if (cfgLang === "en") state.uiLang = "en";
+        else if (cfgLang === "client") {
+          var clientLang = snapshot.detectedClientLanguage;
+          if (clientLang === "zh" || clientLang === "en") state.uiLang = clientLang;
+          else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
+        }
         else state.uiLang = /^zh/i.test(state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")) ? "zh" : "en";
       }
     }
@@ -3350,7 +3367,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       ? '<span class="inline-feedback ' + (state.toastTestKind === "success" ? "ok" : "err") + '" role="status">' + esc(state.toastTestFeedback) + '</span>'
       : "";
 
-    var langOptions = [["auto", t("langAuto")], ["zh", t("langZh")], ["en", t("langEn")]].map(function (pair) {
+    var langOptions = [["auto", t("langAuto")], ["client", t("langClient")], ["zh", t("langZh")], ["en", t("langEn")]].map(function (pair) {
       return '<option value="' + pair[0] + '"' + (d.language === pair[0] ? " selected" : "") + '>' + esc(pair[1]) + '</option>';
     }).join("");
 
@@ -4268,7 +4285,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
     state.toastTestFeedback = "";
     renderAll();
     var toastArgs = {
-      language: previewLang(),
+      language: (state.draft && state.draft.language === "client") ? "client" : previewLang(),
       locale: state.hostLocale || (typeof navigator !== "undefined" ? navigator.language : "")
     };
     if (state.cwd) toastArgs.cwd = state.cwd;

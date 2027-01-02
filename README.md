@@ -123,7 +123,7 @@ Configure everything visually inside Antigravity App — no terminal required. C
 - **What it configures**:
   - `noticeStyle` (`card` / `compact` / `detailed` / `off`) with a **7-tier interactive live preview** (`sweet_spot` / `hard_ceiling` / `cold_miss` / `handoff` / `account_switch` / `model_switch` / `idle_cold_read`) and live `guard` / `advise` mode switching aligned with backend output,
   - `desktopToast` toggle with one-click **Send Test Toast**,
-  - `language` (`auto` / `zh` / `en`),
+  - `language` (`auto` / `client` / `zh` / `en`),
   - All context thresholds (`sweetSpot`, `hardCeiling`, `resetBelow`, `maxCompactionsBeforeHandoff`, `hardBrake` / `hardBrakeAt`, `coldMiss*`) with live resolved 512K badges and staggered ruler pins,
   - **Account-Switch Cold-Read Guard** (`accountSwitchGuard` mode chips, `accountSwitchThreshold` with quick presets),
   - **Model-Switch Cold-Read Guard** (`modelSwitchGuard` mode chips, `modelSwitchThreshold` with `20%` / `25%` / `35%` / `150K` presets),
@@ -283,7 +283,7 @@ python ~/.gemini/config/plugins/compact-guard/scripts/compact_guard.py --reset
 | `deduplicateWithAutoCompact` | `COMPACT_GUARD_DEDUPLICATE_WITH_AUTO_COMPACT` | `true` | `true` / `false` |
 | `thresholdsByModel` | `COMPACT_GUARD_THRESHOLDS_BY_MODEL` | `{}` | JSON map of model substring → threshold overrides (including `idleColdReadMinutes`, `idleColdReadThreshold`, and `idleColdReadMode`) |
 | `skipSubagents` | `COMPACT_GUARD_SKIP_SUBAGENTS` | `true` | `true` / `false` |
-| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"`, `"en"`, or `"zh"` |
+| `language` | `COMPACT_GUARD_LANG` | `"auto"` | `"auto"` (session-sticky conversation detection with Antigravity client fallback), `"client"` (follow Antigravity client locale), `"en"`, or `"zh"` |
 | `noticeStyle` | `COMPACT_GUARD_NOTICE_STYLE` | `"card"` | `"card"`, `"compact"`, `"detailed"`, or `"off"` |
 | `desktopToast` | `COMPACT_GUARD_DESKTOP_TOAST` | `false` | `true` / `false` (detached OS toast notification) |
 | `hardBrake` | `COMPACT_GUARD_HARD_BRAKE` | `false` | Opt-in once-per-cycle pre-turn pause |

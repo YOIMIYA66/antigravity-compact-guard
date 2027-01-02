@@ -62,7 +62,7 @@ VALID_ACCOUNT_SWITCH_MODES = ("guard", "advise", "off")
 VALID_MODEL_SWITCH_MODES = ("guard", "advise", "off")
 VALID_IDLE_COLD_READ_MODES = ("advise", "guard", "off")
 VALID_AUTO_HANDOFF_MODES = ("off", "ask", "auto")
-VALID_LANGUAGES = ("auto", "zh", "en")
+VALID_LANGUAGES = ("auto", "client", "zh", "en")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "sweetSpot": "48%",
@@ -977,7 +977,13 @@ def _load_config_with_sources(
     cfg["deduplicateWithAutoCompact"] = bool(cfg.get("deduplicateWithAutoCompact", True))
     cfg["coldMissEnabled"] = bool(cfg.get("coldMissEnabled", True))
     cfg["coldMissMaxHitPct"] = _coerce_hit_pct(cfg.get("coldMissMaxHitPct", 20), 20)
-    cfg["language"] = str(cfg.get("language", "auto")).strip().lower() or "auto"
+    raw_lang_cfg = cfg.get("language", "auto")
+    lang_norm = raw_lang_cfg.strip().lower() if isinstance(raw_lang_cfg, str) else ""
+    if lang_norm in ("zh-cn", "cn") or lang_norm.startswith("zh-"):
+        lang_norm = "zh"
+    elif lang_norm in ("en-us",) or lang_norm.startswith("en-"):
+        lang_norm = "en"
+    cfg["language"] = lang_norm if lang_norm in VALID_LANGUAGES else "auto"
     cfg["noticeStyle"] = _coerce_notice_style(cfg.get("noticeStyle", "card"), "card")
     cfg["desktopToast"] = bool(cfg.get("desktopToast", False))
     cfg["accountSwitchGuard"] = _coerce_account_switch_mode(
@@ -2705,16 +2711,305 @@ def _write_no_match_scan_cache(
 
 
 # ---------------------------------------------------------------------------
+# Antigravity client-locale & 4-mode language detection (fail-open, 0 deps)
+# ---------------------------------------------------------------------------
+
+_APP_STORAGE_MAX_BYTES = 2 * 1024 * 1024
+_BCP47_LOCALE_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+_NEUTRAL_SYSTEM_PREFIXES = (
+    "<system_message",
+    "<context_summary",
+    "<subagent",
+    "<background_task",
+    "[system",
+)
+_LANG_UNSET: Any = object()
+
+
+def antigravity_app_storage_path(
+    platform_name: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+    home: Optional[Path] = None,
+) -> Path:
+    """Return the cross-platform path to Antigravity's app_storage.json."""
+    plat = sys.platform if platform_name is None else platform_name
+    env_map = os.environ if env is None else env
+    base_home = Path.home() if home is None else Path(home)
+    if plat == "win32":
+        appdata = str(env_map.get("APPDATA") or "").strip()
+        if appdata:
+            return Path(appdata) / "Antigravity" / "app_storage.json"
+        return base_home / "AppData" / "Roaming" / "Antigravity" / "app_storage.json"
+    if plat == "darwin":
+        return base_home / "Library" / "Application Support" / "Antigravity" / "app_storage.json"
+    xdg = str(env_map.get("XDG_CONFIG_HOME") or "").strip()
+    if xdg:
+        return Path(xdg) / "Antigravity" / "app_storage.json"
+    return base_home / ".config" / "Antigravity" / "app_storage.json"
+
+
+def antigravity_argv_path(home: Optional[Path] = None) -> Path:
+    """Return the path to ~/.antigravity/argv.json."""
+    base_home = Path.home() if home is None else Path(home)
+    return base_home / ".antigravity" / "argv.json"
+
+
+def _strip_jsonc_comments(raw: str) -> str:
+    """Strip // line comments, /* ... */ block comments, and trailing commas outside JSON strings."""
+    if not raw:
+        return ""
+    # Pass 1: strip // and /* ... */ comments outside double-quoted strings.
+    no_comments: List[str] = []
+    n = len(raw)
+    i = 0
+    in_string = False
+    escaped = False
+    while i < n:
+        ch = raw[i]
+        if in_string:
+            no_comments.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            no_comments.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"):
+                i += 1
+            i = i + 2 if i + 1 < n else n
+            continue
+        no_comments.append(ch)
+        i += 1
+
+    # Pass 2: strip trailing commas before '}' or ']' outside double-quoted strings.
+    cleaned = "".join(no_comments)
+    out: List[str] = []
+    m = len(cleaned)
+    j = 0
+    in_string = False
+    escaped = False
+    while j < m:
+        ch = cleaned[j]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            j += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            j += 1
+            continue
+        if ch == ",":
+            k = j + 1
+            while k < m and cleaned[k] in " \t\r\n":
+                k += 1
+            if k < m and cleaned[k] in "}]":
+                j += 1
+                continue
+        out.append(ch)
+        j += 1
+    return "".join(out)
+
+
+def _normalize_client_locale(value: Any) -> Optional[str]:
+    """Normalize a locale string to 'zh', 'en', or None (unknown/unset)."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        text = text[1:-1].strip()
+    if not text:
+        return None
+    low = text.lower()
+    low = re.split(r"[.@]", low, maxsplit=1)[0].strip()
+    low = low.replace("_", "-").strip()
+    if not low or low in ("auto", "system", "default", "c", "posix"):
+        return None
+    if low == "zh" or low.startswith("zh-") or low.startswith("chinese"):
+        return "zh"
+    if low == "en" or low.startswith("en-") or low.startswith("english"):
+        return "en"
+    if _BCP47_LOCALE_RE.match(low):
+        return "en"
+    return None
+
+
+def detect_antigravity_locale(
+    storage_path: Optional[Path] = None,
+    argv_path: Optional[Path] = None,
+) -> Optional[str]:
+    """Detect Antigravity client UI locale ('zh' / 'en' / None), fail-open with 2 MB guard."""
+    sp = antigravity_app_storage_path() if storage_path is None else Path(storage_path)
+    try:
+        if sp.is_file() and sp.stat().st_size <= _APP_STORAGE_MAX_BYTES:
+            raw = sp.read_text(encoding="utf-8-sig", errors="replace")
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                norm = _normalize_client_locale(data.get("agy.locale"))
+                if norm in ("zh", "en"):
+                    return norm
+    except Exception:
+        pass
+
+    ap = antigravity_argv_path() if argv_path is None else Path(argv_path)
+    try:
+        if ap.is_file() and ap.stat().st_size <= _APP_STORAGE_MAX_BYTES:
+            raw = ap.read_text(encoding="utf-8-sig", errors="replace")
+            data = json.loads(_strip_jsonc_comments(raw))
+            if isinstance(data, dict):
+                norm = _normalize_client_locale(data.get("locale"))
+                if norm in ("zh", "en"):
+                    return norm
+    except Exception:
+        pass
+
+    return None
+
+
+def _detect_os_locale() -> Optional[str]:
+    """Detect OS locale ('zh' / 'en' / None) from env vars, Win32 UI lang, or locale module."""
+    try:
+        for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+            val = os.environ.get(env_key)
+            if val:
+                norm = _normalize_client_locale(val)
+                if norm in ("zh", "en"):
+                    return norm
+        language_env = os.environ.get("LANGUAGE")
+        if language_env:
+            for part in language_env.split(":"):
+                part = part.strip()
+                if not part:
+                    continue
+                norm = _normalize_client_locale(part)
+                if norm in ("zh", "en"):
+                    return norm
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            lang_id = int(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+            primary = lang_id & 0x3FF
+            if primary == 0x04:
+                return "zh"
+            if primary == 0x09:
+                return "en"
+        except Exception:
+            pass
+
+    try:
+        import locale
+
+        loc = locale.getlocale()[0]
+        norm = _normalize_client_locale(loc)
+        if norm in ("zh", "en"):
+            return norm
+    except Exception:
+        pass
+
+    return None
+
+
+def _is_neutral_language_input(text: str) -> bool:
+    """Return True if text carries no reliable conversation-language signal."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return True
+    if stripped.startswith("/"):
+        return True
+    low = stripped.lower()
+    if low.startswith(_NEUTRAL_SYSTEM_PREFIXES):
+        return True
+    if "<system_message>" in low or "<context_summary>" in low:
+        return True
+    if len(_LATIN_WORD_RE.findall(stripped)) < 2:
+        return True
+    return False
+
+
+def infer_input_language(text: str) -> Optional[str]:
+    """Infer 'zh', 'en', or None (neutral input) from a user message."""
+    if text and _CJK_RE.search(text):
+        return "zh"
+    if _is_neutral_language_input(text):
+        return None
+    return "en"
+
+
+# ---------------------------------------------------------------------------
 # Dynamic bilingual message formatting (zero hardcoded threshold numbers)
 # ---------------------------------------------------------------------------
 
-def detect_language(cfg_lang: str, last_user_input: str) -> str:
-    if cfg_lang in ("zh", "zh-cn", "cn"):
+def detect_language(
+    cfg_lang: str,
+    last_user_input: str,
+    *,
+    session_lang: Optional[str] = None,
+    title: str = "",
+    client_locale: Any = _LANG_UNSET,
+    os_locale: Any = _LANG_UNSET,
+) -> str:
+    raw = str(cfg_lang or "").strip().lower()
+    if raw in ("zh", "zh-cn", "cn") or raw.startswith("zh-"):
         return "zh"
-    if cfg_lang in ("en", "en-us"):
+    if raw in ("en", "en-us") or raw.startswith("en-"):
         return "en"
+    if raw == "client":
+        c = (
+            detect_antigravity_locale()
+            if client_locale is _LANG_UNSET
+            else _normalize_client_locale(client_locale)
+        )
+        if c in ("zh", "en"):
+            return c
+        o = (
+            _detect_os_locale()
+            if os_locale is _LANG_UNSET
+            else _normalize_client_locale(os_locale)
+        )
+        if o in ("zh", "en"):
+            return o
+        return "en"
+    # Default: "auto" (conversation-aware with session-sticky, title, and client fallback)
     if last_user_input and _CJK_RE.search(last_user_input):
         return "zh"
+    if _is_neutral_language_input(last_user_input):
+        if session_lang in ("zh", "en"):
+            return session_lang
+        if title and _CJK_RE.search(title):
+            return "zh"
+        c = (
+            detect_antigravity_locale()
+            if client_locale is _LANG_UNSET
+            else _normalize_client_locale(client_locale)
+        )
+        if c in ("zh", "en"):
+            return c
+        return "en"
     return "en"
 
 
@@ -4522,7 +4817,37 @@ def evaluate_hook(
     last_compactions = int(conv_state.get("compactionCount", -1))
     notified: List[str] = list(conv_state.get("notified", []))
     brake_used = bool(conv_state.get("hardBrakeUsed", False))
-    lang = detect_language(str(eff_cfg.get("language", "auto")), last_input)
+    raw_prev_lang = conv_state.get("detectedLang")
+    prev_lang: Optional[str] = raw_prev_lang if raw_prev_lang in ("zh", "en") else None
+    inferred_lang = infer_input_language(last_input)
+    session_lang_for_detect: Optional[str] = (
+        inferred_lang if inferred_lang in ("zh", "en") else prev_lang
+    )
+    eff_lang_cfg = str(eff_cfg.get("language", "auto")).strip().lower() or "auto"
+    conv_title = ""
+    if (
+        eff_lang_cfg == "auto"
+        and _is_neutral_language_input(last_input)
+        and not prev_lang
+    ):
+        try:
+            conv_title = _read_conversation_titles(app_dir, [conversation_id]).get(
+                conversation_id, ""
+            )
+        except Exception:
+            conv_title = ""
+    lang = detect_language(
+        eff_lang_cfg,
+        last_input,
+        session_lang=session_lang_for_detect,
+        title=conv_title,
+    )
+
+    def _with_lang(updates: Dict[str, Any]) -> Dict[str, Any]:
+        if session_lang_for_detect in ("zh", "en"):
+            updates["detectedLang"] = session_lang_for_detect
+        return updates
+
     max_comp = int(eff_cfg.get("maxCompactionsBeforeHandoff", 4))
 
     is_post_compaction_drop = (
@@ -4600,15 +4925,17 @@ def evaluate_hook(
                         _commit_conversation_state(
                             state_path,
                             conversation_id,
-                            {
-                                "accountSwitchHandledTs": sw["timestamp"],
-                                "accountSwitchLastAction": "deduped_by_sibling",
-                                "compactionCount": compactions,
-                                "lastPct": round(pct, 1),
-                                "updatedAt": now_ts,
-                                "notified": notified,
-                                "hardBrakeUsed": brake_used,
-                            },
+                            _with_lang(
+                                {
+                                    "accountSwitchHandledTs": sw["timestamp"],
+                                    "accountSwitchLastAction": "deduped_by_sibling",
+                                    "compactionCount": compactions,
+                                    "lastPct": round(pct, 1),
+                                    "updatedAt": now_ts,
+                                    "notified": notified,
+                                    "hardBrakeUsed": brake_used,
+                                }
+                            ),
                         )
                         return {}
 
@@ -4654,7 +4981,7 @@ def evaluate_hook(
                     guard_updates["idleColdReadHandledLastCallTs"] = last_llm_call_ts
                     guard_updates["idleColdReadLastAction"] = "suppressed_by_switch"
                 saved_ok = _commit_conversation_state(
-                    state_path, conversation_id, guard_updates
+                    state_path, conversation_id, _with_lang(guard_updates)
                 )
                 if not saved_ok:
                     if ac_claim_created:
@@ -4854,13 +5181,15 @@ def evaluate_hook(
                     _commit_conversation_state(
                         state_path,
                         conversation_id,
-                        {
-                            "modelSwitchHandledKey": ms_key,
-                            "modelSwitchLastAction": "deduped_by_sibling",
-                            "modelSwitchLastFrom": prev_model_key,
-                            "modelSwitchLastTo": next_model_key,
-                            "updatedAt": now_ts,
-                        },
+                        _with_lang(
+                            {
+                                "modelSwitchHandledKey": ms_key,
+                                "modelSwitchLastAction": "deduped_by_sibling",
+                                "modelSwitchLastFrom": prev_model_key,
+                                "modelSwitchLastTo": next_model_key,
+                                "updatedAt": now_ts,
+                            }
+                        ),
                     )
                     return {}
             action = (
@@ -4891,7 +5220,7 @@ def evaluate_hook(
                     )
             try:
                 saved_ok = _commit_conversation_state(
-                    state_path, conversation_id, ms_updates
+                    state_path, conversation_id, _with_lang(ms_updates)
                 )
             except Exception:
                 saved_ok = False
@@ -5070,16 +5399,18 @@ def evaluate_hook(
                             _commit_conversation_state(
                                 state_path,
                                 conversation_id,
-                                {
-                                    "idleColdReadHandledLastCallTs": last_llm_call_ts,
-                                    "idleColdReadLastAction": "deduped_by_sibling",
-                                    "idleColdReadLastMinutes": idle_elapsed_minutes,
-                                    "updatedAt": now_ts,
-                                    "compactionCount": compactions,
-                                    "lastPct": round(pct, 1),
-                                    "notified": notified,
-                                    "hardBrakeUsed": brake_used,
-                                },
+                                _with_lang(
+                                    {
+                                        "idleColdReadHandledLastCallTs": last_llm_call_ts,
+                                        "idleColdReadLastAction": "deduped_by_sibling",
+                                        "idleColdReadLastMinutes": idle_elapsed_minutes,
+                                        "updatedAt": now_ts,
+                                        "compactionCount": compactions,
+                                        "lastPct": round(pct, 1),
+                                        "notified": notified,
+                                        "hardBrakeUsed": brake_used,
+                                    }
+                                ),
                             )
                         except Exception:
                             pass
@@ -5101,16 +5432,18 @@ def evaluate_hook(
                                 _commit_conversation_state(
                                     state_path,
                                     conversation_id,
-                                    {
-                                        "idleColdReadHandledLastCallTs": last_llm_call_ts,
-                                        "idleColdReadLastAction": "deduped_by_sibling",
-                                        "idleColdReadLastMinutes": idle_elapsed_minutes,
-                                        "updatedAt": now_ts,
-                                        "compactionCount": compactions,
-                                        "lastPct": round(pct, 1),
-                                        "notified": notified,
-                                        "hardBrakeUsed": brake_used,
-                                    },
+                                    _with_lang(
+                                        {
+                                            "idleColdReadHandledLastCallTs": last_llm_call_ts,
+                                            "idleColdReadLastAction": "deduped_by_sibling",
+                                            "idleColdReadLastMinutes": idle_elapsed_minutes,
+                                            "updatedAt": now_ts,
+                                            "compactionCount": compactions,
+                                            "lastPct": round(pct, 1),
+                                            "notified": notified,
+                                            "hardBrakeUsed": brake_used,
+                                        }
+                                    ),
                                 )
                             except Exception:
                                 pass
@@ -5142,7 +5475,7 @@ def evaluate_hook(
                         idle_updates["lastNotifiedAt"] = now_ts
                         idle_updates["lastNotifiedTier"] = f"idle_{tier}"
                     saved_ok = _commit_conversation_state(
-                        state_path, conversation_id, idle_updates
+                        state_path, conversation_id, _with_lang(idle_updates)
                     )
                 except Exception:
                     saved_ok = False
@@ -5297,7 +5630,7 @@ def evaluate_hook(
             "lastNotifiedAt": now_ts,
             "lastNotifiedTier": "hard_brake",
         }
-        if not _commit_conversation_state(state_path, conversation_id, brake_updates):
+        if not _commit_conversation_state(state_path, conversation_id, _with_lang(brake_updates)):
             return {}
         return _emit_hard_brake_response(
             app_dir,
@@ -5495,6 +5828,7 @@ def evaluate_hook(
         or conv_state.get("hardBrakeUsed") != brake_used
         or cold_miss_suppressed_ts is not None
         or idle_cold_miss_suppressed_ts is not None
+        or (inferred_lang in ("zh", "en") and inferred_lang != prev_lang)
     ):
         tier_updates: Dict[str, Any] = {
             "compactionCount": compactions,
@@ -5513,7 +5847,7 @@ def evaluate_hook(
         elif armed_handoff_emitted:
             tier_updates["lastNotifiedAt"] = now_ts
             tier_updates["lastNotifiedTier"] = "armed"
-        _commit_conversation_state(state_path, conversation_id, tier_updates)
+        _commit_conversation_state(state_path, conversation_id, _with_lang(tier_updates))
 
     if tier_to_emit is None or suppressed_by_sibling:
         if armed_handoff_emitted and handoff_armed_info is not None:

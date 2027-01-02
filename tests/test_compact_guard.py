@@ -183,6 +183,14 @@ def format_glog_auth_line(ts: float, attempt: int = 1, frac: Optional[str] = Non
 
 
 class CompactGuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        p1 = mock.patch.object(cg, "detect_antigravity_locale", return_value=None)
+        p2 = mock.patch.object(cg, "_detect_os_locale", return_value=None)
+        p1.start()
+        p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
+
     def test_flexible_threshold_parser(self) -> None:
         self.assertEqual(cg.parse_threshold("48%", 512_000), 245_760)
         self.assertEqual(cg.parse_threshold(50, 512_000), 256_000)
@@ -393,8 +401,14 @@ class CompactGuardTests(unittest.TestCase):
             env = dict(os.environ)
             env["PYTHONIOENCODING"] = "cp936"
             env.pop("PYTHONUTF8", None)
-            # Isolate from any real user config
+            # Isolate from any real user config, client storage, or locale env
             env["COMPACT_GUARD_CONFIG"] = str(tmp / "nonexistent-user-cfg.json")
+            env["APPDATA"] = str(tmp / "no-appdata")
+            env["XDG_CONFIG_HOME"] = str(tmp / "no-xdg")
+            env["HOME"] = str(tmp / "no-home")
+            env["USERPROFILE"] = str(tmp / "no-home")
+            for loc_key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+                env.pop(loc_key, None)
 
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "compact_guard.py")],
@@ -768,9 +782,18 @@ class CompactGuardTests(unittest.TestCase):
             self.assertEqual(rec["title"], "")
 
             # Subprocess smoke test for --doctor
+            doc_env = dict(os.environ)
+            doc_env["COMPACT_GUARD_CONFIG"] = str(tmp / "nonexistent-user-cfg.json")
+            doc_env["APPDATA"] = str(tmp / "no-appdata")
+            doc_env["XDG_CONFIG_HOME"] = str(tmp / "no-xdg")
+            doc_env["HOME"] = str(tmp / "no-home")
+            doc_env["USERPROFILE"] = str(tmp / "no-home")
+            for loc_key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+                doc_env.pop(loc_key, None)
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "compact_guard.py"), "--doctor", "--cwd", str(ws_dir)],
                 capture_output=True,
+                env=doc_env,
                 timeout=10,
                 check=False,
             )
@@ -9591,6 +9614,431 @@ class TokenSavingsAnalyticsTests(unittest.TestCase):
             self.assertIsNone(failed["tokenSavingsSummary"])
             self.assertIsNone(failed["cacheMissAttribution"])
             self.assertIsNone(failed["tokenSavingsCacheStats"])
+
+
+class ClientLocaleAndLanguageSyncTests(unittest.TestCase):
+    def test_antigravity_app_storage_and_argv_paths(self) -> None:
+        win_env = {"APPDATA": "/fake/roaming"}
+        self.assertEqual(
+            cg.antigravity_app_storage_path(
+                platform_name="win32", env=win_env, home=Path("/fake/home")
+            ),
+            Path("/fake/roaming") / "Antigravity" / "app_storage.json",
+        )
+        self.assertEqual(
+            cg.antigravity_app_storage_path(
+                platform_name="win32", env={}, home=Path("/fake/home")
+            ),
+            Path("/fake/home") / "AppData" / "Roaming" / "Antigravity" / "app_storage.json",
+        )
+        self.assertEqual(
+            cg.antigravity_app_storage_path(
+                platform_name="darwin", env={}, home=Path("/Users/demo")
+            ),
+            Path("/Users/demo")
+            / "Library"
+            / "Application Support"
+            / "Antigravity"
+            / "app_storage.json",
+        )
+        self.assertEqual(
+            cg.antigravity_app_storage_path(
+                platform_name="linux",
+                env={"XDG_CONFIG_HOME": "/xdg/cfg"},
+                home=Path("/home/demo"),
+            ),
+            Path("/xdg/cfg") / "Antigravity" / "app_storage.json",
+        )
+        self.assertEqual(
+            cg.antigravity_app_storage_path(
+                platform_name="linux", env={}, home=Path("/home/demo")
+            ),
+            Path("/home/demo") / ".config" / "Antigravity" / "app_storage.json",
+        )
+        self.assertEqual(
+            cg.antigravity_argv_path(home=Path("/home/demo")),
+            Path("/home/demo") / ".antigravity" / "argv.json",
+        )
+
+    def test_strip_jsonc_comments_and_trailing_commas(self) -> None:
+        raw = (
+            "{\n"
+            "  // leading line comment\n"
+            '  "url": "http://example.com/*keep*/?a=1,]", /* inline block */\n'
+            '  "escaped": "quote \\" // still inside string \\\\", // trailing comment\n'
+            '  "list": [1, 2, /* comment */ ],\n'
+            '  "locale": "zh-cn", // trailing comma\n'
+            "}\n"
+        )
+        parsed = json.loads(cg._strip_jsonc_comments(raw))
+        self.assertEqual(parsed["url"], "http://example.com/*keep*/?a=1,]")
+        self.assertEqual(parsed["escaped"], 'quote " // still inside string \\')
+        self.assertEqual(parsed["list"], [1, 2])
+        self.assertEqual(parsed["locale"], "zh-cn")
+
+    def test_normalize_client_locale_variants(self) -> None:
+        for val in (
+            "zh",
+            "zh-CN",
+            "zh_TW.UTF-8",
+            '"zh-cn"',
+            "'zh-Hans-CN'",
+            "Chinese (Simplified)_China.936",
+            "  ZH_cn@euro  ",
+        ):
+            with self.subTest(zh=val):
+                self.assertEqual(cg._normalize_client_locale(val), "zh")
+
+        for val in (
+            "en",
+            "en-US",
+            "en_GB.UTF-8",
+            '"en-us"',
+            "'en'",
+            "English_United States.1252",
+            "ja",
+            "ja-JP",
+            "ko",
+            "fr",
+            "de",
+            "pt-br",
+        ):
+            with self.subTest(en=val):
+                self.assertEqual(cg._normalize_client_locale(val), "en")
+
+        for val in (
+            "",
+            "   ",
+            "auto",
+            "system",
+            "default",
+            "C",
+            "POSIX",
+            "C.UTF-8",
+            "not a valid locale!",
+            None,
+            123,
+            [],
+        ):
+            with self.subTest(none=val):
+                self.assertIsNone(cg._normalize_client_locale(val))
+
+    def test_detect_antigravity_locale_precedence_guards_and_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            storage = tmp / "app_storage.json"
+            argv = tmp / "argv.json"
+
+            # Missing files -> None
+            self.assertIsNone(cg.detect_antigravity_locale(storage, argv))
+
+            # app_storage.json wins over argv.json
+            storage.write_text(json.dumps({"agy.locale": "zh-cn"}), encoding="utf-8")
+            argv.write_text(
+                '// argv comment\n{"locale": "en",}\n', encoding="utf-8"
+            )
+            self.assertEqual(cg.detect_antigravity_locale(storage, argv), "zh")
+
+            # Quoted value in app_storage.json wins
+            storage.write_text(json.dumps({"agy.locale": '"en-us"'}), encoding="utf-8")
+            argv.write_text('{"locale": "zh-cn"}', encoding="utf-8")
+            self.assertEqual(cg.detect_antigravity_locale(storage, argv), "en")
+
+            # Non-zh/en BCP-47 tag (ja / fr) maps to "en" without falling through to stale argv.json
+            for tag in ("ja", "fr", "de-DE"):
+                storage.write_text(json.dumps({"agy.locale": tag}), encoding="utf-8")
+                argv.write_text('{"locale": "zh-cn"}', encoding="utf-8")
+                self.assertEqual(cg.detect_antigravity_locale(storage, argv), "en")
+
+            # Empty / "auto" in app_storage.json falls through to JSONC argv.json
+            for unset in ("", "auto", "system"):
+                storage.write_text(json.dumps({"agy.locale": unset}), encoding="utf-8")
+                argv.write_text(
+                    '{\n  // url inside string\n  "homepage": "http://example.com",\n  "locale": "zh-cn",\n}\n',
+                    encoding="utf-8",
+                )
+                self.assertEqual(cg.detect_antigravity_locale(storage, argv), "zh")
+
+            # >2 MB guard skips oversized app_storage.json and falls through to argv.json
+            oversized = tmp / "big_storage.json"
+            oversized.write_bytes(b" " * (cg._APP_STORAGE_MAX_BYTES + 16))
+            self.assertEqual(cg.detect_antigravity_locale(oversized, argv), "zh")
+
+            # >2 MB guard skips oversized argv.json -> None
+            oversized_argv = tmp / "big_argv.json"
+            oversized_argv.write_bytes(b" " * (cg._APP_STORAGE_MAX_BYTES + 16))
+            self.assertIsNone(cg.detect_antigravity_locale(oversized, oversized_argv))
+
+            # Corrupt JSON in both fails open -> None
+            storage.write_text("{corrupt json", encoding="utf-8")
+            argv.write_text("{{{not jsonc", encoding="utf-8")
+            self.assertIsNone(cg.detect_antigravity_locale(storage, argv))
+
+    def test_detect_os_locale_env_vars(self) -> None:
+        clean_env = {"LC_ALL": "", "LC_MESSAGES": "", "LANG": "", "LANGUAGE": ""}
+        with mock.patch.dict(os.environ, {**clean_env, "LC_ALL": "zh_CN.UTF-8"}, clear=False):
+            self.assertEqual(cg._detect_os_locale(), "zh")
+        with mock.patch.dict(os.environ, {**clean_env, "LANG": "en_US.UTF-8"}, clear=False):
+            self.assertEqual(cg._detect_os_locale(), "en")
+        with mock.patch.dict(
+            os.environ, {**clean_env, "LANGUAGE": ":zh_TW:en_US"}, clear=False
+        ):
+            self.assertEqual(cg._detect_os_locale(), "zh")
+        with mock.patch.dict(
+            os.environ, {**clean_env, "LANGUAGE": "fr_FR:zh_CN"}, clear=False
+        ):
+            self.assertEqual(cg._detect_os_locale(), "en")
+
+    def test_detect_language_four_modes_and_neutral_inputs(self) -> None:
+        # Explicit zh / en modes
+        self.assertEqual(cg.detect_language("zh", "Hello world"), "zh")
+        self.assertEqual(cg.detect_language("zh-CN", "Hello world"), "zh")
+        self.assertEqual(cg.detect_language("en", "请帮我排查问题"), "en")
+        self.assertEqual(cg.detect_language("en-US", "请帮我排查问题"), "en")
+
+        # Client mode: client_locale > os_locale > "en", ignores user input
+        self.assertEqual(
+            cg.detect_language("client", "Please explain this code", client_locale="zh-cn", os_locale="en"),
+            "zh",
+        )
+        self.assertEqual(
+            cg.detect_language("client", "帮我检查这段代码", client_locale="en-US", os_locale="zh"),
+            "en",
+        )
+        self.assertEqual(
+            cg.detect_language("client", "Hello world", client_locale=None, os_locale="zh_CN.UTF-8"),
+            "zh",
+        )
+        self.assertEqual(
+            cg.detect_language("client", "帮我检查", client_locale=None, os_locale=None),
+            "en",
+        )
+
+        # Auto mode: neutral input classification & fallback chain
+        neutral_inputs = [
+            "",
+            "   ",
+            "/compact",
+            "/handoff next step",
+            "<SYSTEM_MESSAGE>Background task completed</SYSTEM_MESSAGE>",
+            "Note:\n<context_summary>Summary text here</context_summary>",
+            "<subagent_result>Done</subagent_result>",
+            "<background_task>ok</background_task>",
+            "[System] notification arrived",
+            "1",
+            "ok",
+            "go",
+            "yes",
+            "continue",
+        ]
+        for text in neutral_inputs:
+            with self.subTest(neutral=text):
+                self.assertTrue(cg._is_neutral_language_input(text))
+                self.assertIsNone(cg.infer_input_language(text))
+                # session_lang wins over title & client
+                self.assertEqual(
+                    cg.detect_language(
+                        "auto", text, session_lang="zh", title="English Title", client_locale="en"
+                    ),
+                    "zh",
+                )
+                self.assertEqual(
+                    cg.detect_language(
+                        "auto", text, session_lang="en", title="中文会话标题", client_locale="zh"
+                    ),
+                    "en",
+                )
+                # title CJK fallback when no session_lang
+                self.assertEqual(
+                    cg.detect_language(
+                        "auto", text, session_lang=None, title="排查缓存冷读问题", client_locale="en"
+                    ),
+                    "zh",
+                )
+                # client_locale fallback when no session_lang and no CJK title
+                self.assertEqual(
+                    cg.detect_language(
+                        "auto", text, session_lang=None, title="Cache audit", client_locale="zh-cn"
+                    ),
+                    "zh",
+                )
+                # default "en" when nothing matches
+                self.assertEqual(
+                    cg.detect_language(
+                        "auto", text, session_lang=None, title="", client_locale=None
+                    ),
+                    "en",
+                )
+
+        # Direct CJK and multi-word English prose override session/client in auto mode
+        self.assertEqual(cg.infer_input_language("帮我重构这个模块"), "zh")
+        self.assertEqual(cg.infer_input_language("Please refactor this module"), "en")
+        self.assertEqual(
+            cg.detect_language(
+                "auto", "Please refactor this module", session_lang="zh", client_locale="zh"
+            ),
+            "en",
+        )
+        self.assertEqual(
+            cg.detect_language(
+                "auto", "帮我重构这个模块", session_lang="en", client_locale="en"
+            ),
+            "zh",
+        )
+
+    def test_evaluate_hook_session_sticky_title_and_client_mode_e2e(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            missing_log = tmp / "missing.log"
+            storage = tmp / "app_storage.json"
+            argv = tmp / "argv.json"
+            storage.write_text(json.dumps({"agy.locale": "en"}), encoding="utf-8")
+
+            with mock.patch.object(
+                cg, "antigravity_app_storage_path", return_value=storage
+            ), mock.patch.object(
+                cg, "antigravity_argv_path", return_value=argv
+            ), mock.patch.object(
+                cg, "_detect_os_locale", return_value=None
+            ):
+                # 1) Turn 1 Chinese (below sweetSpot) -> Turn 2 English <SYSTEM_MESSAGE> (past sweetSpot) stays Chinese
+                cid = "f1111111-1111-1111-1111-111111111111"
+                app_dir, art_dir = create_mock_env(tmp, cid, 5_000, 100_000, compactions=0)
+                cfg_auto = dict(cg.DEFAULT_CONFIG, language="auto", accountSwitchGuard="off")
+                turn1 = {
+                    "conversationId": cid,
+                    "invocationNum": 0,
+                    "artifactDirectoryPath": str(art_dir),
+                    "lastUserInput": "帮我分析一下这个仓库的架构",
+                }
+                self.assertEqual(
+                    cg.evaluate_hook(turn1, cfg=cfg_auto, app_data_dir=app_dir, ls_log_path=missing_log),
+                    {},
+                )
+                state1 = json.loads(
+                    (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(state1[cid]["detectedLang"], "zh")
+
+                # Cross sweetSpot on Turn 2 with English <SYSTEM_MESSAGE>
+                create_mock_env(tmp, cid, 10_000, 240_000, compactions=0)
+                turn2 = dict(
+                    turn1,
+                    lastUserInput="<SYSTEM_MESSAGE>Background task finished cleanly</SYSTEM_MESSAGE>",
+                )
+                res2 = cg.evaluate_hook(
+                    turn2, cfg=cfg_auto, app_data_dir=app_dir, ls_log_path=missing_log
+                )
+                md2 = res2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                self.assertIn("甜品区", md2)
+                state2 = json.loads(
+                    (art_dir / "scratch" / ".compact_guard_state.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(state2[cid]["detectedLang"], "zh")
+
+                # 2) Fresh conversation with CJK title in DB + neutral input "ok" -> Chinese
+                cid_title = "f2222222-2222-2222-2222-222222222222"
+                app_dir_t, art_dir_t = create_mock_env(
+                    tmp / "case_title", cid_title, 10_000, 240_000, compactions=0
+                )
+                sdb = app_dir_t / "conversation_summaries.db"
+                scon = sqlite3.connect(sdb)
+                scon.execute("DROP TABLE conversation_summaries")
+                scon.execute(
+                    "CREATE TABLE conversation_summaries "
+                    "(conversation_id TEXT PRIMARY KEY, title TEXT, nesting_depth INTEGER)"
+                )
+                scon.execute(
+                    "INSERT INTO conversation_summaries VALUES (?, ?, 0)",
+                    (cid_title, "语言同步与客户端设置"),
+                )
+                scon.commit()
+                scon.close()
+                res_title = cg.evaluate_hook(
+                    {
+                        "conversationId": cid_title,
+                        "invocationNum": 0,
+                        "artifactDirectoryPath": str(art_dir_t),
+                        "lastUserInput": "ok",
+                    },
+                    cfg=cfg_auto,
+                    app_data_dir=app_dir_t,
+                    ls_log_path=missing_log,
+                )
+                md_title = res_title["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                self.assertIn("甜品区", md_title)
+
+                # 3) "client" mode follows app_storage.json agy.locale even with opposite-language user input
+                storage.write_text(json.dumps({"agy.locale": "zh-cn"}), encoding="utf-8")
+                cid_cli_zh = "f3333333-3333-3333-3333-333333333333"
+                app_dir_c1, art_dir_c1 = create_mock_env(
+                    tmp / "case_client_zh", cid_cli_zh, 10_000, 240_000, compactions=0
+                )
+                cfg_client = dict(cg.DEFAULT_CONFIG, language="client", accountSwitchGuard="off")
+                res_c1 = cg.evaluate_hook(
+                    {
+                        "conversationId": cid_cli_zh,
+                        "invocationNum": 0,
+                        "artifactDirectoryPath": str(art_dir_c1),
+                        "lastUserInput": "Please explain the entire build pipeline in detail",
+                    },
+                    cfg=cfg_client,
+                    app_data_dir=app_dir_c1,
+                    ls_log_path=missing_log,
+                )
+                md_c1 = res_c1["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                self.assertIn("甜品区", md_c1)
+
+                storage.write_text(json.dumps({"agy.locale": "en-US"}), encoding="utf-8")
+                cid_cli_en = "f4444444-4444-4444-4444-444444444444"
+                app_dir_c2, art_dir_c2 = create_mock_env(
+                    tmp / "case_client_en", cid_cli_en, 10_000, 240_000, compactions=0
+                )
+                res_c2 = cg.evaluate_hook(
+                    {
+                        "conversationId": cid_cli_en,
+                        "invocationNum": 0,
+                        "artifactDirectoryPath": str(art_dir_c2),
+                        "lastUserInput": "请帮我详细解释一下这段代码逻辑",
+                    },
+                    cfg=cfg_client,
+                    app_data_dir=app_dir_c2,
+                    ls_log_path=missing_log,
+                )
+                md_c2 = res_c2["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+                self.assertIn("Sweet Spot", md_c2)
+
+    def test_cli_set_language_client_and_zero_config_bloat(self) -> None:
+        self.assertEqual(cg.VALID_LANGUAGES, ("auto", "client", "zh", "en"))
+        self.assertEqual(cg.DEFAULT_CONFIG["language"], "auto")
+        bundled = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(cg.DEFAULT_CONFIG.keys()), set(bundled.keys()))
+        self.assertEqual(len(cg.DEFAULT_CONFIG), 22)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ufile = td_path / "compact-guard.json"
+            with redirect_stdout(io.StringIO()):
+                rc = cg.run_cli_config(
+                    ["--set", "language=client"],
+                    user_cfg_file=ufile,
+                    workspace_dir=td_path,
+                )
+            self.assertEqual(rc, 0)
+            persisted = json.loads(ufile.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["language"], "client")
+            loaded = cg.load_config(plugin_root=ROOT, workspace_dir=td_path, user_cfg_file=ufile)
+            self.assertEqual(loaded["language"], "client")
+
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_bad = cg.run_cli_config(
+                    ["--set", "language=fr"],
+                    user_cfg_file=ufile,
+                    workspace_dir=td_path,
+                )
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("client", err_buf.getvalue())
 
 
 if __name__ == "__main__":
